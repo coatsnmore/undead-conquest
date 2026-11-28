@@ -39,6 +39,8 @@ export interface HudSnapshot {
   teleportCooldown: number;
   shieldCooldown: number;
   shieldActiveTimer: number;
+  shieldHp: number;
+  shieldMaxHp: number;
   explosionCooldown: number;
   bossName: string | null;
   bossHp: number;
@@ -77,7 +79,10 @@ export class HudView {
   private bossWrapEl!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossFillEl!: HTMLElement;
+  private hpOrbEl!: HTMLElement;
   private hpFillEl!: HTMLElement;
+  private hpShieldOverlayEl!: HTMLElement;
+  private hpShieldBadgeEl!: HTMLElement;
   private hpValEl!: HTMLElement;
   private manaFillEl!: HTMLElement;
   private manaValEl!: HTMLElement;
@@ -165,12 +170,16 @@ export class HudView {
       </div>
 
       <div class="hud-bottom">
-        <div class="orb-container">
-          <div class="orb-liquid hp" id="hud-hp-fill" style="height: 100%"></div>
-          <div class="orb-gloss"></div>
-          <div class="orb-label">
-            <span class="orb-val" id="hud-hp-val">160</span>
-            <span class="orb-tag">Life</span>
+        <div class="orb-wrap">
+          <div class="orb-shield-badge" id="hud-hp-shield-badge">🦴 85 · 4.0s</div>
+          <div class="orb-container" id="hud-hp-orb">
+            <div class="orb-liquid hp" id="hud-hp-fill" style="height: 100%"></div>
+            <div class="orb-shield-overlay" id="hud-hp-shield-overlay" style="height: 0%"></div>
+            <div class="orb-gloss"></div>
+            <div class="orb-label">
+              <span class="orb-val" id="hud-hp-val">160</span>
+              <span class="orb-tag">Life</span>
+            </div>
           </div>
         </div>
 
@@ -223,7 +232,10 @@ export class HudView {
     this.bossWrapEl = root.querySelector('#hud-boss-wrap')!;
     this.bossNameEl = root.querySelector('#hud-boss-name')!;
     this.bossFillEl = root.querySelector('#hud-boss-fill')!;
+    this.hpOrbEl = root.querySelector('#hud-hp-orb')!;
     this.hpFillEl = root.querySelector('#hud-hp-fill')!;
+    this.hpShieldOverlayEl = root.querySelector('#hud-hp-shield-overlay')!;
+    this.hpShieldBadgeEl = root.querySelector('#hud-hp-shield-badge')!;
     this.hpValEl = root.querySelector('#hud-hp-val')!;
     this.manaFillEl = root.querySelector('#hud-mana-fill')!;
     this.manaValEl = root.querySelector('#hud-mana-val')!;
@@ -377,6 +389,17 @@ export class HudView {
 
     this.hpValEl.textContent = `${Math.ceil(s.hp)}`;
     this.hpFillEl.style.height = `${Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100)}%`;
+
+    const hasShield = s.shieldActiveTimer > 0 && s.shieldHp > 0;
+    this.hpOrbEl.classList.toggle('shielded', hasShield);
+    this.hpShieldBadgeEl.classList.toggle('visible', hasShield);
+    if (hasShield) {
+      const shPct = Math.max(0, Math.min(100, (s.shieldHp / Math.max(1, s.shieldMaxHp)) * 100));
+      this.hpShieldOverlayEl.style.height = `${shPct.toFixed(0)}%`;
+      this.hpShieldBadgeEl.textContent = `🦴 ${Math.ceil(s.shieldHp)} · ${s.shieldActiveTimer.toFixed(1)}s`;
+    } else {
+      this.hpShieldOverlayEl.style.height = '0%';
+    }
 
     this.manaValEl.textContent = `${Math.floor(s.mana)}`;
     this.manaFillEl.style.height = `${Math.max(0, (s.mana / Math.max(1, s.maxMana)) * 100)}%`;

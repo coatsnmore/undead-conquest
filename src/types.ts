@@ -24,6 +24,7 @@ export type UnitKind =
 
 export type DragonElement = 'fire' | 'ice' | 'lightning';
 export type KingElement = 'fire' | 'ice' | 'lightning' | 'omni';
+export type TownTheme = 'neutral' | 'fire' | 'ice' | 'lightning' | 'temple' | 'forest' | 'omni';
 
 export type GolemVariant = 'clay' | 'stone' | 'blood';
 
@@ -519,6 +520,7 @@ export interface CampaignNode {
   lane: number;
   name: string;
   type: NodeType;
+  townTheme: TownTheme;
   dragonElement?: DragonElement;
   kingElement?: KingElement;
   nextIds: string[];
@@ -569,6 +571,9 @@ export interface CampaignState {
   spellPower: number;
   maxHpBonus: number;
   manaRegenBonus: number;
+  maxManaBonus: number;
+  shieldDurationBonus: number; // Extra seconds Bone Shield lasts
+  shieldHpBonus: number; // Extra shield absorption HP
   hpRegen: number;
   soulSiphonHeal: number;
   golems: PersistentGolem[];

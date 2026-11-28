@@ -14,6 +14,7 @@ import {
   type RegionNode,
   type RewardOption,
   type SpellId,
+  type TownTheme,
 } from '../types';
 
 export const NODE_META: Record<
@@ -23,22 +24,22 @@ export const NODE_META: Record<
   graveyard: {
     label: 'Graveyard Village',
     icon: '⚰',
-    rewardSummary: '+Skeleton Cap / Upgrade',
+    rewardSummary: '+Skeleton Cap / Theme Boon',
   },
   shrine: {
-    label: 'Arcane Shrine',
-    icon: '✦',
-    rewardSummary: 'Spell Upgrade / Regen',
+    label: 'Magic Temple',
+    icon: '⛩',
+    rewardSummary: 'Mana Regen & Spells',
   },
   foundry: {
     label: 'Foundry Garrison',
     icon: '⚒',
-    rewardSummary: 'Forge Golem Lieutenant',
+    rewardSummary: 'Golem / Shield Upgrade',
   },
   treasury: {
     label: 'Royal Treasury',
     icon: '♛',
-    rewardSummary: '-Royal Gold / Upgrade',
+    rewardSummary: '-Royal Gold / Theme Boon',
   },
   dragon_lair: {
     label: 'Dragon Lair',
@@ -49,6 +50,54 @@ export const NODE_META: Record<
     label: "The King's Castle",
     icon: '⚔',
     rewardSummary: 'Final Siege',
+  },
+};
+
+export const TOWN_THEME_META: Record<
+  TownTheme,
+  { label: string; icon: string; color: string; rewardHint: string }
+> = {
+  neutral: {
+    label: 'Village',
+    icon: '🏘',
+    color: '#d4be98',
+    rewardHint: 'Ossuary · Shield · Mana',
+  },
+  fire: {
+    label: 'Fire',
+    icon: '🔥',
+    color: '#ff7b29',
+    rewardHint: 'Fire Upgrade',
+  },
+  ice: {
+    label: 'Ice',
+    icon: '❄',
+    color: '#6ec9f0',
+    rewardHint: 'Ice Upgrade',
+  },
+  lightning: {
+    label: 'Storm',
+    icon: '⚡',
+    color: '#c094ff',
+    rewardHint: 'Lightning Upgrade',
+  },
+  temple: {
+    label: 'Magic Temple',
+    icon: '⛩',
+    color: '#d08cff',
+    rewardHint: 'Mana Regen · Spells',
+  },
+  forest: {
+    label: 'Forest',
+    icon: '🌲',
+    color: '#78e08f',
+    rewardHint: 'Missile Upgrade',
+  },
+  omni: {
+    label: 'Eternal Throne',
+    icon: '👑',
+    color: '#ffe07a',
+    rewardHint: 'Omniking Final Boss',
   },
 };
 
@@ -157,7 +206,7 @@ export const DRAGON_ELEMENT_META: Record<
     label: 'Fire Dragon Lair',
     icon: '🔥',
     spellId: 'firestorm',
-    rewardTag: 'Upgrade Firestorm',
+    rewardTag: 'Fire Upgrade',
     bosses: ['Ignis, the Cinder Wyrm', 'Pyreclaw the Scorched', 'Ashenmaw the Tyrant'],
     lairs: ['Cinder Crater', 'Caldera of Ash', 'Emberpeak Roost'],
   },
@@ -165,7 +214,7 @@ export const DRAGON_ELEMENT_META: Record<
     label: 'Ice Dragon Lair',
     icon: '❄',
     spellId: 'frost_nova',
-    rewardTag: 'Upgrade Blizzard',
+    rewardTag: 'Ice Upgrade',
     bosses: ['Glacius, the Frost Wyrm', 'Rimefang the Pale', 'Wintermaw the Eternal'],
     lairs: ['Glacier Hollow', 'Frostbite Spire', 'Permafrost Gorge'],
   },
@@ -173,46 +222,20 @@ export const DRAGON_ELEMENT_META: Record<
     label: 'Storm Dragon Lair',
     icon: '⚡',
     spellId: 'chain_lightning',
-    rewardTag: 'Upgrade Lightning',
+    rewardTag: 'Lightning Upgrade',
     bosses: ['Voltscale, Storm Wyrm', 'Tempestwing the Arc', 'Fulminar the Skyrend'],
     lairs: ['Thunder Crag', 'Stormspire Summit', 'Tempest Aerie'],
   },
 };
 
-const NODE_NAMES: Record<Exclude<NodeType, 'dragon_lair'>, string[]> = {
-  graveyard: [
-    'Ashhollow Parish',
-    'Mirebrook Crypts',
-    'Weeping Barrow',
-    'Blackroot Hamlet',
-    'Crowfen Ossuary',
-    'Duskwood Graves',
-  ],
-  shrine: [
-    'Duskspire Shrine',
-    'Cathedral of Cinders',
-    'Obsidian Reliquary',
-    'Shattered Sanctum',
-    'Moonwell Cloister',
-    'Veilstone Chapel',
-  ],
-  foundry: [
-    'Ironforge Garrison',
-    'Grimwall Bastion',
-    'Anvil Keep',
-    'Redstone Foundry',
-    'Smelter Gate',
-    'Vanguard Forge',
-  ],
-  treasury: [
-    'Gilded Trade Post',
-    'Crown Mint',
-    'Tollbridge Vault',
-    'Sovereign Coffers',
-    'Goldway Customs',
-    'Royal Granary',
-  ],
-  castle: ["King's Citadel"],
+const THEME_TOWN_NAMES: Record<TownTheme, string[]> = {
+  neutral: ['Millbrook Hamlet', 'Oakhaven Village', 'Stonebridge Crossing', 'Wheatfield Parish'],
+  forest: ['Blackwood Clearing', 'Thornhollow Grove', 'Elderpine Woods', 'Briarwatch Timber'],
+  temple: ['Hexspire Temple', 'Sanctum of Glyphs', 'Obsidian Altar', 'Moonwell Temple'],
+  fire: ['Ashenforge Town', 'Emberhearth', 'Scorchwall Keep', 'Cinder Market'],
+  ice: ['Frostgate Town', 'Rimebrook', 'Glacier Garrison', 'Snowdrift Bastion'],
+  lightning: ['Stormwatch Hold', 'Thunder Crag', 'Spirebolt Mint', 'Tempest Bastion'],
+  omni: ['The Eternal Throne'],
 };
 
 const BOSS_NAMES: Record<Exclude<NodeType, 'dragon_lair'>, string[]> = {
@@ -224,7 +247,7 @@ const BOSS_NAMES: Record<Exclude<NodeType, 'dragon_lair'>, string[]> = {
     'Overseer Graves',
   ],
   shrine: [
-    'Arch-Inquisitor Solen',
+    'Arch-Hexer Solen',
     'High Confessor Mirel',
     'Magister Vex',
     'Prelate Cinder',
@@ -260,8 +283,6 @@ function pick<T>(arr: T[], idx: number): T {
 
 /**
  * Generates the 20-Level Ascending Inter-Region Atlas ("Atlas of Realms").
- * Each level offers branching paths between Fire, Ice, and Storm Kings,
- * culminating in Level 20: The Omniking.
  */
 export function generateRegionAtlas(maxLevels = 20): RegionNode[] {
   const seed = Math.floor(Math.random() * 1000);
@@ -305,7 +326,6 @@ export function generateRegionAtlas(maxLevels = 20): RegionNode[] {
         cleared: false,
       });
     } else {
-      // Alternate 2 and 3 branching Elemental King regions per level
       const isThree = level % 2 === 1 && level < maxLevels - 1;
       const lanes = isThree ? [0, 1, 2] : [0, 2];
       lanes.forEach((lane, i) => {
@@ -329,7 +349,6 @@ export function generateRegionAtlas(maxLevels = 20): RegionNode[] {
     all.push(...levelNodes);
   }
 
-  // Wire branching paths between consecutive Realm Levels
   for (let i = 0; i < byLevel.length - 1; i++) {
     const curr = byLevel[i];
     const next = byLevel[i + 1];
@@ -377,72 +396,69 @@ export function getAvailableRegionIds(state: CampaignState): Set<string> {
 interface TierNodeSpec {
   lane: number;
   type: NodeType;
+  townTheme: TownTheme;
   dragonElement?: DragonElement;
 }
 
 /**
- * Generates either a 5-Tier (Standard) or 7-Tier (Easy / Extended) branching Kingdom Map
- * for the current Region, with the Region's Elemental King (or Omniking at Level 20) at the Castle!
+ * Generates a snappy 5-Tier branching Kingdom Map per Region (4 towns + King's Castle = 5 battles per King!).
+ * - Realm Levels 1 & 2 start with a Neutral non-magical village at Tier 0; all subsequent towns are magical
+ *   (Forest, Magic Temple, Fire, Ice, Lightning).
+ * - Realm Level 3+ starts magical right away.
  */
 export function generateKingdomMap(
-  totalTiers: 5 | 7 = 5,
   kingElement: KingElement = 'fire',
-  kingName = 'King Ignar the Scorched'
+  kingName = 'King Ignar the Scorched',
+  realmLevel = 1
 ): CampaignNode[] {
   const seed = Math.floor(Math.random() * 1000);
   const nodes: CampaignNode[] = [];
 
-  const tierSpecs5: TierNodeSpec[][] = [
-    [{ lane: 1, type: 'graveyard' }],
+  const primaryEl: DragonElement =
+    kingElement === 'ice' ? 'ice' : kingElement === 'lightning' ? 'lightning' : 'fire';
+  const secondaryEl: DragonElement =
+    primaryEl === 'fire' ? 'ice' : primaryEl === 'ice' ? 'lightning' : 'fire';
+  const tertiaryEl: DragonElement =
+    primaryEl === 'lightning' ? 'ice' : secondaryEl === 'ice' ? 'lightning' : 'ice';
+
+  // First town of the first two Realm Levels is a neutral non-magical village; all subsequent towns are magical!
+  const firstTheme: TownTheme = realmLevel <= 2 ? 'neutral' : 'forest';
+
+  const tierSpecs: TierNodeSpec[][] = [
+    // Tier 0: Entry Town
+    [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
+    // Tier 1: Magical Branch (Forest / Magic Temple)
     [
-      { lane: 0, type: 'dragon_lair', dragonElement: 'fire' },
-      { lane: 2, type: 'shrine' },
+      { lane: 0, type: 'graveyard', townTheme: 'forest' },
+      { lane: 2, type: 'shrine', townTheme: 'temple' },
     ],
+    // Tier 2: Elemental Dragon Lair / Foundry / Treasury
     [
-      { lane: 0, type: 'foundry' },
-      { lane: 1, type: 'dragon_lair', dragonElement: 'ice' },
-      { lane: 2, type: 'treasury' },
+      { lane: 0, type: 'dragon_lair', townTheme: primaryEl, dragonElement: primaryEl },
+      { lane: 1, type: 'foundry', townTheme: secondaryEl },
+      { lane: 2, type: 'treasury', townTheme: 'temple' },
     ],
+    // Tier 3: Pre-Castle Power Spike (Dragon Lair / Forest or Elemental Foundry)
     [
-      { lane: 0, type: 'dragon_lair', dragonElement: 'lightning' },
-      { lane: 2, type: 'foundry' },
+      { lane: 0, type: 'dragon_lair', townTheme: tertiaryEl, dragonElement: tertiaryEl },
+      { lane: 2, type: 'foundry', townTheme: primaryEl },
     ],
-    [{ lane: 1, type: 'castle' }],
+    // Tier 4: The King's Castle (monumental castle buildings!)
+    [{ lane: 1, type: 'castle', townTheme: kingElement }],
   ];
 
-  const tierSpecs7: TierNodeSpec[][] = [
-    [{ lane: 1, type: 'graveyard' }],
-    [
-      { lane: 0, type: 'dragon_lair', dragonElement: 'fire' },
-      { lane: 2, type: 'shrine' },
-    ],
-    [
-      { lane: 0, type: 'treasury' },
-      { lane: 1, type: 'foundry' },
-      { lane: 2, type: 'dragon_lair', dragonElement: 'ice' },
-    ],
-    [
-      { lane: 0, type: 'graveyard' },
-      { lane: 1, type: 'dragon_lair', dragonElement: 'lightning' },
-      { lane: 2, type: 'shrine' },
-    ],
-    [
-      { lane: 0, type: 'dragon_lair', dragonElement: 'fire' },
-      { lane: 1, type: 'foundry' },
-      { lane: 2, type: 'treasury' },
-    ],
-    [
-      { lane: 0, type: 'dragon_lair', dragonElement: 'ice' },
-      { lane: 2, type: 'dragon_lair', dragonElement: 'lightning' },
-    ],
-    [{ lane: 1, type: 'castle' }],
-  ];
-
-  const tierSpecs = totalTiers === 7 ? tierSpecs7 : tierSpecs5;
   const lastTierIdx = tierSpecs.length - 1;
-
   const byTier: CampaignNode[][] = [];
-  const typeCounters: Record<NodeType, number> = {
+  const themeCounters: Record<TownTheme, number> = {
+    neutral: 0,
+    fire: 0,
+    ice: 0,
+    lightning: 0,
+    temple: 0,
+    forest: 0,
+    omni: 0,
+  };
+  const bossCounters: Record<NodeType, number> = {
     graveyard: 0,
     shrine: 0,
     foundry: 0,
@@ -473,9 +489,10 @@ export function generateKingdomMap(
         name = kingElement === 'omni' ? 'The Eternal Throne' : "King's Citadel";
         bossName = kingName;
       } else {
-        const typeIdx = typeCounters[spec.type]++;
-        name = pick(NODE_NAMES[spec.type], seed + typeIdx);
-        bossName = pick(BOSS_NAMES[spec.type], seed + typeIdx);
+        const tIdx = themeCounters[spec.townTheme]++;
+        const bIdx = bossCounters[spec.type]++;
+        name = pick(THEME_TOWN_NAMES[spec.townTheme], seed + tIdx);
+        bossName = pick(BOSS_NAMES[spec.type], seed + bIdx);
       }
 
       const node: CampaignNode = {
@@ -483,6 +500,7 @@ export function generateKingdomMap(
         tier,
         lane: spec.lane,
         type: spec.type,
+        townTheme: spec.townTheme,
         dragonElement: spec.dragonElement,
         kingElement: spec.type === 'castle' ? kingElement : undefined,
         name,
@@ -566,6 +584,9 @@ export function createInitialCampaignState(
       spellPower: 1,
       maxHpBonus: 20,
       manaRegenBonus: 2,
+      maxManaBonus: 0,
+      shieldDurationBonus: 0,
+      shieldHpBonus: 0,
       hpRegen: 2.0,
       soulSiphonHeal: 3,
       golems: [],
@@ -582,13 +603,12 @@ export function createInitialCampaignState(
 
   const atlas = generateRegionAtlas(20);
   const firstRegion = atlas[0];
-  const totalTiers: 5 | 7 = difficulty === 'easy' ? 7 : 5;
   const isEasy = difficulty === 'easy';
 
   return {
     mode: 'campaign',
     difficulty,
-    totalTiers,
+    totalTiers: 5, // Crisp 5 battles per King across both Easy & Standard!
     realmLevel: 1,
     maxRealmLevels: 20,
     regionAtlas: atlas,
@@ -596,7 +616,7 @@ export function createInitialCampaignState(
     activeRegionName: firstRegion.name,
     activeKingElement: firstRegion.element,
     activeKingName: firstRegion.kingName,
-    nodes: generateKingdomMap(totalTiers, firstRegion.element, firstRegion.kingName),
+    nodes: generateKingdomMap(firstRegion.element, firstRegion.kingName, 1),
     currentNodeId: null,
     lastClearedTier: -1,
     royalGold: isEasy ? 4 : 8,
@@ -604,10 +624,13 @@ export function createInitialCampaignState(
     startingSkeletons: isEasy ? 10 : 6,
     unlockedSpells: [...allSpells],
     spellLevels: { ...baseLevels },
-    spellPower: isEasy ? 1.05 : 1,
-    maxHpBonus: isEasy ? 30 : 0,
-    manaRegenBonus: isEasy ? 2 : 0,
-    hpRegen: isEasy ? 2.0 : 0.5,
+    spellPower: isEasy ? 1.08 : 1,
+    maxHpBonus: isEasy ? 35 : 0,
+    manaRegenBonus: isEasy ? 3 : 0,
+    maxManaBonus: isEasy ? 20 : 0,
+    shieldDurationBonus: isEasy ? 1.0 : 0,
+    shieldHpBonus: isEasy ? 20 : 0,
+    hpRegen: isEasy ? 2.2 : 0.5,
     soulSiphonHeal: isEasy ? 4 : 3,
     golems: [],
     conqueredCount: 0,
@@ -621,10 +644,6 @@ export function createInitialCampaignState(
   };
 }
 
-/**
- * Transitions the campaign into the chosen next Region on the 20-Level Atlas,
- * advancing Realm Level, resetting Royal Gold, healing Golems, and generating the new Region's map.
- */
 export function enterRegion(state: CampaignState, region: RegionNode): void {
   state.currentRegionId = region.id;
   state.realmLevel = region.level;
@@ -635,7 +654,6 @@ export function enterRegion(state: CampaignState, region: RegionNode): void {
   state.lastClearedTier = -1;
   state.royalGold = state.difficulty === 'easy' ? 4 : 8;
 
-  // Full Golem restoration & army muster between Regions
   state.golems.forEach((g) => {
     g.hp = g.maxHp;
   });
@@ -644,8 +662,7 @@ export function enterRegion(state: CampaignState, region: RegionNode): void {
     Math.max(state.startingSkeletons, Math.ceil(state.skeletonCap * 0.75))
   );
 
-  const tiers: 5 | 7 = state.totalTiers === 7 ? 7 : 5;
-  state.nodes = generateKingdomMap(tiers, region.element, region.kingName);
+  state.nodes = generateKingdomMap(region.element, region.kingName, region.level);
 }
 
 export function getAvailableNodeIds(state: CampaignState): Set<string> {
@@ -700,6 +717,37 @@ function makeSpellUpgradeOption(spellId: SpellId, state: CampaignState, bonusTag
   };
 }
 
+function makeShieldUpgradeOption(state: CampaignState): RewardOption {
+  const curDur = (4.2 + state.shieldDurationBonus).toFixed(1);
+  const nextDur = (6.2 + state.shieldDurationBonus).toFixed(1);
+  return {
+    id: 'shield_upgrade',
+    icon: '🦴',
+    title: 'Fortified Bone Aegis (+2.0s Shield)',
+    description: `Extends Bone Shield duration (${curDur}s → ${nextDur}s) and increases damage absorbed by +45 HP.`,
+    tag: 'Shield Upgrade',
+    apply: (s) => {
+      s.shieldDurationBonus += 2.0;
+      s.shieldHpBonus += 45;
+    },
+  };
+}
+
+function makeManaRegenOption(state: CampaignState): RewardOption {
+  const curRate = Math.round(11 + state.manaRegenBonus);
+  return {
+    id: 'mana_wellspring',
+    icon: '💧',
+    title: 'Arcane Wellspring (+6 Mana/s)',
+    description: `Accelerates mana regeneration (${curRate} → ${curRate + 6} Mana/sec) and increases Max Mana by +25.`,
+    tag: 'Faster Mana Regen',
+    apply: (s) => {
+      s.manaRegenBonus += 6;
+      s.maxManaBonus += 25;
+    },
+  };
+}
+
 function makeGolemOption(variant: GolemVariant, bossName: string): RewardOption {
   const titles: Record<GolemVariant, string> = {
     clay: 'Forge Clay Golem',
@@ -749,7 +797,7 @@ function makeRegenPassiveOption(): RewardOption {
     icon: '💚',
     title: 'Undying Regeneration',
     description:
-      'City passive upgrade: +3.5 HP/sec regeneration for your Necromancer & Golems (+1.5 HP/sec to Skeletons), +2 HP to Soul Siphon on kill, and +25 Max HP.',
+      'City passive upgrade: +3.5 HP/sec regeneration for your Necromancer & Golems (+1.5 HP/sec to Skeletons), +2 HP Soul Siphon on kill, and +25 Max HP.',
     tag: 'Passive Regeneration',
     apply: (s) => {
       s.hpRegen += 3.5;
@@ -764,8 +812,37 @@ function getUpgradeableSpells(state: CampaignState, exclude?: SpellId): SpellId[
 }
 
 /**
- * Sovereign Crown rewards granted after slaying a Region's Elemental King (before opening the Atlas of Realms).
+ * Guaranteed thematic reward tailored to the conquered town's theme!
  */
+function makeThematicReward(node: CampaignNode, state: CampaignState): RewardOption {
+  switch (node.townTheme) {
+    case 'fire':
+      return makeSpellUpgradeOption('firestorm', state, '🔥 Fire Town Boon');
+    case 'ice':
+      return makeSpellUpgradeOption('frost_nova', state, '❄ Ice Town Boon');
+    case 'lightning':
+      return makeSpellUpgradeOption('chain_lightning', state, '⚡ Storm Town Boon');
+    case 'forest':
+      return makeSpellUpgradeOption('magic_missile', state, '🌲 Forest Town Boon');
+    case 'temple':
+      return makeManaRegenOption(state);
+    case 'neutral':
+    default:
+      return {
+        id: 'grave_cap',
+        icon: '💀',
+        title: 'Village Ossuary (+10 Skeleton Cap)',
+        description:
+          'Claim the village graveyard. +10 Max Skeleton Cap and begin every battle with +6 raised skeletons.',
+        tag: '🏘 Village Boon',
+        apply: (s) => {
+          s.skeletonCap += 10;
+          s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 6);
+        },
+      };
+  }
+}
+
 export function buildKingSlayRewards(state: CampaignState): RewardOption[] {
   const meta = KING_ELEMENT_META[state.activeKingElement];
   const spellId = meta.spellId ?? 'firestorm';
@@ -798,110 +875,84 @@ export function buildKingSlayRewards(state: CampaignState): RewardOption[] {
       icon: '👑',
       title: 'Crown of Undying Life',
       description:
-        '+5.0 HP/sec passive regeneration, +4 HP Soul Siphon on kill, +60 Max HP, and +5 Mana/sec.',
+        '+5.0 HP/sec passive regeneration, +4 HP Soul Siphon on kill, +2.0s Bone Shield duration, and +6 Mana/s.',
       tag: 'Sovereign Vitality',
       apply: (s) => {
         s.hpRegen += 5.0;
         s.soulSiphonHeal += 4;
-        s.maxHpBonus += 60;
-        s.manaRegenBonus += 5;
+        s.shieldDurationBonus += 2.0;
+        s.manaRegenBonus += 6;
       },
     },
   ];
 }
 
 /**
- * Generates 3 tailored post-conquest reward choices based on the conquered node's type.
+ * Generates 3 post-conquest reward choices.
+ * ALWAYS includes at least one thematic reward matching the town's theme (e.g. Ice town -> Ice upgrade,
+ * Forest -> Magic Missile, Magic Temple -> Mana Regen & Spells, plus Shield & Mana Regen upgrades!).
  */
 export function buildNodeRewards(node: CampaignNode, state: CampaignState): RewardOption[] {
   const options: RewardOption[] = [];
 
+  // 1. Always guarantee the town's primary thematic reward!
+  const thematic = makeThematicReward(node, state);
   if (node.type === 'dragon_lair') {
-    const el = node.dragonElement ?? 'fire';
-    const dMeta = DRAGON_ELEMENT_META[el];
-    const primarySpell = dMeta.spellId;
-
-    const mainUpgrade = makeSpellUpgradeOption(primarySpell, state, `Dragon Boon · ${dMeta.icon}`);
-    const origApply = mainUpgrade.apply;
-    mainUpgrade.apply = (s) => {
+    const origApply = thematic.apply;
+    thematic.apply = (s) => {
       origApply(s);
-      s.spellPower += 0.1;
+      s.spellPower += 0.12;
     };
-    mainUpgrade.description += ' Also grants +10% global Spell Power from Dragon Essence.';
-    options.push(mainUpgrade);
+    thematic.description += ' Also grants +12% Spell Power from Dragon Essence.';
+    thematic.tag = `🐉 Dragon Boon · ${TOWN_THEME_META[node.townTheme].icon}`;
+  }
+  options.push(thematic);
 
-    const others = getUpgradeableSpells(state, primarySpell);
-    if (others.length > 0) {
-      options.push(makeSpellUpgradeOption(others[node.tier % others.length], state));
-    } else {
-      options.push({
-        id: 'dragon_arcane_hoard',
-        icon: '🔮',
-        title: 'Draconic Spellpower (+30%)',
-        description: '+30% Spell Power across all spells and +6 Mana/sec regeneration.',
-        tag: 'Dragon Hoard',
-        apply: (s) => {
-          s.spellPower += 0.3;
-          s.manaRegenBonus += 6;
-        },
-      });
-    }
-
+  // 2 & 3. Fill remaining two distinct choices based on node type & theme
+  if (node.type === 'foundry') {
+    const golemVariants: GolemVariant[] = ['clay', 'stone', 'blood'];
+    const gChoice = golemVariants[(node.tier + state.realmLevel) % 3];
+    options.push(makeGolemOption(gChoice, node.bossName));
+    options.push(makeShieldUpgradeOption(state));
+  } else if (node.townTheme === 'temple') {
+    // Magic Temple rewards Mana Regen (slot 1) + Spell Upgrade + Shield / Regen
+    const upg = getUpgradeableSpells(state);
+    options.push(makeSpellUpgradeOption(upg[node.tier % Math.max(1, upg.length)] ?? 'firestorm', state, '⛩ Temple Grimoire'));
+    options.push(node.type === 'treasury'
+      ? {
+          id: 'heist_royal',
+          icon: '👑',
+          title: 'Raid Royal Coffers (-24% Gold)',
+          description: 'Burn the tax ledgers and haul away the Crown’s war chest. Reduces Royal Gold Pool by 24%!',
+          tag: 'Economic Strike',
+          apply: (s) => {
+            s.royalGold = Math.max(0, s.royalGold - 24);
+          },
+        }
+      : makeShieldUpgradeOption(state));
+  } else if (node.townTheme === 'neutral') {
+    // Neutral Village: Ossuary (slot 1) + Shield Upgrade + Faster Mana Regen
+    options.push(makeShieldUpgradeOption(state));
+    options.push(makeManaRegenOption(state));
+  } else if (node.townTheme === 'forest') {
+    // Forest: Magic Missile Upgrade (slot 1) + Undying Regen + Ossuary Cap
+    options.push(makeRegenPassiveOption());
     options.push({
-      id: 'dragon_vitality',
-      icon: '🐉',
-      title: 'Dragonblood Regeneration',
-      description:
-        '+4.0 HP/sec passive regeneration, +3 Soul Siphon heal on kill, +40 Max HP, and -10% Royal Gold.',
-      tag: 'Draconic Sustain',
-      apply: (s) => {
-        s.hpRegen += 4.0;
-        s.soulSiphonHeal += 3;
-        s.maxHpBonus += 40;
-        s.royalGold = Math.max(0, s.royalGold - 10);
-      },
-    });
-  } else if (node.type === 'graveyard') {
-    options.push({
-      id: 'grave_cap',
+      id: 'forest_ossuary',
       icon: '💀',
-      title: 'Expand Ossuary (+10 Cap)',
-      description:
-        'Claim the village graveyard. +10 Max Skeleton Cap and begin every battle with +6 raised skeletons.',
+      title: 'Woodland Barrow (+10 Cap)',
+      description: '+10 Max Skeleton Cap and +6 starting skeletons raised from ancient forest graves.',
       tag: 'Horde Growth',
       apply: (s) => {
         s.skeletonCap += 10;
         s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 6);
       },
     });
-    const upg = getUpgradeableSpells(state);
-    options.push(makeSpellUpgradeOption(upg[0] ?? 'magic_missile', state));
+  } else if (node.type === 'dragon_lair') {
+    options.push(makeManaRegenOption(state));
     options.push(makeRegenPassiveOption());
-  } else if (node.type === 'shrine') {
-    const upg = getUpgradeableSpells(state);
-    const first = upg[0] ?? 'firestorm';
-    const second = upg[1] ?? (first === 'chain_lightning' ? 'frost_nova' : 'chain_lightning');
-    options.push(makeSpellUpgradeOption(first, state));
-    options.push(makeSpellUpgradeOption(second, state));
-    options.push(makeRegenPassiveOption());
-  } else if (node.type === 'foundry') {
-    options.push(makeGolemOption('clay', node.bossName));
-    options.push(makeGolemOption('stone', node.bossName));
-    options.push(makeGolemOption('blood', node.bossName));
-  } else if (node.type === 'treasury') {
-    options.push({
-      id: 'heist_royal',
-      icon: '👑',
-      title: 'Raid Royal Coffers (-24% Gold)',
-      description:
-        'Burn the tax ledgers and haul away the Crown’s war chest. Reduces the Royal Gold Pool by 24%!',
-      tag: 'Major Economic Strike',
-      apply: (s) => {
-        s.royalGold = Math.max(0, s.royalGold - 24);
-      },
-    });
-    const upg = getUpgradeableSpells(state);
-    options.push(makeSpellUpgradeOption(upg[node.tier % Math.max(1, upg.length)] ?? 'magic_missile', state));
+  } else {
+    options.push(makeShieldUpgradeOption(state));
     options.push(makeRegenPassiveOption());
   }
 

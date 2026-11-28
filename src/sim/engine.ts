@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildCorpseMesh, buildUnitRig, PALETTE } from '../art/voxelBuilder';
 import { InputManager } from '../core/input';
-import type { ArenaScene } from '../scene/arenaScene';
+import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
 import { sound } from './audio';
 import { SpatialHashGrid } from './spatialHash';
 import {
@@ -136,6 +136,7 @@ export class GameEngine {
   };
   private shieldActiveTimer = 0;
   private shieldHp = 0;
+  private shieldMaxHp = 85;
   private shieldCooldown = 0;
   private teleportCooldown = 0;
   private teleportInvulnTimer = 0;
@@ -252,6 +253,7 @@ export class GameEngine {
    */
   public startBackgroundShowcase(): void {
     this.clearArena();
+    this.arena.setEnvironmentTheme('default');
     this.running = true;
     this.paused = true;
     this.titleFireActive = true;
@@ -335,7 +337,7 @@ export class GameEngine {
     this.siphonToastTimer = 0;
 
     // Reset spells & mana
-    this.maxMana = 100 + state.manaRegenBonus * 4;
+    this.maxMana = 100 + state.manaRegenBonus * 4 + (state.maxManaBonus ?? 0);
     this.mana = this.maxMana;
     this.activeSpell = state.unlockedSpells[0] ?? 'magic_missile';
     this.spellCooldowns = {
@@ -356,6 +358,16 @@ export class GameEngine {
     this.cutsceneBanner = { mode: 'none', speaker: '', role: '', quote: '', accentColor: '#f6d48a' };
     this.arena.setSpotlight(false);
     this.arena.setTargetZoom(25.5);
+
+    // Match the 3D arena environment to the node's town theme & trigger monumental buildings on Castles!
+    let theme: ArenaTheme = 'default';
+    const isCastle = node?.type === 'castle';
+    if (node?.townTheme) {
+      theme = node.townTheme;
+    } else if (state.mode === 'campaign') {
+      theme = state.activeKingElement;
+    }
+    this.arena.setEnvironmentTheme(theme, isCastle);
     sound.setMusicMood('battle');
 
     // Spawn Necromancer
@@ -962,8 +974,11 @@ export class GameEngine {
       // Cast Bone Shield (MMB / Shift / LT)
       if (snap.boneShieldPressed && this.shieldCooldown <= 0 && this.mana >= 20) {
         this.mana -= 20;
-        this.shieldActiveTimer = 4.2;
-        this.shieldHp = 85 + this.campaignState.maxHpBonus * 0.4;
+        this.shieldActiveTimer = 4.2 + (this.campaignState.shieldDurationBonus ?? 0);
+        this.shieldMaxHp = Math.round(
+          85 + this.campaignState.maxHpBonus * 0.4 + (this.campaignState.shieldHpBonus ?? 0)
+        );
+        this.shieldHp = this.shieldMaxHp;
         this.shieldCooldown = 6.5;
         this.arena.shieldGroup.visible = true;
         sound.playBoneShield();
@@ -2577,6 +2592,8 @@ export class GameEngine {
       teleportCooldown: this.teleportCooldown,
       shieldCooldown: this.shieldCooldown,
       shieldActiveTimer: this.shieldActiveTimer,
+      shieldHp: this.shieldHp,
+      shieldMaxHp: this.shieldMaxHp,
       explosionCooldown: this.explosionCooldown,
       bossName: this.activeBoss && !this.activeBoss.dead ? (this.activeBoss.bossName ?? 'Champion') : null,
       bossHp: this.activeBoss?.hp ?? 0,

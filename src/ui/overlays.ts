@@ -4,6 +4,7 @@ import {
   getAvailableRegionIds,
   KING_ELEMENT_META,
   NODE_META,
+  TOWN_THEME_META,
 } from '../campaign/mapGen';
 import type { MenuGamepadEvent } from '../core/input';
 import {
@@ -317,8 +318,8 @@ export class OverlayManager {
             <strong>The Omniking</strong>.
           </p>
           <div class="title-actions">
-            <button class="gothic-btn necro" id="btn-start-easy">7-Tier Conquest (Easy)</button>
-            <button class="gothic-btn primary" id="btn-start-campaign">5-Tier Conquest (Standard)</button>
+            <button class="gothic-btn necro" id="btn-start-easy">Easy Conquest (5-Town Realms)</button>
+            <button class="gothic-btn primary" id="btn-start-campaign">Standard Conquest (5-Town Realms)</button>
             <button class="gothic-btn" id="btn-start-skirmish">Endless Skirmish</button>
           </div>
           <div class="title-pad-status" id="title-pad-status">
@@ -459,6 +460,7 @@ export class OverlayManager {
     for (const node of state.nodes) {
       const pos = getPos(node);
       const meta = NODE_META[node.type];
+      const themeMeta = TOWN_THEME_META[node.townTheme];
       const dragonMeta =
         node.type === 'dragon_lair' && node.dragonElement
           ? DRAGON_ELEMENT_META[node.dragonElement]
@@ -467,16 +469,15 @@ export class OverlayManager {
         node.type === 'castle' && node.kingElement ? KING_ELEMENT_META[node.kingElement] : null;
       const isAvailable = availableIds.has(node.id);
       const btn = document.createElement('button');
-      const dragonClass = dragonMeta ? `dragon-${node.dragonElement}` : '';
-      const kingClass =
-        castleKingMeta && node.kingElement === 'omni'
-          ? 'omni-node'
-          : castleKingMeta
-            ? `dragon-${node.kingElement}`
-            : '';
+      const themeClass =
+        node.townTheme === 'fire' || node.townTheme === 'ice' || node.townTheme === 'lightning'
+          ? `dragon-${node.townTheme}`
+          : node.townTheme === 'omni'
+            ? 'omni-node'
+            : `theme-${node.townTheme}`;
       btn.className = `map-node-btn ${isSevenTier ? 'compact' : ''} ${
         node.type === 'castle' ? 'boss' : ''
-      } ${dragonClass} ${kingClass} ${
+      } ${themeClass} ${
         node.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
       }`;
       btn.style.left = `${pos.x}%`;
@@ -488,15 +489,15 @@ export class OverlayManager {
             ? `${dragonMeta.icon}🐉`
             : castleKingMeta
               ? `${castleKingMeta.icon}👑`
-              : meta.icon
+              : `${themeMeta.icon}`
         }</div>
         <div class="node-name">${node.name}</div>
-        <div class="node-type">${
+        <div class="node-type" style="color:${isAvailable ? themeMeta.color : ''}">${
           dragonMeta
             ? dragonMeta.label
             : castleKingMeta
               ? castleKingMeta.label
-              : meta.label
+              : `${themeMeta.label} · ${meta.label}`
         }</div>
         <div class="node-reward-tag">${
           node.cleared
@@ -505,7 +506,7 @@ export class OverlayManager {
               ? dragonMeta.rewardTag
               : castleKingMeta
                 ? castleKingMeta.boonSummary
-                : meta.rewardSummary
+                : themeMeta.rewardHint
         }</div>
       `;
       if (isAvailable) {
@@ -804,8 +805,8 @@ export class OverlayManager {
           </div>
 
           <div class="title-actions">
-            <button class="gothic-btn necro" id="btn-retry-easy">7-Tier Easy</button>
-            <button class="gothic-btn primary" id="btn-retry-campaign">5-Tier Standard</button>
+            <button class="gothic-btn necro" id="btn-retry-easy">Easy Conquest</button>
+            <button class="gothic-btn primary" id="btn-retry-campaign">Standard Conquest</button>
             <button class="gothic-btn" id="btn-lose-title">Title Screen</button>
           </div>
         </div>
