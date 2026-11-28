@@ -1,16 +1,40 @@
 import './style.css';
 import {
+  buildDragonChoiceRewards,
   buildKingSlayRewards,
   buildNodeRewards,
+  buildShopItems,
   createInitialCampaignState,
   enterRegion,
   KING_ELEMENT_META,
+  type ShopItem,
 } from './campaign/mapGen';
 import { InputManager } from './core/input';
+import {
+  applyTalentsToCampaignState,
+  awardTalentPoints,
+  getActiveSlot,
+  loadSaveStore,
+  recordRunCompletion,
+  resetSaveSlot,
+  saveCampaignSnapshot,
+  saveStore,
+  selectSaveSlot,
+  TALENT_DEFS,
+  unlockTalentPoint,
+} from './core/progression';
+import { telemetry } from './core/telemetry';
 import { ArenaScene } from './scene/arenaScene';
 import { sound } from './sim/audio';
 import { GameEngine } from './sim/engine';
-import type { CampaignNode, CampaignState, RegionNode, RewardOption } from './types';
+import type {
+  CampaignNode,
+  CampaignState,
+  Difficulty,
+  RegionNode,
+  RewardOption,
+  TalentId,
+} from './types';
 import { HudView } from './ui/hud';
 import { OverlayManager } from './ui/overlays';
 
@@ -22,28 +46,43 @@ const overlayRoot = document.getElementById('overlay-root') as HTMLElement;
 const arenaScene = new ArenaScene(canvas);
 const inputManager = new InputManager(arenaScene, canvas);
 
-let campaignState: CampaignState = createInitialCampaignState('campaign');
+const store = loadSaveStore();
+let campaignState: CampaignState = createInitialCampaignState(
+  'campaign',
+  'standard',
+  getActiveSlot(store).talents,
+  store.activeSlot
+);
 
 function togglePauseMenu(): void {
   if (!engine.running) return;
 
   if (overlays.isPauseOpen) {
-    // Resume battle
     inputManager.resetAll();
     overlays.hide();
     engine.paused = false;
     return;
   }
 
-  // Only open pause menu during active gameplay (not while on Title / Map / Reward modals)
   if (!overlays.isOpen && !engine.paused) {
     inputManager.resetAll();
     engine.paused = true;
-    overlays.showPauseMenu(campaignState, engine.activeNode, sound.musicMuted, sound.muted);
+    const slot = getActiveSlot(store);
+    overlays.showPauseMenu(
+      campaignState,
+      engine.activeNode,
+      sound.musicMuted,
+      sound.muted,
+      Boolean(slot.savedRun)
+    );
   }
 }
 
 inputManager.onPauseToggle = togglePauseMenu;
+inputManager.onBookmarkPressed = () => {
+  engine.recordTelemetryBookmark();
+  hud.showBanner('📌 PLAYTEST BOOKMARK SAVED TO .telemetry/events.jsonl', 2400);
+};
 
 const hud = new HudView(hudRoot, {
   onSelectSpell: (spell) => engine.setActiveSpell(spell),
@@ -68,53 +107,178 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   onNodeVictory: (node) => handleNodeVictory(node),
   onDefeat: (reason) => {
     inputManager.resetAll();
+    sound.setMusicTheme('default');
     sound.setMusicMood('title');
-    overlays.showDefeat(reason, campaignState);
+    const { score } = recordRunCompletion(store, campaignState, 'defeat');
+    telemetry.log('run_end', {
+      outcome: 'defeat',
+      reason,
+      score,
+      realmLevel: campaignState.realmLevel,
+      kingsSlain: campaignState.kingsSlain,
+      totalKills: campaignState.totalKills,
+      runTimeSeconds: Math.round(campaignState.runTimeSeconds),
+    });
+    void telemetry.flush();
+    overlays.showDefeat(reason, campaignState, score);
   },
 });
 
 const overlays = new OverlayManager(overlayRoot, {
-  onStartCampaign: (difficulty) => {
+  onStartCampaign: (difficulty: Difficulty) => {
     inputManager.resetAll();
     sound.unlockAndStartMusic();
     sound.setMusicMood('title');
-    campaignState = createInitialCampaignState('campaign', difficulty);
-    overlays.showWorldMap(campaignState);
+    const slot = getActiveSlot(store);
+    campaignState = createInitialCampaignState('campaign', difficulty, slot.talents, slot.slotIndex);
+    saveCampaignSnapshot(store, campaignState);
+    telemetry.startRun({
+      mode: 'campaign',
+      difficulty,
+      saveSlot: slot.slotIndex,
+      talents: slot.talents,
+    });
+    // Present the Talent Tree at the very beginning of the game so players can spend or bank points!
+    overlays.showTalentTree(slot, 'world', undefined, true);
+  },
+  onResumeSavedRun: () => {
+    inputManager.resetAll();
+    sound.unlockAndStartMusic();
+    sound.setMusicMood('title');
+    const slot = getActiveSlot(store);
+    if (!slot.savedRun) return;
+    campaignState = JSON.parse(JSON.stringify(slot.savedRun)) as CampaignState;
+    telemetry.startRun({
+      mode: 'campaign',
+      resumed: true,
+      difficulty: campaignState.difficulty,
+      saveSlot: slot.slotIndex,
+      realmLevel: campaignState.realmLevel,
+    });
+    overlays.showWorldMap(campaignState, slot.talentPoints);
   },
   onStartSkirmish: () => {
     inputManager.resetAll();
     sound.unlockAndStartMusic();
-    campaignState = createInitialCampaignState('skirmish');
+    const slot = getActiveSlot(store);
+    campaignState = createInitialCampaignState('skirmish', 'standard', slot.talents, slot.slotIndex);
+    telemetry.startRun({ mode: 'skirmish', saveSlot: slot.slotIndex });
     overlays.hide();
     engine.startBattle(campaignState, null);
+  },
+  onSelectSaveSlot: (slotIndex: number) => {
+    selectSaveSlot(store, slotIndex);
+    overlays.showTitle(store);
+  },
+  onDeleteSaveSlot: (slotIndex: number) => {
+    resetSaveSlot(store, slotIndex);
+    overlays.showTitle(store);
+  },
+  onOpenTalents: (returnTo: 'title' | 'world' | 'region') => {
+    inputManager.resetAll();
+    overlays.showTalentTree(getActiveSlot(store), returnTo);
+  },
+  onUnlockTalent: (talentId: TalentId, returnTo: 'title' | 'world' | 'region') => {
+    const slot = getActiveSlot(store);
+    if (!unlockTalentPoint(slot, talentId)) return;
+    saveStore(store);
+    sound.playCoin();
+    telemetry.log('talent_unlock', { talentId, newRank: slot.talents[talentId], remainingPoints: slot.talentPoints });
+    if (returnTo !== 'title' && campaignState.mode === 'campaign') {
+      // Refresh active run talent modifiers cleanly
+      const baseFresh = createInitialCampaignState('campaign', campaignState.difficulty);
+      const prevBonusHp = campaignState.maxHpBonus - Math.round(160 * ((campaignState.talents?.talent_regen ?? 0) * 0.1));
+      campaignState.maxHpBonus = prevBonusHp;
+      void baseFresh;
+      applyTalentsToCampaignState(campaignState, slot.talents);
+      saveCampaignSnapshot(store, campaignState);
+    }
+    const isRunStart = returnTo === 'world' && campaignState.conqueredCount === 0;
+    overlays.showTalentTree(slot, returnTo, TALENT_DEFS[talentId].name, isRunStart);
+  },
+  onCloseTalents: (returnTo: 'title' | 'world' | 'region') => {
+    inputManager.resetAll();
+    const slot = getActiveSlot(store);
+    if (returnTo === 'title') {
+      overlays.showTitle(store);
+    } else if (returnTo === 'region') {
+      overlays.showRegionMap(campaignState, slot.talentPoints);
+    } else {
+      overlays.showWorldMap(campaignState, slot.talentPoints);
+    }
   },
   onSelectNode: (node) => {
     inputManager.resetAll();
     sound.unlockAndStartMusic();
     if (node.tier > 0) {
-      const travelGold = campaignState.difficulty === 'easy' ? 5 : 8;
+      const travelGold =
+        campaignState.difficulty === 'easy' ? 3 : campaignState.difficulty === 'hard' ? 9 : 7;
       campaignState.royalGold = Math.min(95, campaignState.royalGold + travelGold);
     }
+    saveCampaignSnapshot(store, campaignState);
     overlays.hide();
     engine.startBattle(campaignState, node);
   },
   onSelectRegion: (region: RegionNode) => {
     inputManager.resetAll();
     enterRegion(campaignState, region);
-    overlays.showWorldMap(campaignState);
+    saveCampaignSnapshot(store, campaignState);
+    overlays.showWorldMap(campaignState, getActiveSlot(store).talentPoints);
   },
   onPickReward: (option: RewardOption, isKingReward: boolean) => {
     inputManager.resetAll();
     option.apply(campaignState);
+    telemetry.log('reward_pick', { id: option.id, title: option.title, isKingReward });
     campaignState.startingSkeletons = Math.min(
       campaignState.skeletonCap,
       Math.max(campaignState.startingSkeletons, Math.ceil(campaignState.skeletonCap * 0.65))
     );
+    saveCampaignSnapshot(store, campaignState);
+    const pts = getActiveSlot(store).talentPoints;
     if (isKingReward) {
-      overlays.showRegionMap(campaignState);
+      overlays.showRegionMap(campaignState, pts);
     } else {
-      overlays.showWorldMap(campaignState);
+      overlays.showWorldMap(campaignState, pts);
     }
+  },
+  onOpenShop: (returnTo: 'world' | 'region') => {
+    inputManager.resetAll();
+    overlays.showShop(campaignState, buildShopItems(campaignState), returnTo);
+  },
+  onBuyShopItem: (item: ShopItem, returnTo: 'world' | 'region') => {
+    if (campaignState.stolenGold < item.cost || item.disabledReason) return;
+    campaignState.stolenGold -= item.cost;
+    item.apply(campaignState);
+    sound.playCoin();
+    telemetry.log('shop_buy', { id: item.id, cost: item.cost, goldLeft: Math.round(campaignState.stolenGold) });
+    saveCampaignSnapshot(store, campaignState);
+    overlays.showShop(campaignState, buildShopItems(campaignState), returnTo, item.title);
+  },
+  onCloseShop: (returnTo: 'world' | 'region') => {
+    inputManager.resetAll();
+    const pts = getActiveSlot(store).talentPoints;
+    if (returnTo === 'region') {
+      overlays.showRegionMap(campaignState, pts);
+    } else {
+      overlays.showWorldMap(campaignState, pts);
+    }
+  },
+  onSaveGame: () => {
+    saveCampaignSnapshot(store, campaignState);
+    sound.playCoin();
+  },
+  onLoadGame: () => {
+    const slot = getActiveSlot(store);
+    if (!slot.savedRun) return;
+    inputManager.resetAll();
+    engine.paused = true;
+    sound.setMusicTheme('default');
+    sound.setMusicMood('title');
+    campaignState = JSON.parse(JSON.stringify(slot.savedRun)) as CampaignState;
+    overlays.showWorldMap(campaignState, slot.talentPoints);
+  },
+  onExportTelemetry: () => {
+    telemetry.downloadJsonl();
   },
   onResumePause: () => togglePauseMenu(),
   onToggleMusic: () => {
@@ -124,9 +288,13 @@ const overlays = new OverlayManager(overlayRoot, {
   onToggleMute: () => sound.toggleMute(),
   onReturnTitle: () => {
     inputManager.resetAll();
+    if (campaignState.mode === 'campaign' && campaignState.conqueredCount > 0) {
+      saveCampaignSnapshot(store, campaignState);
+    }
+    sound.setMusicTheme('default');
     sound.setMusicMood('title');
     engine.startBackgroundShowcase();
-    overlays.showTitle();
+    overlays.showTitle(store);
   },
 });
 
@@ -137,6 +305,21 @@ function handleNodeVictory(node: CampaignNode | null): void {
   campaignState.currentNodeId = node.id;
   campaignState.lastClearedTier = node.tier;
   campaignState.conqueredCount++;
+
+  // Award Stolen Gold plunder + 1 Persistent Talent Point per Town/Castle Boss slain!
+  const townGold =
+    node.type === 'castle'
+      ? 75
+      : node.type === 'treasury'
+        ? 50
+        : node.type === 'dragon_lair'
+          ? 40
+          : 25;
+  campaignState.stolenGold += townGold;
+  const slot = getActiveSlot(store);
+  awardTalentPoints(slot, 1);
+  saveCampaignSnapshot(store, campaignState);
+  sound.setMusicTheme('default');
 
   if (node.type === 'castle') {
     campaignState.kingsSlain++;
@@ -155,12 +338,29 @@ function handleNodeVictory(node: CampaignNode | null): void {
       node.kingElement === 'omni' ||
       campaignState.realmLevel >= campaignState.maxRealmLevels
     ) {
-      overlays.showVictory(campaignState);
+      const { score, bonusTalentPoints } = recordRunCompletion(store, campaignState, 'victory');
+      telemetry.log('run_end', {
+        outcome: 'victory',
+        score,
+        bonusTalentPoints,
+        realmLevel: campaignState.realmLevel,
+        kingsSlain: campaignState.kingsSlain,
+        totalKills: campaignState.totalKills,
+        runTimeSeconds: Math.round(campaignState.runTimeSeconds),
+      });
+      void telemetry.flush();
+      overlays.showVictory(campaignState, score, bonusTalentPoints);
       return;
     }
 
     const kingRewards = buildKingSlayRewards(campaignState);
     overlays.showRewards(node, kingRewards, true);
+    return;
+  }
+
+  if (node.type === 'dragon_lair') {
+    const dragonChoices = buildDragonChoiceRewards(node, campaignState);
+    overlays.showRewards(node, dragonChoices, false, true);
     return;
   }
 
@@ -170,7 +370,7 @@ function handleNodeVictory(node: CampaignNode | null): void {
 
 // Launch roaring fire diorama behind Title Screen
 engine.startBackgroundShowcase();
-overlays.showTitle();
+overlays.showTitle(store);
 
 // Main fixed-clamped animation loop
 let lastTime = performance.now();

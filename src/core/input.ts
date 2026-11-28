@@ -56,8 +56,9 @@ export class InputManager {
   private cycleDelta = 0;
   private directSpellIndex: number | null = null;
 
-  // External pause callback (Escape / Start)
+  // External pause & telemetry bookmark callbacks (Escape/Start & F8)
   public onPauseToggle: (() => void) | null = null;
+  public onBookmarkPressed: (() => void) | null = null;
 
   // Gamepad state & edge-detection
   private activePadIndex: number | null = null;
@@ -203,10 +204,18 @@ export class InputManager {
     sound.unlockAndStartMusic();
     const code = e.code;
 
-    if (code === 'Escape') {
+    if (code === 'Escape' || code === 'KeyP') {
       e.preventDefault();
       if (!e.repeat && this.onPauseToggle) {
         this.onPauseToggle();
+      }
+      return;
+    }
+
+    if (code === 'F8') {
+      e.preventDefault();
+      if (!e.repeat && this.onBookmarkPressed) {
+        this.onBookmarkPressed();
       }
       return;
     }

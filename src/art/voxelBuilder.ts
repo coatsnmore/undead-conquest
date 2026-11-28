@@ -236,6 +236,127 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
       break;
     }
 
+    case 'skeleton_archer': {
+      addBox(leftLeg, 0.11, 0.36, 0.11, -0.11, 0.18, 0, PALETTE.boneDark, hitCollector);
+      addBox(rightLeg, 0.11, 0.36, 0.11, 0.11, 0.18, 0, PALETTE.boneDark, hitCollector);
+      // Ribcage + dark hood cloak & bone quiver
+      addBox(body, 0.36, 0.48, 0.24, 0, 0.6, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.32, 0.38, 0.26, 0, 0.62, 0.02, PALETTE.bone, hitCollector);
+      addBox(body, 0.14, 0.42, 0.14, -0.12, 0.68, -0.18, PALETTE.woodDark, hitCollector);
+      // Hooded skull with bright green sniper eyes
+      addBox(body, 0.34, 0.32, 0.32, 0, 1.02, -0.02, 0x1e2b22, hitCollector);
+      addBox(body, 0.24, 0.24, 0.22, 0, 1.0, 0.08, PALETTE.bone, hitCollector);
+      addBox(body, 0.06, 0.05, 0.04, -0.06, 1.01, 0.2, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 1.8);
+      addBox(body, 0.06, 0.05, 0.04, 0.06, 1.01, 0.2, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 1.8);
+      // Bone recurve bow & glowing green arrow
+      weaponPivot.position.set(0.26, 0.68, 0.14);
+      addBox(weaponPivot, 0.07, 0.94, 0.08, 0, 0.04, 0.18, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.06, 0.16, 0.22, 0, 0.44, 0.1, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.06, 0.16, 0.22, 0, -0.36, 0.1, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.05, 0.05, 0.46, 0, 0.04, 0.28, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 1.8);
+      break;
+    }
+
+    case 'skeleton_healer': {
+      addBox(leftLeg, 0.12, 0.32, 0.14, -0.1, 0.16, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(rightLeg, 0.12, 0.32, 0.14, 0.1, 0.16, 0, PALETTE.cloakBlack, hitCollector);
+      // Tattered emerald-trimmed bone acolyte robes
+      addBox(body, 0.44, 0.6, 0.32, 0, 0.58, 0, 0x192b22, hitCollector);
+      addBox(body, 0.14, 0.58, 0.35, 0, 0.58, 0.01, PALETTE.bone, hitCollector);
+      // Skull & necrotic healing halo
+      addBox(body, 0.3, 0.28, 0.28, 0, 1.04, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.06, 0.05, 0.04, -0.06, 1.04, 0.15, 0x7ef7b2, undefined, 0x7ef7b2, 2.0);
+      addBox(body, 0.06, 0.05, 0.04, 0.06, 1.04, 0.15, 0x7ef7b2, undefined, 0x7ef7b2, 2.0);
+      addBox(body, 0.32, 0.06, 0.06, 0, 1.32, 0, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
+      // Soul-mending staff
+      weaponPivot.position.set(0.28, 0.72, 0.1);
+      addBox(weaponPivot, 0.07, 1.24, 0.07, 0, 0.14, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.2, 0.2, 0.2, 0, 0.82, 0.12, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.4);
+      break;
+    }
+
+    case 'skeleton_brute': {
+      addBox(leftLeg, 0.18, 0.38, 0.2, -0.15, 0.19, 0, PALETTE.ironDark, hitCollector);
+      addBox(rightLeg, 0.18, 0.38, 0.2, 0.15, 0.19, 0, PALETTE.ironDark, hitCollector);
+      // Heavy riveted iron breastplate & spiked bone pauldrons
+      addBox(body, 0.56, 0.6, 0.38, 0, 0.66, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.36, 0.44, 0.4, 0, 0.66, 0.01, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.24, 0.24, 0.3, -0.38, 0.9, 0, PALETTE.steel, hitCollector);
+      addBox(body, 0.24, 0.24, 0.3, 0.38, 0.9, 0, PALETTE.steel, hitCollector);
+      addBox(body, 0.08, 0.18, 0.08, -0.42, 1.08, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.18, 0.08, 0.42, 1.08, 0, PALETTE.bone, hitCollector);
+      // Horned iron skull-helm
+      addBox(body, 0.34, 0.32, 0.32, 0, 1.12, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.38, 0.16, 0.36, 0, 1.24, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.07, 0.06, 0.05, -0.08, 1.12, 0.17, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.0);
+      addBox(body, 0.07, 0.06, 0.05, 0.08, 1.12, 0.17, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.0);
+      // Heavy iron shield & massive bone-cleaver greataxe
+      addBox(body, 0.12, 0.54, 0.4, -0.38, 0.64, 0.14, PALETTE.ironDark, hitCollector);
+      weaponPivot.position.set(0.36, 0.74, 0.12);
+      addBox(weaponPivot, 0.09, 1.18, 0.09, 0, 0.34, 0.2, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.1, 0.44, 0.34, 0, 0.8, 0.28, PALETTE.steelBright, hitCollector);
+      break;
+    }
+
+    case 'apprentice_fire':
+    case 'apprentice_ice':
+    case 'apprentice_lightning': {
+      // Hooded Cultist Mage Apprentice lieutenant in dark elemental robes!
+      const robeCol =
+        kind === 'apprentice_fire'
+          ? 0x2b1414
+          : kind === 'apprentice_ice'
+            ? 0x132230
+            : 0x1d1630;
+      const trimCol =
+        kind === 'apprentice_fire'
+          ? 0x8f2818
+          : kind === 'apprentice_ice'
+            ? 0x2a698a
+            : 0x5c368f;
+      const glowCol =
+        kind === 'apprentice_fire'
+          ? 0xff6b24
+          : kind === 'apprentice_ice'
+            ? 0x70e4ff
+            : 0xb982ff;
+
+      const aura = new THREE.Mesh(
+        new THREE.RingGeometry(0.46, 0.6, 18),
+        new THREE.MeshBasicMaterial({
+          color: glowCol,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.03;
+      root.add(aura);
+
+      addBox(leftLeg, 0.16, 0.3, 0.18, -0.12, 0.15, 0, robeCol, hitCollector);
+      addBox(rightLeg, 0.16, 0.3, 0.18, 0.12, 0.15, 0, robeCol, hitCollector);
+      // Long cultist robe + ceremonial elemental stole & wide shoulders
+      addBox(body, 0.52, 0.72, 0.38, 0, 0.6, 0, robeCol, hitCollector);
+      addBox(body, 0.18, 0.68, 0.41, 0, 0.6, 0.01, trimCol, hitCollector);
+      addBox(body, 0.58, 0.18, 0.4, 0, 0.88, 0, trimCol, hitCollector);
+      // Pointed dark cultist cowl hood + shadowed face + glowing elemental eyes
+      addBox(body, 0.4, 0.38, 0.42, 0, 1.16, -0.02, robeCol, hitCollector);
+      addBox(body, 0.24, 0.22, 0.28, 0, 1.42, -0.06, robeCol, hitCollector);
+      addBox(body, 0.26, 0.22, 0.12, 0, 1.14, 0.16, 0x0b090e, hitCollector);
+      addBox(body, 0.07, 0.05, 0.05, -0.07, 1.16, 0.23, glowCol, undefined, glowCol, 2.5);
+      addBox(body, 0.07, 0.05, 0.05, 0.07, 1.16, 0.23, glowCol, undefined, glowCol, 2.5);
+      // Floating elemental focus gem near left hand
+      addBox(body, 0.16, 0.16, 0.16, -0.38, 0.74, 0.2, glowCol, undefined, glowCol, 2.2);
+      // Tall cultist staff with glowing elemental crystal
+      weaponPivot.position.set(0.36, 0.76, 0.12);
+      addBox(weaponPivot, 0.08, 1.38, 0.08, 0, 0.16, 0.14, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.22, 0.1, 0.18, 0, 0.78, 0.14, trimCol, hitCollector);
+      addBox(weaponPivot, 0.2, 0.26, 0.2, 0, 0.96, 0.14, glowCol, undefined, glowCol, 2.5);
+      break;
+    }
+
     case 'golem_clay':
     case 'golem_stone':
     case 'golem_blood': {
@@ -289,6 +410,158 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
       weaponPivot.position.set(0.28, 0.68, 0.1);
       addBox(weaponPivot, 0.06, 1.05, 0.06, 0, 0.22, 0.16, PALETTE.woodMuted, hitCollector);
       addBox(weaponPivot, 0.22, 0.18, 0.06, 0, 0.74, 0.16, PALETTE.steel, hitCollector);
+      break;
+    }
+
+    case 'archer': {
+      addBox(leftLeg, 0.13, 0.34, 0.14, -0.1, 0.17, 0, PALETTE.woodDark, hitCollector);
+      addBox(rightLeg, 0.13, 0.34, 0.14, 0.1, 0.17, 0, PALETTE.woodDark, hitCollector);
+      // Muted forest ranger cloak & quiver
+      addBox(body, 0.4, 0.52, 0.26, 0, 0.6, 0, 0x2f4d32, hitCollector);
+      addBox(body, 0.16, 0.44, 0.14, -0.1, 0.66, -0.18, PALETTE.woodMuted, hitCollector);
+      addBox(body, 0.3, 0.3, 0.3, 0, 1.02, 0, 0x253d28, hitCollector);
+      addBox(body, 0.22, 0.2, 0.14, 0, 1.0, 0.12, PALETTE.skinMuted, hitCollector);
+      // Longbow
+      weaponPivot.position.set(0.26, 0.7, 0.14);
+      addBox(weaponPivot, 0.07, 0.96, 0.08, 0, 0.04, 0.2, PALETTE.woodMuted, hitCollector);
+      addBox(weaponPivot, 0.05, 0.16, 0.22, 0, 0.46, 0.12, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.05, 0.16, 0.22, 0, -0.38, 0.12, PALETTE.woodDark, hitCollector);
+      break;
+    }
+
+    case 'crossbowman': {
+      addBox(leftLeg, 0.15, 0.34, 0.16, -0.12, 0.17, 0, PALETTE.ironDark, hitCollector);
+      addBox(rightLeg, 0.15, 0.34, 0.16, 0.12, 0.17, 0, PALETTE.ironDark, hitCollector);
+      // Garrison half-plate & burgundy tabard
+      addBox(body, 0.48, 0.54, 0.32, 0, 0.62, 0, 0x5c2628, hitCollector);
+      addBox(body, 0.52, 0.18, 0.34, 0, 0.82, 0, PALETTE.knightSteel, hitCollector);
+      // Kettle steel helm
+      addBox(body, 0.28, 0.26, 0.28, 0, 1.02, 0, PALETTE.skinMuted, hitCollector);
+      addBox(body, 0.44, 0.12, 0.44, 0, 1.16, 0, PALETTE.steelBright, hitCollector);
+      addBox(body, 0.3, 0.12, 0.3, 0, 1.24, 0, PALETTE.knightSteel, hitCollector);
+      // Heavy iron crossbow
+      weaponPivot.position.set(0.24, 0.68, 0.18);
+      addBox(weaponPivot, 0.12, 0.12, 0.72, 0, 0, 0.24, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.72, 0.08, 0.12, 0, 0.04, 0.46, PALETTE.steelBright, hitCollector);
+      addBox(weaponPivot, 0.05, 0.05, 0.45, 0, 0.08, 0.32, PALETTE.knightTrim, undefined, PALETTE.knightTrim, 0.8);
+      break;
+    }
+
+    case 'giant': {
+      // Towering elite giant brute with iron-banded hide armor & massive spiked war-club
+      addBox(leftLeg, 0.3, 0.48, 0.32, -0.24, 0.24, 0, 0x3b3532, hitCollector);
+      addBox(rightLeg, 0.3, 0.48, 0.32, 0.24, 0.24, 0, 0x3b3532, hitCollector);
+      addBox(body, 0.84, 0.78, 0.56, 0, 0.84, 0, 0x7a6b62, hitCollector);
+      // Iron harness & spiked shoulder pauldrons
+      addBox(body, 0.88, 0.24, 0.6, 0, 0.68, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.34, 0.3, 0.4, -0.52, 1.12, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.34, 0.3, 0.4, 0.52, 1.12, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.1, 0.22, 0.1, -0.58, 1.32, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.1, 0.22, 0.1, 0.58, 1.32, 0, PALETTE.bone, hitCollector);
+      // Heavy brutish head with iron brow & angry amber eyes
+      addBox(body, 0.42, 0.38, 0.4, 0, 1.4, 0.04, 0x87776d, hitCollector);
+      addBox(body, 0.44, 0.12, 0.42, 0, 1.56, 0.04, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.07, 0.05, 0.05, -0.1, 1.42, 0.24, 0xffaa33, undefined, 0xffaa33, 1.8);
+      addBox(body, 0.07, 0.05, 0.05, 0.1, 1.42, 0.24, 0xffaa33, undefined, 0xffaa33, 1.8);
+      // Left bulky arm
+      addBox(body, 0.26, 0.62, 0.28, -0.54, 0.68, 0.12, 0x7a6b62, hitCollector);
+      // Right arm wielding massive spiked war-club
+      weaponPivot.position.set(0.54, 0.88, 0.12);
+      addBox(weaponPivot, 0.24, 0.52, 0.24, 0, -0.18, 0.1, 0x7a6b62, hitCollector);
+      addBox(weaponPivot, 0.16, 1.35, 0.16, 0, 0.32, 0.24, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.36, 0.56, 0.36, 0, 0.82, 0.24, PALETTE.woodMuted, hitCollector);
+      addBox(weaponPivot, 0.44, 0.12, 0.44, 0, 0.86, 0.24, PALETTE.steel, hitCollector);
+      break;
+    }
+
+    case 'bear': {
+      // Wild Dire Forest Bear mini-boss — hulking quadruped/rearing grizzly with amber eyes & heavy claws
+      const furDark = 0x3b2618;
+      const furMid = 0x573822;
+      const furSnout = 0x7a563b;
+
+      const wildAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.62, 0.78, 18),
+        new THREE.MeshBasicMaterial({
+          color: 0xd98a36,
+          transparent: true,
+          opacity: 0.48,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      wildAura.rotation.x = -Math.PI / 2;
+      wildAura.position.y = 0.03;
+      root.add(wildAura);
+
+      // Thick legs
+      addBox(leftLeg, 0.28, 0.44, 0.34, -0.32, 0.22, -0.12, furDark, hitCollector);
+      addBox(rightLeg, 0.28, 0.44, 0.34, 0.32, 0.22, -0.12, furDark, hitCollector);
+      // Massive hunched bear torso & shaggy back hump
+      addBox(body, 0.84, 0.66, 1.12, 0, 0.62, 0, furMid, hitCollector);
+      addBox(body, 0.76, 0.36, 0.64, 0, 0.98, 0.16, furDark, hitCollector);
+      // Stubby tail
+      addBox(body, 0.22, 0.2, 0.22, 0, 0.64, -0.62, furDark, hitCollector);
+      // Broad bear head, ears, snout & glowing feral eyes
+      addBox(body, 0.54, 0.46, 0.48, 0, 0.88, 0.66, furMid, hitCollector);
+      addBox(body, 0.32, 0.24, 0.3, 0, 0.76, 0.94, furSnout, hitCollector);
+      addBox(body, 0.14, 0.14, 0.1, -0.22, 1.14, 0.6, furDark, hitCollector);
+      addBox(body, 0.14, 0.14, 0.1, 0.22, 1.14, 0.6, furDark, hitCollector);
+      addBox(body, 0.08, 0.06, 0.06, -0.14, 0.94, 0.9, 0xffaa2b, undefined, 0xffaa2b, 2.2);
+      addBox(body, 0.08, 0.06, 0.06, 0.14, 0.94, 0.9, 0xffaa2b, undefined, 0xffaa2b, 2.2);
+      // Heavy slashing forepaws (animated via weaponPivot!)
+      addBox(body, 0.26, 0.46, 0.32, -0.44, 0.26, 0.38, furDark, hitCollector);
+      weaponPivot.position.set(0.44, 0.56, 0.38);
+      addBox(weaponPivot, 0.28, 0.5, 0.34, 0, -0.22, 0.06, furDark, hitCollector);
+      addBox(weaponPivot, 0.3, 0.08, 0.18, 0, -0.44, 0.24, PALETTE.bone, hitCollector);
+      break;
+    }
+
+    case 'squirrel': {
+      // Agile woodland ambusher — compact chestnut body, light tan belly, twitchy ears, amber eyes & bushy curled tail
+      const furMain = 0x9c4620;
+      const furDark = 0x6e2e14;
+      const furHighlight = 0xba5b2d;
+      const bellyTan = 0xdcc096;
+
+      // Agile crouched hind legs & tiny paws
+      addBox(leftLeg, 0.14, 0.22, 0.2, -0.15, 0.11, -0.06, furDark, hitCollector);
+      addBox(leftLeg, 0.12, 0.07, 0.18, -0.15, 0.04, 0.06, furMain, hitCollector);
+      addBox(rightLeg, 0.14, 0.22, 0.2, 0.15, 0.11, -0.06, furDark, hitCollector);
+      addBox(rightLeg, 0.12, 0.07, 0.18, 0.15, 0.04, 0.06, furMain, hitCollector);
+
+      // Compact hunched chestnut torso & light tan belly
+      addBox(body, 0.36, 0.32, 0.52, 0, 0.3, 0, furMain, hitCollector);
+      addBox(body, 0.28, 0.14, 0.42, 0, 0.2, 0.05, bellyTan, hitCollector);
+      addBox(body, 0.3, 0.14, 0.28, 0, 0.44, -0.04, furHighlight, hitCollector);
+
+      // Left tiny forepaw
+      addBox(body, 0.1, 0.18, 0.12, -0.18, 0.18, 0.22, furDark, hitCollector);
+
+      // Head, tan cheeks/snout, twitchy pointed ears & fierce glowing amber eyes
+      addBox(body, 0.3, 0.26, 0.3, 0, 0.48, 0.28, furMain, hitCollector);
+      addBox(body, 0.22, 0.14, 0.18, 0, 0.42, 0.42, bellyTan, hitCollector);
+      addBox(body, 0.08, 0.06, 0.06, 0, 0.45, 0.52, 0x1c120e, hitCollector);
+      // Pointed twitchy upright ears (base + dark pointed tips)
+      addBox(body, 0.09, 0.15, 0.08, -0.11, 0.66, 0.24, furMain, hitCollector);
+      addBox(body, 0.06, 0.1, 0.06, -0.12, 0.76, 0.24, furDark, hitCollector);
+      addBox(body, 0.09, 0.15, 0.08, 0.11, 0.66, 0.24, furMain, hitCollector);
+      addBox(body, 0.06, 0.1, 0.06, 0.12, 0.76, 0.24, furDark, hitCollector);
+      // Glowing fierce amber eyes
+      addBox(body, 0.06, 0.06, 0.05, -0.1, 0.52, 0.42, 0xffb824, undefined, 0xffb824, 2.3);
+      addBox(body, 0.06, 0.06, 0.05, 0.1, 0.52, 0.42, 0xffb824, undefined, 0xffb824, 2.3);
+
+      // Large curved upward bushy voxel tail (classic S-curve silhouette!)
+      addBox(body, 0.22, 0.22, 0.24, 0, 0.34, -0.34, furDark, hitCollector);
+      addBox(body, 0.28, 0.3, 0.26, 0, 0.54, -0.46, furMain, hitCollector);
+      addBox(body, 0.34, 0.36, 0.3, 0, 0.82, -0.48, furHighlight, hitCollector);
+      addBox(body, 0.3, 0.28, 0.32, 0, 1.06, -0.32, furMain, hitCollector);
+      addBox(body, 0.22, 0.18, 0.24, 0, 1.14, -0.14, furHighlight, hitCollector);
+
+      // Slashing right forepaw & tiny sharp claws in weaponPivot
+      weaponPivot.position.set(0.18, 0.32, 0.22);
+      addBox(weaponPivot, 0.11, 0.2, 0.14, 0, -0.08, 0.04, furDark, hitCollector);
+      addBox(weaponPivot, 0.12, 0.05, 0.1, 0, -0.17, 0.12, PALETTE.bone, hitCollector);
       break;
     }
 
@@ -349,35 +622,165 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
       break;
     }
 
+    case 'arcane_archmage': {
+      // Towering levitating hooded grand archmage in obsidian & royal violet robes with glowing magenta-gold trim
+      const obsidian = 0x161020;
+      const royalViolet = 0x3e1c6b;
+      const deepPlum = 0x2a1447;
+      const arcaneGold = 0xe0b248;
+      const magentaGlow = 0xdf58ff;
+      const crimsonGlow = 0xff2e68;
+
+      // Ground pulsing arcane betrayal aura rings
+      const archAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.6, 0.82, 24),
+        new THREE.MeshBasicMaterial({
+          color: magentaGlow,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      archAura.rotation.x = -Math.PI / 2;
+      archAura.position.y = 0.03;
+      root.add(archAura);
+
+      const innerSigil = new THREE.Mesh(
+        new THREE.RingGeometry(0.34, 0.44, 6),
+        new THREE.MeshBasicMaterial({
+          color: crimsonGlow,
+          transparent: true,
+          opacity: 0.5,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      innerSigil.rotation.x = -Math.PI / 2;
+      innerSigil.position.y = 0.035;
+      root.add(innerSigil);
+
+      // Levitating robe tails (lifted slightly above the ground sigil)
+      addBox(leftLeg, 0.18, 0.26, 0.22, -0.14, 0.24, 0, obsidian, hitCollector);
+      addBox(leftLeg, 0.2, 0.07, 0.24, -0.14, 0.13, 0, arcaneGold, hitCollector);
+      addBox(rightLeg, 0.18, 0.26, 0.22, 0.14, 0.24, 0, obsidian, hitCollector);
+      addBox(rightLeg, 0.2, 0.07, 0.24, 0.14, 0.13, 0, arcaneGold, hitCollector);
+
+      // Towering obsidian & royal violet robes + ceremonial magenta-gold stole
+      addBox(body, 0.56, 0.78, 0.42, 0, 0.72, 0, obsidian, hitCollector);
+      addBox(body, 0.48, 0.52, 0.44, 0, 0.84, 0, royalViolet, hitCollector);
+      addBox(body, 0.18, 0.76, 0.46, 0, 0.72, 0.01, arcaneGold, hitCollector);
+      addBox(body, 0.08, 0.68, 0.48, 0, 0.72, 0.02, magentaGlow, undefined, magentaGlow, 1.8);
+      // Wide royal violet mantle & gold shoulder pauldrons
+      addBox(body, 0.74, 0.2, 0.48, 0, 1.08, -0.02, royalViolet, hitCollector);
+      addBox(body, 0.24, 0.16, 0.34, -0.38, 1.14, 0, arcaneGold, hitCollector);
+      addBox(body, 0.24, 0.16, 0.34, 0.38, 1.14, 0, arcaneGold, hitCollector);
+      // Long draped obsidian back cloak
+      addBox(body, 0.58, 0.92, 0.12, 0, 0.74, -0.26, deepPlum, hitCollector);
+
+      // Horned arcane collar framing the hood from behind
+      addBox(body, 0.54, 0.34, 0.14, 0, 1.28, -0.22, obsidian, hitCollector);
+      addBox(body, 0.14, 0.38, 0.14, -0.32, 1.44, -0.18, royalViolet, hitCollector);
+      addBox(body, 0.14, 0.38, 0.14, 0.32, 1.44, -0.18, royalViolet, hitCollector);
+      addBox(body, 0.1, 0.24, 0.1, -0.38, 1.66, -0.14, arcaneGold, hitCollector);
+      addBox(body, 0.1, 0.24, 0.1, 0.38, 1.66, -0.14, arcaneGold, hitCollector);
+      addBox(body, 0.08, 0.12, 0.08, -0.4, 1.8, -0.12, crimsonGlow, undefined, crimsonGlow, 2.2);
+      addBox(body, 0.08, 0.12, 0.08, 0.4, 1.8, -0.12, crimsonGlow, undefined, crimsonGlow, 2.2);
+
+      // Deep pointed obsidian hood, shadowed void face & glowing crimson-magenta eyes
+      addBox(body, 0.44, 0.42, 0.46, 0, 1.38, -0.02, obsidian, hitCollector);
+      addBox(body, 0.26, 0.24, 0.3, 0, 1.66, -0.08, deepPlum, hitCollector);
+      addBox(body, 0.46, 0.08, 0.48, 0, 1.2, 0.02, arcaneGold, hitCollector);
+      addBox(body, 0.28, 0.26, 0.14, 0, 1.36, 0.18, 0x08040c, hitCollector);
+      addBox(body, 0.08, 0.06, 0.06, -0.08, 1.39, 0.26, crimsonGlow, undefined, crimsonGlow, 2.6);
+      addBox(body, 0.08, 0.06, 0.06, 0.08, 1.39, 0.26, crimsonGlow, undefined, crimsonGlow, 2.6);
+      // Floating arcane crown crest
+      addBox(body, 0.22, 0.12, 0.08, 0, 1.84, 0.04, magentaGlow, undefined, magentaGlow, 2.2);
+
+      // Twin floating open grimoires flanking the shoulders
+      for (const side of [-1, 1]) {
+        const grimoire = new THREE.Group();
+        grimoire.position.set(side * 0.72, 1.26, 0.16);
+        grimoire.rotation.y = side * -0.35;
+        grimoire.rotation.x = 0.28;
+        // Dark crimson-violet covers
+        addBox(grimoire, 0.24, 0.05, 0.34, -0.11, 0, 0, 0x4a1230, hitCollector);
+        addBox(grimoire, 0.24, 0.05, 0.34, 0.11, 0, 0, 0x4a1230, hitCollector);
+        // Glowing open pages
+        const pageGlow = side < 0 ? magentaGlow : crimsonGlow;
+        addBox(grimoire, 0.2, 0.05, 0.28, -0.1, 0.04, 0, 0xf2e4c8, undefined, pageGlow, 0.85);
+        addBox(grimoire, 0.2, 0.05, 0.28, 0.1, 0.04, 0, 0xf2e4c8, undefined, pageGlow, 0.85);
+        // Floating rune crystal above each grimoire
+        addBox(grimoire, 0.1, 0.14, 0.1, 0, 0.24, 0, pageGlow, undefined, pageGlow, 2.4);
+        body.add(grimoire);
+      }
+
+      // Corruption staff in weaponPivot with glowing crimson-violet crystal core & orbiting arcane prongs
+      weaponPivot.position.set(0.46, 0.9, 0.16);
+      addBox(weaponPivot, 0.09, 1.66, 0.09, 0, 0.24, 0.14, obsidian, hitCollector);
+      addBox(weaponPivot, 0.14, 0.1, 0.14, 0, 0.72, 0.14, arcaneGold, hitCollector);
+      addBox(weaponPivot, 0.14, 0.1, 0.14, 0, -0.34, 0.14, arcaneGold, hitCollector);
+      // Horned staff cradle head
+      addBox(weaponPivot, 0.38, 0.1, 0.14, 0, 1.06, 0.14, arcaneGold, hitCollector);
+      addBox(weaponPivot, 0.09, 0.34, 0.1, -0.18, 1.24, 0.14, royalViolet, hitCollector);
+      addBox(weaponPivot, 0.09, 0.34, 0.1, 0.18, 1.24, 0.14, royalViolet, hitCollector);
+      // Glowing faceted crimson-violet corruption core
+      const staffCore = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.19, 0),
+        makeMat(crimsonGlow, crimsonGlow, 2.6)
+      );
+      staffCore.position.set(0, 1.28, 0.14);
+      weaponPivot.add(staffCore);
+      // Floating violet corruption shards flanking the core
+      addBox(weaponPivot, 0.08, 0.18, 0.08, -0.24, 1.46, 0.14, magentaGlow, undefined, magentaGlow, 2.4);
+      addBox(weaponPivot, 0.08, 0.18, 0.08, 0.24, 1.46, 0.14, magentaGlow, undefined, magentaGlow, 2.4);
+      addBox(weaponPivot, 0.09, 0.18, 0.09, 0, 1.56, 0.14, crimsonGlow, undefined, crimsonGlow, 2.4);
+      break;
+    }
+
     case 'dragon_fire':
     case 'dragon_ice':
-    case 'dragon_lightning': {
-      const scaleCol =
-        kind === 'dragon_fire'
+    case 'dragon_lightning':
+    case 'ally_dragon_fire':
+    case 'ally_dragon_ice':
+    case 'ally_dragon_lightning': {
+      const isAllyDragon =
+        kind === 'ally_dragon_fire' ||
+        kind === 'ally_dragon_ice' ||
+        kind === 'ally_dragon_lightning';
+      const isFireD = kind === 'dragon_fire' || kind === 'ally_dragon_fire';
+      const isIceD = kind === 'dragon_ice' || kind === 'ally_dragon_ice';
+      const scaleCol = isAllyDragon
+        ? isFireD
+          ? 0x3b1a1c
+          : isIceD
+            ? 0x203545
+            : 0x241d3d
+        : isFireD
           ? PALETTE.dragonFireScale
-          : kind === 'dragon_ice'
+          : isIceD
             ? PALETTE.dragonIceScale
             : PALETTE.dragonVoltScale;
-      const darkCol =
-        kind === 'dragon_fire'
+      const darkCol = isAllyDragon
+        ? 0x17141c
+        : isFireD
           ? PALETTE.dragonFireBelly
-          : kind === 'dragon_ice'
+          : isIceD
             ? PALETTE.dragonIceBelly
             : PALETTE.dragonVoltBelly;
-      const glowCol =
-        kind === 'dragon_fire'
-          ? PALETTE.dragonFireGlow
-          : kind === 'dragon_ice'
-            ? PALETTE.dragonIceGlow
-            : PALETTE.dragonVoltGlow;
+      const glowCol = isFireD
+        ? PALETTE.dragonFireGlow
+        : isIceD
+          ? PALETTE.dragonIceGlow
+          : PALETTE.dragonVoltGlow;
 
-      // Ground elemental boss aura ring
+      // Ground elemental boss aura ring (dual necro-green ring for harvested Undead Dragon Lieutenant!)
       const bossAura = new THREE.Mesh(
         new THREE.RingGeometry(0.65, 0.85, 22),
         new THREE.MeshBasicMaterial({
-          color: glowCol,
+          color: isAllyDragon ? PALETTE.necroGlow : glowCol,
           transparent: true,
-          opacity: 0.42,
+          opacity: isAllyDragon ? 0.56 : 0.42,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
@@ -412,20 +815,20 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
       addBox(weaponPivot, 0.09, 0.12, 0.38, -0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
       addBox(weaponPivot, 0.09, 0.12, 0.38, 0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
 
-      // Sweeping articulated voxel dragon wings!
+      // Sweeping articulated colossal voxel dragon wings!
       const lw = new THREE.Group();
       lw.position.set(-0.36, 0.88, 0.05);
-      addBox(lw, 0.85, 0.1, 0.55, -0.45, 0.14, -0.05, scaleCol, hitCollector);
-      addBox(lw, 0.72, 0.08, 0.44, -1.08, 0.24, -0.18, darkCol, hitCollector);
-      addBox(lw, 0.95, 0.1, 0.1, -0.46, 0.18, 0.22, glowCol, undefined, glowCol, 1.4);
+      addBox(lw, 1.05, 0.11, 0.66, -0.54, 0.16, -0.05, scaleCol, hitCollector);
+      addBox(lw, 0.92, 0.09, 0.52, -1.32, 0.28, -0.2, darkCol, hitCollector);
+      addBox(lw, 1.15, 0.11, 0.11, -0.56, 0.2, 0.26, glowCol, undefined, glowCol, 1.5);
       body.add(lw);
       leftWing = lw;
 
       const rw = new THREE.Group();
       rw.position.set(0.36, 0.88, 0.05);
-      addBox(rw, 0.85, 0.1, 0.55, 0.45, 0.14, -0.05, scaleCol, hitCollector);
-      addBox(rw, 0.72, 0.08, 0.44, 1.08, 0.24, -0.18, darkCol, hitCollector);
-      addBox(rw, 0.95, 0.1, 0.1, 0.46, 0.18, 0.22, glowCol, undefined, glowCol, 1.4);
+      addBox(rw, 1.05, 0.11, 0.66, 0.54, 0.16, -0.05, scaleCol, hitCollector);
+      addBox(rw, 0.92, 0.09, 0.52, 1.32, 0.28, -0.2, darkCol, hitCollector);
+      addBox(rw, 1.15, 0.11, 0.11, 0.56, 0.2, 0.26, glowCol, undefined, glowCol, 1.5);
       body.add(rw);
       rightWing = rw;
       break;
@@ -548,9 +951,18 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
   const isFriendly =
     kind === 'necromancer' ||
     kind === 'skeleton' ||
+    kind === 'skeleton_archer' ||
+    kind === 'skeleton_healer' ||
+    kind === 'skeleton_brute' ||
+    kind === 'apprentice_fire' ||
+    kind === 'apprentice_ice' ||
+    kind === 'apprentice_lightning' ||
     kind === 'golem_clay' ||
     kind === 'golem_stone' ||
-    kind === 'golem_blood';
+    kind === 'golem_blood' ||
+    kind === 'ally_dragon_fire' ||
+    kind === 'ally_dragon_ice' ||
+    kind === 'ally_dragon_lightning';
 
   let hpBarBg: THREE.Mesh | undefined;
   let hpBarFill: THREE.Mesh | undefined;
@@ -558,6 +970,7 @@ export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
   if (
     kind !== 'necromancer' &&
     kind !== 'champion' &&
+    kind !== 'arcane_archmage' &&
     kind !== 'king' &&
     kind !== 'king_fire' &&
     kind !== 'king_ice' &&

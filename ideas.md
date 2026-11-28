@@ -1,14 +1,81 @@
-# Ideas
+# Executable Backlog
 
-## Just Ideas
- - 
+## Ideas
+<!-- Queue new ideas here as "- ..." bullets -->
+- Add cut scenes to all special events
 
-## TODO
+## Blocked
+Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
+- Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
 
-- on the pause screen, show the current king and a closeup portrait with animation
+## Complex Problems to think about
+
+- **[Done] Parallelize new ideas for faster agent execution:**
+  - *Root cause:* Mega-files (`src/sim/engine.ts`, `src/ui/overlays.ts`, `src/campaign/mapGen.ts`) create merge-conflict gravity when multiple agents run concurrently.
+  - *Shipped pattern:* Run an upfront **Types Freeze** in `src/types.ts` + extract pure seam modules (`src/sim/specialEvents.ts`, `src/sim/hordeRules.ts`, `src/sim/balanceMetrics.ts`), fan out parallel workers across strictly disjoint file ownership (Art/Scene vs. Campaign/UI vs. Tooling/Audio), and wire thin coordinator glue at the end.
+  - *Open next step:* Further decompose `src/sim/engine.ts` (`spells.ts`, `combat.ts`, `cutscenes.ts`) and use lighter worker models when running 3+ concurrent agents to avoid rate limits.
+- **[Done] Keep build & verification times ultra-short (<30s budget, ~1.4s actual):**
+  - *Shipped:* `scripts/verify.mjs` runs incremental `tsc --noEmit` (`.tmp-tsc/tsconfig.tsbuildinfo`), `npm test` (`esbuild` + `node --test`), and `vite build` (`three` split into a dedicated vendor chunk) **in parallel** (`~1.4s`), plus `<1s` `npm run verify:fast` and on-demand `npm run verify:full`.
+- **[Done] Record structured gameplay signals to close the agent feedback loop:**
+  - *Shipped:* `npm run dev` streams timestamped NDJSON events via `POST /__telemetry` straight to `.telemetry/events.jsonl` (with download export in production), combining discrete lifecycle events, **5-second combat heartbeats** (HP %, shield, mana/OOM seconds, horde/enemy counts), an **`F8` player bookmark hotkey** (`player_marker`), and a compact agent digest via `npm run telemetry:summary`.
+- **[Partial — Next Step] Testable difficulty balance (objective function + headless sim):**
+  - *Shipped static layer:* `src/sim/balanceMetrics.ts` computes composite Threat Index $T(r,t,d,g)$ from armor-adjusted Effective HP and raw wave DPS, Wave TTK, and estimated full-run duration, guarded by `tests/invariants.test.ts` and `npm run balance:report`.
+  - *Open next step:* Decouple `GameEngine` state stepping from Three.js rendering behind a thin `SceneBridge` so headless Monte Carlo bots (`npm run balance:sim`) can validate target guardrail bands (`minHpRatio`, `oomPct`, spell damage share `<55%`, horde churn, and Easy/Normal/Hard clear rates) using the exact same JSONL telemetry analyzer.
+- **[Done] Ideal run length & pacing ("faster and more fun" without losing tactical weight):**
+  - *Research sweet spot:* Pure horde survivors peak at **20–30 min** (*Vampire Survivors*, *Brotato*); room-based roguelikes with safe shop/map breaks sustain **30–45 min** (*Hades*).
+  - *Shipped alignment:* Difficulty tied directly to session arc — **Easy (3 towns/realm, ~18–22 min)**, **Normal (5 towns/realm, ~32–38 min)**, **Hard (7 towns/realm, ~48–55 min with mid-run auto-save/resume)** — paired with brisk wave breathers (`1.4s`), `1/2/3` reward hotkeys, Special Events, Dragon Eggs, and Talent Ultimates.
 
 ## Done
 
+- Add cut scenes to all special events
+- parallelize new ideas for faster agent execution (Types Freeze + disjoint seam architecture + parallel workers)
+- shorten build and verification times (<30s budget via parallel scripts/verify.mjs, incremental tsc & Three.js vendor chunking — ~1.4s total)
+- ensure menu font works and is visible
+- add a new mountain town, similar rewards to base towns
+- add special events which sometimes triggers special encounters at specific locations
+- add special event that sometimes have dragon eggs as rewards; sometimes a powerful dragon will interrupt the round and fight everyone, the towns' people fight both the player and the dragon and vice versa 
+- add special event at an arcane temple if that temple has a rare mage boss, that casts "Uprising" and temporarily turns your horde against the player
+- add special event in the forest where squirrels attack from the trees
+- for all special events, add unique scenery and effect relevant to the theme and event type
+- All special events should be labeled on the map node for the player to choose
+- menu (title and pause menu) should be simpler with only the menu items and the title and current king only in the pause menu. make the font an animated and custom elemental themed font (default for all menu items and each should be differnt element), the title etched in a gravestone that acts as a backdrop for the menu. All fonts in menu should be animated.  Make the Easy/Medium/Hard buttons that glow magically, easy should be green, normal blue, and hard red.
+- fire environmental hazards should light anything it hits on fire, buildings, enemies, and players.
+- ice environmental hazards should slow down anything it hits.
+- lightning environmental hazards should shock anything it hits, stunning it for a moment.
+- make lightning environmental effect slower and cause knockback on impact.
+- make more of the horde basic skeletons, the power distribution should look like a wide pyramid
+- testable difficulty balance (is there a well-defied function and metrics?)
+- make the game faster and more fun
+- make the game last the right amount of time (40 minutes?) -- is there any research to suggest ideal time?
+- record important signals from the game to aid agent execution (should log important info and be able to save it to a file that the agent knows about and should be logged as an event stream with time stamps and all relevant info. I want the data to be something that can be a valuable feedback to a coding agent
+- make easy 3 town realms, but easier overall
+- add hard mode that is 7 long and much harder
+- add a new talent tree that is persistent across runs; add local storage to the browser to save the player's talents and scores
+- give 1 talent point for each successful run (omniboss kill)
+- 10 talents be similar to and including: +1 max luitenants, +10% movement, +10% crit, +2 max manas, +10% attack, +10% cooldown, +10% health, +10% armor, for example. make a tree that makes sense, is balanced, and interesting
+- give a free talent point at the start. max 3 points per tier. so max 30 points total., tree should have branches for each spell, only including: shield, magic missle, dash, homing, chain lightning, regeneration, fire, ice, conjuration including starting golem luitenants, raise ratio of specific units, make luitenant more powerful, upgrade healers to revive fallen luitenants (which could include the dragon as the ultimate end node for that branch). ultimate skills for the branches should include: fire blizzard, larger horde, infinite regenerating shield, map-wide ice storm, lieutenant revive, screen-wide chain lightning, map-seeker rocket, free instant dash, spawning golem lieutenants, stronger ice lieutenants
+- award talent points for every town boss killed and start the player with 1 talent point and present the talent tree at the very beginning of the game as well as allowing players to store up unspent talent point.
+- 3-save-slot system in main menu with delete progression reset button + Save Game / Load Game in pause menu + automatic saves
+- add a new dragon persistent luitenant that is larger and more powerful than than golems. every dragon upon kill presents the player with a choice: can be harvested as a powerful new luitenant, or kill them for a rare reward
+- add new mage apprentice luitenants that need recruited from towns, that look like cultists with robes. they attack from a distance with different elemental magic, which are basic versions of the PC's spells, but only the fire, ice, and lightning spells.
+- add some variation to the horde skeleton units, such as archers, armored brute skeletons, healers
+- make the horde variation subject to a power and distribution hierachy from left to right of (basic skeleton < archer < healer < brute < mage apprentice)
+- figure out royal gold; give a reward and shop for stealing gold, add some punishment for it getting too high
+- add small environmental hazards that are thematic to that town. ice blizzard that sweeps the map, fire hazards that rain down fire balls, twisting spirals in the arcane temples, lightning striking the field in storm arenas, bear attacks in the forest (bear should be a mini-boss in addition to the townfolk. if a bear spawns and there are no other bears alive, then they should target the town NPCs as well)
+- magic missile once upgraded is too overpowered. balance other spells to be more similar in utility
+- the sound design is nice and minimal. add a little more audio dynamicism to the mini boss, boss, and fights to distiniguish themselves. step up the beat a little bit so to speak. drums in the forest. distorted guitar in the fire towns, trumpet in neutral towns, idle melody in the ice towns, ethereal effect for the arcane towns
+- slow down play. too easy or rounds too fast right now, definitely too long overall so will need to shorten the larger path.
+- fix escape key since it cancels fullscreen when coming out of the menu
+- add giants as an elite enemy
+- add a homing upgrade for magic missile
+- add more ranged enemy units
+- add more mage enemy units in later tiers
+- bosses and kings should have extra moves
+- kings should always have a large area of effect damage
+- dragons should be bigger
+- add books to the temple background
+- add fullscreen option in menu, simple toggle for windows/fullscreen
+- on the pause screen, show the current king and a closeup portrait with animation
 - include at least one thematic reward in each town e.g. an ice town should reward an ice upgrade
 - add shield upgrades that extend the time it lasts. add a shield indicator on  your health bar
 - add a towntheme is more like a magic temple with altars and hex symbols, would reward mana regen, new spells

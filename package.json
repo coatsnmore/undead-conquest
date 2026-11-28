@@ -6,6 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node scripts/run-tests.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:fast": "node ./node_modules/typescript/bin/tsc --noEmit && node scripts/run-tests.mjs",
+    "smoke": "node scripts/smoke-test.mjs",
+    "verify:full": "npm run verify && npm run smoke && npm run balance:report",
+    "balance:report": "node scripts/balance-report.mjs",
+    "telemetry:summary": "node scripts/telemetry-summary.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

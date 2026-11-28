@@ -9,6 +9,8 @@
     "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "moduleDetection": "force",
+    "incremental": true,
+    "tsBuildInfoFile": ".tmp-tsc/tsconfig.tsbuildinfo",
     "noEmit": true,
     "strict": true,
     "noUnusedLocals": false,

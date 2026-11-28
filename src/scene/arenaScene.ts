@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildEnvironmentProps, PALETTE } from '../art/voxelBuilder';
-import type { TownTheme } from '../types';
+import type { SpecialEventId, TownTheme } from '../types';
 
 export type ArenaTheme = 'default' | TownTheme;
 
@@ -183,6 +183,7 @@ export class ArenaScene {
     this.themeTextures = {
       default: this.createThemeTileTexture('default'),
       neutral: this.createThemeTileTexture('neutral'),
+      mountain: this.createThemeTileTexture('mountain'),
       fire: this.createThemeTileTexture('fire'),
       ice: this.createThemeTileTexture('ice'),
       lightning: this.createThemeTileTexture('lightning'),
@@ -497,6 +498,26 @@ export class ArenaScene {
         ctx.strokeRect(x, y, w, h);
         ctx.globalAlpha = 1;
       }
+    } else if (theme === 'mountain') {
+      ctx.fillStyle = '#252a32';
+      ctx.fillRect(0, 0, size, size);
+      const stones = [
+        [2, 2, 60, 58, '#363d47'],
+        [66, 2, 60, 62, '#2f3640'],
+        [2, 64, 58, 62, '#323943'],
+        [64, 68, 62, 58, '#3d4550'],
+      ] as const;
+      for (const [x, y, w, h, color] of stones) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = '#1b2028';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = 'rgba(205,226,245,0.12)';
+        ctx.fillRect(x + 4, y + 4, w - 10, 5);
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.fillRect(x + 12, y + 26, 18, 6);
+      }
     } else {
       ctx.fillStyle = '#18161a';
       ctx.fillRect(0, 0, size, size);
@@ -532,8 +553,12 @@ export class ArenaScene {
    * Switches the 3D arena atmosphere & perimeter props to match the town's theme
    * (neutral, forest, temple, fire, ice, lightning, omni) and optionally adds massive Castle structures!
    */
-  public setEnvironmentTheme(theme: ArenaTheme, isCastle = false): void {
-    const key = `${theme}:${isCastle ? 'castle' : 'town'}`;
+  public setEnvironmentTheme(
+    theme: ArenaTheme,
+    isCastle = false,
+    specialEvent?: SpecialEventId
+  ): void {
+    const key = `${theme}:${isCastle ? 'castle' : 'town'}:${specialEvent ?? 'none'}`;
     if (this.currentThemeKey === key && this.themeGroup.children.length > 0) return;
     this.currentThemeKey = key;
 
@@ -634,6 +659,19 @@ export class ArenaScene {
       this.braziers.forEach((b) => b.color.setHex(0xe89643));
 
       this.buildNeutralVillageTheme();
+    } else if (theme === 'mountain') {
+      this.scene.background = new THREE.Color(0x0d131b);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x0d131b);
+      this.hemiLight.color.setHex(0x9ab4cc);
+      this.hemiLight.groundColor.setHex(0x1e252e);
+      this.moonLight.color.setHex(0xdcebff);
+      this.rimLight.color.setHex(0x6e94b8);
+      this.borderRingMat.color.setHex(0x8faac2);
+      this.borderRingMat.opacity = 0.65;
+      this.braziers.forEach((b) => b.color.setHex(0x9ec8f0));
+
+      this.buildMountainTheme();
+      this.buildAmbientParticles('snow', 42);
     } else if (theme === 'omni') {
       this.scene.background = new THREE.Color(0x110a16);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x110a16);
@@ -664,6 +702,174 @@ export class ArenaScene {
     // Monumental towering castle keeps, cathedral spires & citadel walls for King's Castle battles!
     if (isCastle) {
       this.buildMonumentalCastleBackdrop(theme);
+    }
+
+    // Unique 3D scenery & ambient effects for active Special Event encounters!
+    if (specialEvent) {
+      this.buildSpecialEventScenery(specialEvent);
+    }
+  }
+
+  /**
+   * Mountain Town Theme: Layered snow-capped granite peaks, highland mine bastions & alpine pines.
+   */
+  private buildMountainTheme(): void {
+    const peakCount = 16;
+    for (let i = 0; i < peakCount; i++) {
+      const a = (i / peakCount) * Math.PI * 2 + 0.1;
+      const r = this.arenaRadius + 10.5 + (i % 3) * 3.8;
+      const peak = new THREE.Group();
+      peak.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      peak.lookAt(0, 0, 0);
+
+      const h = 8.5 + (i % 4) * 3.2;
+      const w = 7.2 + (i % 3) * 2.2;
+      addThemeBox(peak, w, h * 0.48, w * 0.85, 0, h * 0.24, 0, 0x3b424d);
+      addThemeBox(peak, w * 0.72, h * 0.36, w * 0.65, 0.3, h * 0.62, 0.2, 0x4b5463);
+      addThemeBox(peak, w * 0.42, h * 0.26, w * 0.42, 0.1, h * 0.88, 0.1, 0x626e7f);
+      addThemeBox(peak, w * 0.36, h * 0.18, w * 0.36, 0.1, h * 1.02, 0.1, 0xdbe9f6);
+      this.themeGroup.add(peak);
+    }
+
+    const propCount = 18;
+    for (let i = 0; i < propCount; i++) {
+      const a = (i / propCount) * Math.PI * 2 + 0.22;
+      const r = this.arenaRadius + 3.2 + (i % 2) * 2.1;
+      const prop = new THREE.Group();
+      prop.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      prop.lookAt(0, 0, 0);
+
+      if (i % 3 === 0) {
+        addThemeBox(prop, 1.1, 3.6, 1.3, -1.6, 1.8, 0, 0x4c5460);
+        addThemeBox(prop, 1.1, 3.6, 1.3, 1.6, 1.8, 0, 0x4c5460);
+        addThemeBox(prop, 4.6, 1.0, 1.6, 0, 3.8, 0, 0x5c6675);
+        addThemeBox(prop, 2.2, 2.8, 0.6, 0, 1.4, -0.35, 0x15181e);
+        addThemeBox(prop, 0.35, 0.45, 0.35, 0, 3.0, 0.7, 0xffc66d, 0xffaa33, 1.8);
+      } else if (i % 3 === 1) {
+        addThemeBox(prop, 0.55, 2.1, 0.55, 0, 1.05, 0, PALETTE.woodDark);
+        addThemeBox(prop, 2.4, 1.3, 2.4, 0, 2.4, 0, 0x264234);
+        addThemeBox(prop, 1.7, 1.2, 1.7, 0, 3.5, 0, 0x2e4f3f);
+        addThemeBox(prop, 1.0, 0.9, 1.0, 0, 4.4, 0, 0xd4e6f5);
+      } else {
+        addThemeBox(prop, 2.2, 1.5, 1.9, -0.4, 0.75, 0, 0x454e59);
+        addThemeBox(prop, 1.5, 1.0, 1.4, 1.1, 0.5, 0.3, 0x535e6b);
+        addThemeBox(prop, 0.55, 0.4, 0.45, -0.2, 1.45, 0.55, 0x8cc8f5, 0x62aee8, 1.1);
+      }
+      this.themeGroup.add(prop);
+    }
+  }
+
+  /**
+   * Builds unique 3D environmental scenery & ambient effects for active Special Events!
+   */
+  private buildSpecialEventScenery(event: SpecialEventId): void {
+    if (event === 'dragon_intrusion') {
+      const nestAngle = -Math.PI * 0.72;
+      const nestDist = this.arenaRadius + 4.4;
+      const nest = new THREE.Group();
+      nest.position.set(Math.cos(nestAngle) * nestDist, 0, Math.sin(nestAngle) * nestDist);
+      nest.lookAt(0, 0, 0);
+
+      addThemeBox(nest, 7.6, 1.5, 7.0, 0, 0.75, 0, 0x2c1b18);
+      addThemeBox(nest, 6.0, 0.9, 5.6, 0, 1.85, 0, 0x45261e);
+      for (let s = 0; s < 6; s++) {
+        const sa = (s / 6) * Math.PI * 2;
+        addThemeBox(
+          nest,
+          1.2,
+          3.4 + (s % 2) * 1.4,
+          1.2,
+          Math.cos(sa) * 3.1,
+          2.2,
+          Math.sin(sa) * 2.8,
+          0x24171a
+        );
+      }
+      const eggGroup = new THREE.Group();
+      eggGroup.position.set(0, 3.2, 0);
+      addThemeBox(eggGroup, 1.9, 2.2, 1.9, 0, 0, 0, 0x4d1d16, 0xff5a18, 0.55);
+      addThemeBox(eggGroup, 2.2, 1.3, 2.2, 0, -0.15, 0, 0x632519, 0xff7b24, 0.65);
+      addThemeBox(eggGroup, 1.3, 0.7, 1.3, 0, 1.3, 0, 0xffb830, 0xffaa22, 1.7);
+      addThemeBox(eggGroup, 2.35, 0.25, 2.35, 0, 0.1, 0, 0xffd166, 0xffb830, 2.0);
+      nest.add(eggGroup);
+      this.floatingCrystals.push({ mesh: eggGroup, baseY: 3.3, phase: 0.4 });
+
+      const eggLight = new THREE.PointLight(0xff8c32, 26, 36, 1.4);
+      eggLight.position.set(0, 4.8, 0.5);
+      nest.add(eggLight);
+      this.fireLights.push(eggLight);
+      this.themeGroup.add(nest);
+
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.4;
+        const r = this.arenaRadius + 2.2;
+        const vent = new THREE.Group();
+        vent.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        addThemeBox(vent, 1.8, 0.65, 1.8, 0, 0.32, 0, 0x2b1916);
+        addThemeBox(vent, 1.0, 0.3, 1.0, 0, 0.66, 0, 0xff7b29, 0xff5a18, 2.0);
+        this.themeGroup.add(vent);
+      }
+      this.buildAmbientParticles('ember', 44);
+    } else if (event === 'arcane_uprising') {
+      const obeliskCount = 5;
+      for (let i = 0; i < obeliskCount; i++) {
+        const a = (i / obeliskCount) * Math.PI * 2 - Math.PI * 0.5;
+        const r = this.arenaRadius + (i === 0 ? 4.0 : 3.2);
+        const ob = new THREE.Group();
+        ob.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        ob.lookAt(0, 0, 0);
+
+        const h = i === 0 ? 9.2 : 6.0;
+        addThemeBox(ob, 2.4, 1.0, 2.4, 0, 0.5, 0, 0x1e1129);
+        addThemeBox(ob, 1.5, h, 1.5, 0, h * 0.5 + 0.8, 0, 0x2a143b);
+        addThemeBox(ob, 1.65, 0.35, 1.65, 0, h * 0.55, 0, 0xff2e68, 0xff2e68, 2.1);
+        addThemeBox(ob, 1.65, 0.35, 1.65, 0, h * 0.82, 0, 0xdf58ff, 0xdf58ff, 2.0);
+
+        const shard = new THREE.Group();
+        shard.position.set(0, h + 1.8, 0);
+        addThemeBox(shard, 0.9, 1.5, 0.9, 0, 0, 0, 0xff2e68, 0xff2e68, 2.4);
+        addThemeBox(shard, 1.35, 0.25, 1.35, 0, 0, 0, 0xdf58ff, 0xdf58ff, 2.0);
+        ob.add(shard);
+        this.floatingCrystals.push({ mesh: shard, baseY: h + 1.8, phase: i * 1.1 });
+        this.themeGroup.add(ob);
+      }
+
+      const corruptRing = new THREE.Mesh(
+        new THREE.RingGeometry(this.arenaRadius - 1.4, this.arenaRadius - 0.5, 64),
+        new THREE.MeshBasicMaterial({
+          color: 0xff2e68,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      corruptRing.rotation.x = -Math.PI / 2;
+      corruptRing.position.y = 0.045;
+      this.themeGroup.add(corruptRing);
+      this.buildAmbientParticles('arcane', 40);
+    } else if (event === 'forest_squirrels') {
+      const treeCount = 10;
+      for (let i = 0; i < treeCount; i++) {
+        const a = (i / treeCount) * Math.PI * 2 + 0.15;
+        const r = this.arenaRadius + 2.4;
+        const tree = new THREE.Group();
+        tree.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        tree.lookAt(0, 0, 0);
+
+        addThemeBox(tree, 1.7, 6.8, 1.7, 0, 3.4, 0, 0x3b2618);
+        addThemeBox(tree, 0.8, 1.1, 0.4, 0, 4.2, 0.78, 0x120b07);
+        addThemeBox(tree, 5.2, 2.4, 4.8, 0, 7.2, 0.8, 0x265229);
+        addThemeBox(tree, 4.0, 1.8, 3.8, 0, 9.0, 0.6, 0x366e35);
+        addThemeBox(tree, 0.14, 0.12, 0.12, -0.22, 4.25, 1.0, 0xffb824, 0xffb824, 2.5);
+        addThemeBox(tree, 0.14, 0.12, 0.12, 0.22, 4.25, 1.0, 0xffb824, 0xffb824, 2.5);
+        addThemeBox(tree, 0.14, 0.12, 0.12, -1.1, 6.8, 3.25, 0xffb824, 0xffb824, 2.5);
+        addThemeBox(tree, 0.14, 0.12, 0.12, -0.78, 6.8, 3.25, 0xffb824, 0xffb824, 2.5);
+        addThemeBox(tree, 0.65, 0.72, 0.65, 1.4, 0.36, 1.3, 0xb8863b);
+        addThemeBox(tree, 0.76, 0.28, 0.76, 1.4, 0.74, 1.3, 0x5c3a1e);
+        this.themeGroup.add(tree);
+      }
+      this.buildAmbientParticles('firefly', 46);
     }
   }
 
@@ -742,16 +948,33 @@ export class ArenaScene {
       // Flanking runic obelisks
       addThemeBox(altar, 0.42, 2.6, 0.42, -1.25, 1.45, -0.35, 0x3b314d);
       addThemeBox(altar, 0.42, 2.6, 0.42, 1.25, 1.45, -0.35, 0x3b314d);
-      // Floating glowing hex crystal above altar
-      const crystal = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.45, 0),
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? 0xc77dff : 0x6ef0ff,
-        })
-      );
-      crystal.position.set(0, 2.45, 0);
-      altar.add(crystal);
-      this.floatingCrystals.push({ mesh: crystal, baseY: 2.45, phase: i * 0.9 });
+      // Open glowing arcane spellbook resting on the altar slab + stacked tomes beside it
+      addThemeBox(altar, 0.84, 0.08, 0.56, 0, 1.54, 0.14, 0x4c1d2e);
+      addThemeBox(altar, 0.74, 0.09, 0.48, 0, 1.59, 0.14, 0xe8dcc2, 0xc77dff, 0.45);
+      addThemeBox(altar, 0.34, 0.12, 0.24, -0.78, 1.55, 0.05, 0x263f6b);
+      addThemeBox(altar, 0.3, 0.11, 0.22, -0.76, 1.66, 0.06, 0x6e2430);
+      addThemeBox(altar, 0.32, 0.11, 0.24, 0.78, 1.55, -0.04, 0x244f38);
+
+      // Floating glowing hex crystal or levitating open grimoire above altar!
+      if (i % 2 === 0) {
+        const crystal = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.45, 0),
+          new THREE.MeshBasicMaterial({ color: 0xc77dff })
+        );
+        crystal.position.set(0, 2.55, 0);
+        altar.add(crystal);
+        this.floatingCrystals.push({ mesh: crystal, baseY: 2.55, phase: i * 0.9 });
+      } else {
+        const tome = new THREE.Group();
+        addThemeBox(tome, 0.46, 0.06, 0.62, -0.22, 0, 0, 0x521d36);
+        addThemeBox(tome, 0.46, 0.06, 0.62, 0.22, 0, 0, 0x521d36);
+        addThemeBox(tome, 0.4, 0.07, 0.54, -0.2, 0.04, 0, 0xf0e4c8, 0x7ce8ff, 0.55);
+        addThemeBox(tome, 0.4, 0.07, 0.54, 0.2, 0.04, 0, 0xf0e4c8, 0xc77dff, 0.55);
+        tome.position.set(0, 2.5, 0.05);
+        tome.rotation.x = 0.28;
+        altar.add(tome);
+        this.floatingCrystals.push({ mesh: tome, baseY: 2.5, phase: i * 0.9 });
+      }
 
       if (i % 2 === 0) {
         const light = new THREE.PointLight(0xb86bff, 18, 20, 1.6);
@@ -760,6 +983,37 @@ export class ArenaScene {
       }
 
       this.themeGroup.add(altar);
+    }
+
+    // 14 Towering Gothic Temple Bookshelves & Lecterns packed with colorful leather-bound books!
+    const bookColors = [0x7c1f29, 0x2b3f73, 0x29593b, 0x8c6828, 0x562b6b, 0x6b3a22];
+    const shelfCount = 14;
+    for (let i = 0; i < shelfCount; i++) {
+      const a = (i / shelfCount) * Math.PI * 2 + 0.16;
+      const r = this.arenaRadius + 4.4 + (i % 2) * 1.4;
+      const bookcase = new THREE.Group();
+      bookcase.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      bookcase.lookAt(0, 0, 0);
+
+      // Dark carved wood & obsidian frame
+      addThemeBox(bookcase, 2.8, 4.4, 0.95, 0, 2.2, -0.2, 0x261d2e);
+      addThemeBox(bookcase, 3.05, 0.28, 1.1, 0, 4.45, -0.1, 0x3b2f47);
+      // 3 rows of vertical leather books facing the arena
+      for (let row = 0; row < 3; row++) {
+        const shelfY = 0.95 + row * 1.15;
+        addThemeBox(bookcase, 2.6, 0.14, 0.92, 0, shelfY - 0.42, 0.02, 0x3b2c22);
+        for (let b = 0; b < 7; b++) {
+          const bx = -1.05 + b * 0.35;
+          const bh = 0.56 + ((i + row + b) % 3) * 0.11;
+          const bCol = bookColors[(i * 3 + row * 2 + b) % bookColors.length];
+          addThemeBox(bookcase, 0.26, bh, 0.52, bx, shelfY - 0.34 + bh / 2, 0.12, bCol);
+        }
+      }
+      // Glowing purple candle / scroll pedestal beside the bookshelf
+      addThemeBox(bookcase, 0.45, 1.35, 0.45, 1.75, 0.68, 0.25, 0x3b314d);
+      addThemeBox(bookcase, 0.52, 0.12, 0.38, 1.75, 1.4, 0.25, 0xeadcc0, 0xc77dff, 0.4);
+
+      this.themeGroup.add(bookcase);
     }
   }
 

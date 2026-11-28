@@ -1,21 +1,42 @@
 import * as THREE from 'three';
 import { buildCorpseMesh, buildUnitRig, PALETTE } from '../art/voxelBuilder';
 import { InputManager } from '../core/input';
+import { telemetry } from '../core/telemetry';
 import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
 import { sound } from './audio';
+import { HazardSystem } from './hazards';
+import {
+  computeUnitScaling,
+  getBossDialogue,
+  getRoyalGoldAlert,
+  isValidCombatTarget,
+  pickNextSkeletonKind,
+  type SkeletonBreakdown,
+} from './hordeRules';
 import { SpatialHashGrid } from './spatialHash';
+import {
+  getSpecialEventCutscene,
+  selectUprisingTargets,
+  SPECIAL_EVENT_META,
+} from './specialEvents';
+import { VfxSystem } from './vfx';
+import { computeCampaignWaveCounts, computeSkirmishWaveCounts } from './waves';
 import {
   getSpellDisplayDamage,
   getSpellTierSpec,
+  isSkeletonKind,
   SPELL_DEFS,
   SPELL_ORDER,
   UNIT_STATS,
   type CampaignNode,
   type CampaignState,
   type Corpse,
+  type DragonElement,
   type Faction,
   type GolemVariant,
   type HordeStance,
+  type SkeletonKind,
+  type SpecialEventId,
   type SpellId,
   type Unit,
   type UnitKind,
@@ -33,8 +54,23 @@ interface Projectile {
   life: number;
   color: number;
   pierceLeft: number;
+  homingRate: number;
+  homingRange: number;
+  preferredTargetId: number | null;
+  splashRadius?: number;
   hitIds: Set<number>;
   mesh: THREE.Mesh;
+}
+
+interface FallenLieutenantRecord {
+  kind: UnitKind;
+  name: string;
+  maxHp: number;
+  damage: number;
+  golemVariant?: GolemVariant;
+  golemInfusion?: string;
+  allyDragonElement?: DragonElement;
+  apprenticeElement?: DragonElement;
 }
 
 interface LingeringZone {
@@ -50,54 +86,12 @@ interface LingeringZone {
   mesh: THREE.Group;
 }
 
-interface TelegraphAoE {
-  x: number;
-  z: number;
-  radius: number;
-  delay: number;
-  age: number;
-  damage: number;
-  faction: Faction;
-  color: number;
-  mesh: THREE.Group;
-  fillMesh: THREE.Mesh;
-}
-
-interface Particle {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-  mesh: THREE.Mesh;
-}
-
-interface TransientMesh {
-  mesh: THREE.Object3D;
-  life: number;
-  maxLife: number;
-  expandRate?: number;
-}
-
-interface FloatingText {
-  x: number;
-  y: number;
-  z: number;
-  life: number;
-  maxLife: number;
-  el: HTMLDivElement;
-}
-
 export interface EngineCallbacks {
   onBanner: (text: string) => void;
   onNodeVictory: (node: CampaignNode | null) => void;
   onDefeat: (reason: string) => void;
 }
 
-const particleBoxGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
 const projectileGeo = new THREE.BoxGeometry(0.28, 0.24, 0.56);
 
 export class GameEngine {
@@ -106,10 +100,9 @@ export class GameEngine {
   private readonly corpses: Corpse[] = [];
   private readonly projectiles: Projectile[] = [];
   private readonly lingeringZones: LingeringZone[] = [];
-  private readonly telegraphs: TelegraphAoE[] = [];
-  private readonly particles: Particle[] = [];
-  private readonly transients: TransientMesh[] = [];
-  private readonly floatingTexts: FloatingText[] = [];
+
+  private readonly vfx: VfxSystem;
+  private readonly hazards: HazardSystem;
 
   private readonly grid = new SpatialHashGrid<Unit>(2.5);
   private readonly neighborScratch: Unit[] = [];
@@ -144,8 +137,8 @@ export class GameEngine {
   private recallTimer = 0;
   private stance: HordeStance = 'aggressive';
 
-  // Cutscene state (Boss Intro & King-Slay Flame Ascension)
-  private cutsceneMode: 'none' | 'boss_intro' | 'ascension' = 'none';
+  // Cutscene state (Boss Intro, King-Slay Flame Ascension & Special Event Intros)
+  private cutsceneMode: 'none' | 'boss_intro' | 'ascension' | 'special_event' = 'none';
   private cutsceneTimer = 0;
   private cutsceneDuration = 3.5;
   private cutsceneBanner: CutsceneBannerState = {
@@ -155,6 +148,11 @@ export class GameEngine {
     quote: '',
     accentColor: '#f6d48a',
   };
+  private cutsceneEventId: SpecialEventId | null = null;
+  private cutsceneFocusUnit: Unit | null = null;
+  private cutsceneFocusPos = { x: 0, z: 0 };
+  private cutsceneSpotlightHex = 0xffd166;
+  private cutsceneVfxTimer = 0;
   private ascensionFlameTimer = 0;
   private pendingVictoryNode: CampaignNode | null = null;
 
@@ -168,6 +166,25 @@ export class GameEngine {
   private skirmishWaveTimer = 0;
   private skirmishWaveNum = 1;
   private battleEnded = false;
+
+  // Royal Gold ambush, special events, talent ultimates & dynamic audio mood
+  private bountyHunterSpawned = false;
+  private rogueDragonSpawned = false;
+  private uprisingCutsceneShown = false;
+  private squirrelAmbushTimer = 9.0;
+  private squirrelAmbushCount = 0;
+  private telemetryHeartbeatTimer = 5.0;
+  private battleMinHpRatio = 1.0;
+  private battleOomSec = 0;
+  private currentDynamicMood: 'battle' | 'miniboss' | 'boss' = 'battle';
+  private missileCastCount = 0;
+  private conjureGolemTimer = 26;
+  private conjuredGolemsThisBattle = 0;
+  private emergencyShieldCd = 0;
+  private bossSpawnedAtSec = 0;
+  private battleKills = 0;
+  private burnDotTimer = 0.9;
+  private readonly fallenLieutenants: FallenLieutenantRecord[] = [];
 
   // Sustain & feedback timers
   private lowManaToastTimer = 0;
@@ -192,9 +209,25 @@ export class GameEngine {
   constructor(
     private readonly arena: ArenaScene,
     private readonly input: InputManager,
-    private readonly floatingLayer: HTMLElement,
+    floatingLayer: HTMLElement,
     private readonly callbacks: EngineCallbacks
   ) {
+    this.vfx = new VfxSystem(
+      this.arena.scene,
+      (x, y, z) => this.arena.worldToScreen(x, y, z),
+      floatingLayer
+    );
+    this.hazards = new HazardSystem(this.arena, this.vfx, {
+      queryRadius: (x, z, r) => this.grid.queryRadius(x, z, r, []),
+      getUnits: () => this.units,
+      damageUnit: (u, dmg, col) => this.damageUnit(u, dmg, col),
+      spawnForestBear: (x, z) => {
+        const bear = this.spawnUnit('bear', 'wild', x, z);
+        bear.bossName = 'Dire Forest Bear';
+      },
+      countKind: (k) => this.countKind(k),
+      onBanner: (text) => this.callbacks.onBanner(text),
+    });
     this.arena.debugGroup.add(this.debugCellsGroup);
     this.arena.scene.add(this.titleFireGroup);
   }
@@ -218,10 +251,31 @@ export class GameEngine {
     this.finishCutscene();
   }
 
+  public recordTelemetryBookmark(): void {
+    const p = this.player;
+    telemetry.log('player_marker', {
+      nodeId: this.activeNode?.id ?? 'none',
+      nodeName: this.activeNode?.name ?? 'Menu',
+      theme: this.activeNode?.townTheme ?? 'default',
+      specialEvent: this.activeNode?.specialEvent ?? null,
+      battleSec: +this.battleElapsed.toFixed(1),
+      hpPct: p ? Math.round((p.hp / Math.max(1, p.maxHp)) * 100) : null,
+      manaPct: Math.round((this.mana / Math.max(1, this.maxMana)) * 100),
+      enemies: this.countFaction('enemy'),
+      skeletons: this.countAllSkeletons(),
+    });
+    void telemetry.flush();
+  }
+
   private finishCutscene(): void {
     const prevMode = this.cutsceneMode;
     this.cutsceneMode = 'none';
     this.cutsceneTimer = 0;
+    this.cutsceneEventId = null;
+    if (this.cutsceneFocusUnit && !this.cutsceneFocusUnit.dead && this.cutsceneFocusUnit.dropHeight === undefined) {
+      this.cutsceneFocusUnit.rig.root.position.y = 0;
+    }
+    this.cutsceneFocusUnit = null;
     this.cutsceneBanner = {
       mode: 'none',
       speaker: '',
@@ -254,6 +308,8 @@ export class GameEngine {
   public startBackgroundShowcase(): void {
     this.clearArena();
     this.arena.setEnvironmentTheme('default');
+    sound.setMusicTheme('default');
+    sound.setMusicMood('title');
     this.running = true;
     this.paused = true;
     this.titleFireActive = true;
@@ -367,13 +423,54 @@ export class GameEngine {
     } else if (state.mode === 'campaign') {
       theme = state.activeKingElement;
     }
-    this.arena.setEnvironmentTheme(theme, isCastle);
+    this.arena.setEnvironmentTheme(theme, isCastle, node?.specialEvent);
+    this.hazards.reset(theme);
+    this.bountyHunterSpawned = false;
+    this.rogueDragonSpawned = false;
+    this.uprisingCutsceneShown = false;
+    this.squirrelAmbushTimer = 8.5;
+    this.squirrelAmbushCount = 0;
+    this.telemetryHeartbeatTimer = 5.0;
+    this.battleMinHpRatio = 1.0;
+    this.battleOomSec = 0;
+    this.currentDynamicMood = 'battle';
+    this.missileCastCount = 0;
+    this.conjureGolemTimer = 26;
+    this.conjuredGolemsThisBattle = 0;
+    this.emergencyShieldCd = 0;
+    this.bossSpawnedAtSec = 0;
+    this.battleKills = 0;
+    this.fallenLieutenants.length = 0;
+    sound.setMusicTheme(theme === 'default' ? 'default' : theme);
     sound.setMusicMood('battle');
 
-    // Spawn Necromancer
+    // Spawn Necromancer (with Talent Tree HP, speed, and armor bonuses!)
     this.player = this.spawnUnit('necromancer', 'player', 0, 0);
-    this.player.maxHp = UNIT_STATS.necromancer.maxHp + state.maxHpBonus;
+    this.player.maxHp = Math.max(80, UNIT_STATS.necromancer.maxHp + state.maxHpBonus);
     this.player.hp = this.player.maxHp;
+    this.player.speed = UNIT_STATS.necromancer.speed * (state.moveSpeedMult ?? 1);
+    this.player.armor = UNIT_STATS.necromancer.armor + (state.armorBonus ?? 0);
+
+    const cmdMult = 1 + (state.talents?.talent_command ?? 0) * 0.18;
+    const iceLieutMult = 1 + (state.talents?.talent_ice ?? 0) * 0.2;
+
+    // Spawn persistent Undead Dragon lieutenants (towering above Golems!)
+    (state.dragons ?? []).forEach((d, idx) => {
+      const angle = (idx / Math.max(1, state.dragons.length)) * Math.PI * 2 + 1.1;
+      const kind: UnitKind =
+        d.element === 'fire'
+          ? 'ally_dragon_fire'
+          : d.element === 'ice'
+            ? 'ally_dragon_ice'
+            : 'ally_dragon_lightning';
+      const unit = this.spawnUnit(kind, 'player', Math.cos(angle) * 4.2, Math.sin(angle) * 4.2);
+      const dmgBoost = cmdMult * (d.element === 'ice' ? iceLieutMult : 1);
+      unit.maxHp = d.maxHp;
+      unit.hp = Math.min(d.maxHp, Math.max(80, d.hp));
+      unit.damage = Math.round((unit.damage + d.damageBonus) * dmgBoost);
+      unit.allyDragonElement = d.element;
+      unit.allyDragonName = d.name;
+    });
 
     // Spawn persistent Golem lieutenants
     state.golems.forEach((g, idx) => {
@@ -383,28 +480,83 @@ export class GameEngine {
       const unit = this.spawnUnit(kind, 'player', Math.cos(angle) * 2.8, Math.sin(angle) * 2.8);
       unit.maxHp = g.maxHp;
       unit.hp = Math.min(g.maxHp, Math.max(40, g.hp));
+      unit.damage = Math.round(unit.damage * cmdMult);
       unit.golemVariant = g.variant;
       unit.golemInfusion = g.infusion;
     });
 
-    // Spawn starting Skeleton swarm
+    // Spawn recruited Cultist Mage Apprentice lieutenants (top of horde hierarchy)
+    (state.apprentices ?? []).forEach((ap, idx) => {
+      const angle = (idx / Math.max(1, state.apprentices.length)) * Math.PI * 2 + 2.2;
+      const kind: UnitKind =
+        ap.element === 'fire'
+          ? 'apprentice_fire'
+          : ap.element === 'ice'
+            ? 'apprentice_ice'
+            : 'apprentice_lightning';
+      const unit = this.spawnUnit(kind, 'player', Math.cos(angle) * 3.4, Math.sin(angle) * 3.4);
+      const dmgBoost = cmdMult * (ap.element === 'ice' ? iceLieutMult : 1);
+      unit.maxHp = ap.maxHp;
+      unit.hp = Math.min(ap.maxHp, Math.max(40, ap.hp));
+      unit.damage = Math.round(unit.damage * dmgBoost);
+      unit.apprenticeElement = ap.element;
+      unit.apprenticeName = ap.name;
+    });
+
+    // Spawn starting Skeleton swarm following power & distribution hierarchy
     const skelCount = Math.min(state.skeletonCap, state.startingSkeletons);
     for (let i = 0; i < skelCount; i++) {
       const a = (i / Math.max(1, skelCount)) * Math.PI * 2;
       const r = 2.0 + (i % 3) * 0.9;
-      this.spawnUnit('skeleton', 'player', Math.cos(a) * r, Math.sin(a) * r);
+      const skKind = this.pickNextSkeletonKind();
+      this.spawnUnit(skKind, 'player', Math.cos(a) * r, Math.sin(a) * r);
     }
 
     if (state.mode === 'skirmish') {
-      // Exact Milestone 1 Spec: 20 friendly skeletons + 30 defenders (mix of Militia, Knights, Clerics, Mages)
       this.totalWaves = 999;
       this.spawnDefenderRing(18, 4, 3, 5, 13.5);
       this.callbacks.onBanner('MILESTONE 1 SKIRMISH — 20 SKELETONS VS 30 DEFENDERS');
     } else if (node) {
-      this.totalWaves = node.type === 'castle' ? 3 : 2 + Math.min(2, Math.floor(node.tier / 2));
-      this.waveTimer = 0.6;
-      this.callbacks.onBanner(`INVADING ${node.name.toUpperCase()}`);
+      this.totalWaves =
+        state.difficulty === 'easy'
+          ? node.type === 'castle'
+            ? 3
+            : 2
+          : state.difficulty === 'hard'
+            ? node.type === 'castle'
+              ? 5
+              : 4
+            : node.type === 'castle'
+              ? 4
+              : 3 + (node.tier >= 2 ? 1 : 0);
+      this.waveTimer = 0.85;
+      if (node.specialEvent) {
+        const ev = SPECIAL_EVENT_META[node.specialEvent];
+        this.callbacks.onBanner(
+          `${ev.icon} ${ev.label.toUpperCase()} — ${node.name.toUpperCase()}`
+        );
+      } else {
+        this.callbacks.onBanner(`INVADING ${node.name.toUpperCase()}`);
+      }
     }
+
+    telemetry.log('battle_start', {
+      mode: state.mode,
+      difficulty: state.difficulty,
+      realmLevel: state.realmLevel,
+      nodeId: node?.id ?? 'skirmish',
+      nodeName: node?.name ?? 'Skirmish',
+      nodeType: node?.type ?? 'skirmish',
+      theme,
+      specialEvent: node?.specialEvent ?? null,
+      royalGold: Math.round(state.royalGold),
+      skeletons: skelCount,
+      lieutenants: {
+        dragons: state.dragons?.length ?? 0,
+        golems: state.golems.length,
+        apprentices: state.apprentices?.length ?? 0,
+      },
+    });
   }
 
   private clearArena(): void {
@@ -421,17 +573,8 @@ export class GameEngine {
     for (const z of this.lingeringZones) this.arena.scene.remove(z.mesh);
     this.lingeringZones.length = 0;
 
-    for (const t of this.telegraphs) this.arena.scene.remove(t.mesh);
-    this.telegraphs.length = 0;
-
-    for (const pt of this.particles) this.arena.scene.remove(pt.mesh);
-    this.particles.length = 0;
-
-    for (const tr of this.transients) this.arena.scene.remove(tr.mesh);
-    this.transients.length = 0;
-
-    for (const ft of this.floatingTexts) ft.el.remove();
-    this.floatingTexts.length = 0;
+    this.hazards.clear();
+    this.vfx.clear();
 
     while (this.titleFireGroup.children.length > 0) {
       this.titleFireGroup.remove(this.titleFireGroup.children[0]);
@@ -443,6 +586,8 @@ export class GameEngine {
     this.arena.setSpotlight(false);
     this.arena.setTargetZoom(25.5);
     this.cutsceneMode = 'none';
+    this.cutsceneEventId = null;
+    this.cutsceneFocusUnit = null;
     this.grid.clear();
   }
 
@@ -452,13 +597,14 @@ export class GameEngine {
     rig.root.position.set(x, 0, z);
     this.arena.scene.add(rig.root);
 
-    // Ascending Realm Level + Town Tier difficulty scaling (gets harder after every King slay!)
-    const perTier = this.campaignState?.difficulty === 'easy' ? 0.1 : 0.14;
-    const realmLvl = Math.max(1, this.campaignState?.realmLevel ?? 1);
-    const tierScale =
-      faction === 'enemy' && this.activeNode ? 1 + this.activeNode.tier * perTier : 1;
-    const realmHpScale = faction === 'enemy' ? 1 + (realmLvl - 1) * 0.24 : 1;
-    const realmDmgScale = faction === 'enemy' ? 1 + (realmLvl - 1) * 0.16 : 1;
+    const { hpMult, dmgMult } = computeUnitScaling({
+      faction,
+      difficulty: this.campaignState?.difficulty ?? 'standard',
+      realmLevel: this.campaignState?.realmLevel ?? 1,
+      nodeTier: this.activeNode ? this.activeNode.tier : null,
+      royalGold: this.campaignState?.royalGold ?? 0,
+      isCampaign: this.campaignState?.mode === 'campaign',
+    });
 
     const unit: Unit = {
       id: this.nextId++,
@@ -469,11 +615,11 @@ export class GameEngine {
       vx: 0,
       vz: 0,
       facing: 0,
-      hp: Math.round(base.maxHp * tierScale * realmHpScale),
-      maxHp: Math.round(base.maxHp * tierScale * realmHpScale),
+      hp: Math.round(base.maxHp * hpMult),
+      maxHp: Math.round(base.maxHp * hpMult),
       radius: base.radius,
       speed: base.speed,
-      damage: Math.round(base.damage * (1 + (tierScale - 1) * 0.65) * realmDmgScale),
+      damage: Math.round(base.damage * dmgMult),
       attackRange: base.attackRange,
       attackCooldown: base.attackCooldown,
       attackTimer: Math.random() * 0.35,
@@ -485,7 +631,9 @@ export class GameEngine {
       swingAnim: 0,
       walkPhase: Math.random() * Math.PI * 2,
       slowTimer: 0,
+      burnTimer: 0,
       stunTimer: 0,
+      betrayedTimer: 0,
       specialTimer: 2.5 + Math.random() * 2,
       dead: false,
       rig,
@@ -501,11 +649,17 @@ export class GameEngine {
     knights: number,
     clerics: number,
     mages: number,
-    radius = 18
+    radius = 24,
+    archers = 0,
+    crossbowmen = 0,
+    giants = 0
   ): void {
     const list: UnitKind[] = [];
     for (let i = 0; i < militia; i++) list.push('militia');
     for (let i = 0; i < knights; i++) list.push('knight');
+    for (let i = 0; i < giants; i++) list.push('giant');
+    for (let i = 0; i < archers; i++) list.push('archer');
+    for (let i = 0; i < crossbowmen; i++) list.push('crossbowman');
     for (let i = 0; i < clerics; i++) list.push('cleric');
     for (let i = 0; i < mages; i++) list.push('mage');
 
@@ -515,9 +669,11 @@ export class GameEngine {
     for (let i = 0; i < total; i++) {
       const kind = list[i];
       const a = baseAngle + (i / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
-      // Put clerics and mages slightly further back behind frontline knights & militia
-      const extraR = kind === 'mage' || kind === 'cleric' ? 2.4 : kind === 'knight' ? -0.6 : 0.4;
-      const r = Math.min(this.arena.arenaRadius - 1.5, radius + extraR);
+      // Place ranged defenders behind frontline melee & giants
+      const isRanged =
+        kind === 'mage' || kind === 'cleric' || kind === 'archer' || kind === 'crossbowman';
+      const extraR = isRanged ? 2.6 : kind === 'knight' || kind === 'giant' ? -0.7 : 0.4;
+      const r = Math.min(this.arena.arenaRadius - 1.8, radius + extraR);
       this.spawnUnit(kind, 'enemy', Math.cos(a) * r, Math.sin(a) * r);
     }
   }
@@ -525,87 +681,41 @@ export class GameEngine {
   private spawnNextCampaignWave(): void {
     if (!this.activeNode) return;
     this.waveIndex++;
-    const tier = this.activeNode.tier;
-    const w = this.waveIndex;
-    const realmBonus = Math.floor((Math.max(1, this.campaignState?.realmLevel ?? 1) - 1) / 3);
-
-    const militia = 8 + tier * 2 + w * 2 + Math.min(6, realmBonus * 2);
-    const knights = (tier >= 1 || w >= 2 ? 1 + tier + Math.floor(w / 2) : 0) + Math.min(4, realmBonus);
-    const clerics = (tier >= 1 ? 1 + Math.floor((tier + w) / 2) : w >= 2 ? 1 : 0) + Math.min(2, Math.floor(realmBonus / 2));
-    const mages = 1 + Math.floor((tier + w) / 2) + Math.min(3, Math.floor(realmBonus / 2));
-
-    this.spawnDefenderRing(militia, knights, clerics, mages, 24.5);
-    this.callbacks.onBanner(`WAVE ${this.waveIndex} / ${this.totalWaves}`);
-  }
-
-  private getBossDialogue(kind: UnitKind, bossName: string): {
-    role: string;
-    quote: string;
-    colorHex: number;
-    colorCss: string;
-  } {
-    switch (kind) {
-      case 'dragon_fire':
-        return {
-          role: 'Fire Dragon Boss',
-          quote: `"Kneel before ${bossName}, little bone-mage — your legion shall be cinders before dawn!"`,
-          colorHex: 0xff6b24,
-          colorCss: '#ff8a47',
-        };
-      case 'dragon_ice':
-        return {
-          role: 'Ice Dragon Boss',
-          quote: `"Centuries of frost sleep beneath my wings. Let your dead bones shatter in eternal winter!"`,
-          colorHex: 0x6ec9f0,
-          colorCss: '#7ce8ff',
-        };
-      case 'dragon_lightning':
-        return {
-          role: 'Storm Dragon Boss',
-          quote: `"The sky obeys my voice, necromancer! Come taste the wrath of a thousand storms!"`,
-          colorHex: 0xc094ff,
-          colorCss: '#cfa6ff',
-        };
-      case 'king_fire':
-        return {
-          role: 'Fire Sovereign',
-          quote: `"My crown was forged in hellfire! I shall burn every last skeleton back into ash!"`,
-          colorHex: 0xff5a24,
-          colorCss: '#ff7b47',
-        };
-      case 'king_ice':
-        return {
-          role: 'Frost Sovereign',
-          quote: `"No grave-born rabble breaches my frozen citadel. Witness the stillness of absolute cold!"`,
-          colorHex: 0x6ec9f0,
-          colorCss: '#7ce8ff',
-        };
-      case 'king_lightning':
-        return {
-          role: 'Storm Sovereign',
-          quote: `"You dare challenge the Storm Throne? My thunder will unmake your dark craft!"`,
-          colorHex: 0xb78cff,
-          colorCss: '#cfa6ff',
-        };
-      case 'omniking':
-        return {
-          role: 'Final Boss · Level 20',
-          quote: `"Twenty realms have burned, yet Fire, Ice, and Storm all bow to ME. Face the Omniking!"`,
-          colorHex: 0xffe07a,
-          colorCss: '#ffe07a',
-        };
-      default:
-        return {
-          role: 'Town Champion',
-          quote: `"This town will not fall to the dead! By steel and oath, ${bossName} ends your march here!"`,
-          colorHex: 0xf2c14e,
-          colorCss: '#f2c14e',
-        };
-    }
+    const rg = this.campaignState?.royalGold ?? 0;
+    const counts = computeCampaignWaveCounts(
+      this.activeNode.tier,
+      this.waveIndex,
+      this.campaignState?.realmLevel ?? 1,
+      rg,
+      this.campaignState?.difficulty ?? 'standard'
+    );
+    this.spawnDefenderRing(
+      counts.militia,
+      counts.knights,
+      counts.clerics,
+      counts.mages,
+      24.5,
+      counts.archers,
+      counts.crossbowmen,
+      counts.giants
+    );
+    telemetry.log('wave_spawn', {
+      waveIndex: this.waveIndex,
+      totalWaves: this.totalWaves,
+      royalGold: Math.round(rg),
+      counts,
+    });
+    this.callbacks.onBanner(
+      rg >= 75
+        ? `WAVE ${this.waveIndex} / ${this.totalWaves} — ROYAL BOUNTY LEGION!`
+        : rg >= 50
+          ? `WAVE ${this.waveIndex} / ${this.totalWaves} — CROWN MOBILIZED!`
+          : `WAVE ${this.waveIndex} / ${this.totalWaves}`
+    );
   }
 
   private startBossIntroCutscene(boss: Unit): void {
-    const info = this.getBossDialogue(boss.kind, boss.bossName ?? 'Champion');
+    const info = getBossDialogue(boss.kind, boss.bossName ?? 'Champion');
     this.cutsceneMode = 'boss_intro';
     this.cutsceneDuration = 3.8;
     this.cutsceneTimer = this.cutsceneDuration;
@@ -622,6 +732,34 @@ export class GameEngine {
     sound.setMusicMood('boss');
   }
 
+  private startSpecialEventCutscene(
+    event: SpecialEventId,
+    focusUnit: Unit | null,
+    focusX: number,
+    focusZ: number,
+    opts?: { dragonElement?: DragonElement; bossName?: string; turnedCount?: number }
+  ): void {
+    const info = getSpecialEventCutscene(event, opts);
+    this.cutsceneMode = 'special_event';
+    this.cutsceneEventId = event;
+    this.cutsceneFocusUnit = focusUnit;
+    this.cutsceneFocusPos = { x: focusX, z: focusZ };
+    this.cutsceneSpotlightHex = info.spotlightHex;
+    this.cutsceneDuration = info.durationSec;
+    this.cutsceneTimer = info.durationSec;
+    this.cutsceneVfxTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'special_event',
+      speaker: info.speaker,
+      role: info.role,
+      quote: info.quote,
+      accentColor: info.accentColor,
+    };
+    this.input.resetAll();
+    this.arena.setTargetZoom(info.zoomFrustum);
+    this.arena.setSpotlight(true, focusX, focusZ, info.spotlightHex);
+  }
+
   private startAscensionCutscene(node: CampaignNode | null): void {
     this.cutsceneMode = 'ascension';
     this.cutsceneDuration = 3.4;
@@ -634,7 +772,7 @@ export class GameEngine {
       role: node?.kingElement === 'omni' ? 'Eternal Dominion' : 'Sovereign Slain',
       quote:
         node?.kingElement === 'omni'
-          ? `"The Omniking's tri-elemental crown ignites within me. All twenty realms belong to the dead!"`
+          ? `"The Omniking's tri-elemental crown ignites within me. All ten realms belong to the dead!"`
           : `"The fallen monarch's essence burns within me. Rise, flames of undeath — another realm awaits!"`,
       accentColor: '#ff9642',
     };
@@ -672,6 +810,8 @@ export class GameEngine {
           : this.activeNode.dragonElement === 'lightning'
             ? 'dragon_lightning'
             : 'dragon_fire';
+    } else if (this.activeNode.specialEvent === 'arcane_uprising') {
+      bossKind = 'arcane_archmage';
     }
 
     const angle = Math.random() * Math.PI * 2;
@@ -681,14 +821,24 @@ export class GameEngine {
     boss.isBoss = true;
     boss.bossName = this.activeNode.bossName;
     this.activeBoss = boss;
+    this.bossSpawnedAtSec = this.battleElapsed;
+    telemetry.log('boss_spawn', {
+      bossKind,
+      bossName: boss.bossName,
+      maxHp: boss.maxHp,
+      realmLevel: this.campaignState.realmLevel,
+    });
 
-    // Royal / Lair escort
+    // Royal / Lair escort (with Archers, Crossbowmen, Extra Mages & Elite Giant on Castles)
     this.spawnDefenderRing(
       isKing ? 8 : 5,
       isKing ? 4 : 2,
       isKing ? 2 : 1,
+      isKing ? 5 : 2 + Math.min(2, this.activeNode.tier),
+      23.5,
       isKing ? 3 : 2,
-      23.5
+      isKing ? 2 : 1,
+      isKing ? 1 : 0
     );
 
     sound.playBossHorn();
@@ -769,8 +919,72 @@ export class GameEngine {
           b.rig.leftWing.rotation.z = flap;
           b.rig.rightWing.rotation.z = -flap;
         }
-        this.arena.setSpotlight(true, b.x, b.z, this.getBossDialogue(b.kind, b.bossName ?? '').colorHex);
+        this.arena.setSpotlight(true, b.x, b.z, getBossDialogue(b.kind, b.bossName ?? '').colorHex);
         this.arena.updateCamera(b.x, b.z, clampedDt, 1.1);
+      } else if (this.cutsceneMode === 'special_event') {
+        const focusU = this.cutsceneFocusUnit && !this.cutsceneFocusUnit.dead ? this.cutsceneFocusUnit : null;
+        const fx = focusU ? focusU.x : this.cutsceneFocusPos.x;
+        const fz = focusU ? focusU.z : this.cutsceneFocusPos.z;
+        let camY = 1.0;
+
+        if (this.cutsceneEventId === 'dragon_intrusion' && focusU) {
+          // Menacing Rogue Dragon wing flap & elemental embers around the intruder!
+          if (pRef) {
+            focusU.facing = Math.atan2(pRef.x - focusU.x, pRef.z - focusU.z);
+            focusU.rig.body.rotation.y = focusU.facing;
+          }
+          if (focusU.rig.leftWing && focusU.rig.rightWing) {
+            const flap = Math.sin(elapsed * 7.2) * 0.56;
+            focusU.rig.leftWing.rotation.z = flap;
+            focusU.rig.rightWing.rotation.z = -flap;
+          }
+          focusU.rig.root.position.y = Math.max(0, Math.sin(elapsed * 4.5) * 0.45 + 0.5);
+          camY = 1.6;
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.16;
+            this.spawnBurstParticles(fx, 1.6, fz, this.cutsceneSpotlightHex, 5, 5.4);
+          }
+        } else if (this.cutsceneEventId === 'arcane_uprising' && focusU) {
+          // Archmage levitates in a pulsing crimson-magenta Uprising corruption aura!
+          const hoverY = 0.45 + Math.sin(elapsed * 5.2) * 0.25;
+          focusU.rig.root.position.y = hoverY;
+          focusU.rig.body.rotation.y += clampedDt * 1.9;
+          focusU.rig.weaponPivot.rotation.x = -0.9;
+          camY = 1.3;
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.28;
+            this.spawnRingVfx(fx, fz, 4.5 + (elapsed % 1.2) * 2.5, 0xff2e68, 0.45);
+            this.spawnBurstParticles(fx, 1.4, fz, 0xdf58ff, 5, 4.6);
+          }
+        } else if (this.cutsceneEventId === 'forest_squirrels') {
+          // Dramatic canopy ambush reveal: falling leaves & squirrels mid-drop from the tree line!
+          camY = 2.2;
+          if (focusU) {
+            focusU.rig.root.position.set(
+              focusU.x,
+              Math.max(0.8, (focusU.dropHeight ?? 6) * (1 - Math.min(0.75, elapsed / this.cutsceneDuration))),
+              focusU.z
+            );
+            focusU.rig.body.rotation.y += clampedDt * 2.2;
+          }
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.14;
+            this.spawnBurstParticles(
+              fx + (Math.random() - 0.5) * 5,
+              5.5 + Math.random() * 2.5,
+              fz + (Math.random() - 0.5) * 5,
+              Math.random() > 0.35 ? 0x52b84c : 0xffb824,
+              4,
+              4.2
+            );
+          }
+        }
+
+        this.arena.setSpotlight(true, fx, fz, this.cutsceneSpotlightHex);
+        this.arena.updateCamera(fx, fz, clampedDt, camY);
       } else if (this.cutsceneMode === 'ascension' && pRef) {
         // Necromancer rises up in spiraling flames!
         const progress = Math.min(1, elapsed / this.cutsceneDuration);
@@ -821,6 +1035,7 @@ export class GameEngine {
     this.battleElapsed += clampedDt;
     if (this.campaignState) {
       this.campaignState.runTimeSeconds += clampedDt;
+      telemetry.setRunTime(this.campaignState.runTimeSeconds);
     }
 
     // 1. Rebuild Spatial Hash Grid FIRST so player spells & AoE always query live positions
@@ -837,9 +1052,13 @@ export class GameEngine {
     const player = this.player;
     if (player && !player.dead) {
       if (this.lowManaToastTimer > 0) this.lowManaToastTimer = Math.max(0, this.lowManaToastTimer - clampedDt);
+      if (this.emergencyShieldCd > 0) this.emergencyShieldCd = Math.max(0, this.emergencyShieldCd - clampedDt);
 
-      // Passive Regeneration (Undying Regeneration city upgrade + Easy baseline)
-      const regen = this.campaignState.hpRegen;
+      const talents = this.campaignState.talents;
+      const regenMult = (talents?.talent_regen ?? 0) >= 3 ? 2.0 : 1.0;
+
+      // Passive Regeneration (Undying Regeneration + Talent Tree Undying Surge)
+      const regen = this.campaignState.hpRegen * regenMult;
       if (regen > 0) {
         if (player.hp < player.maxHp) {
           const prev = player.hp;
@@ -850,14 +1069,50 @@ export class GameEngine {
             this.spawnFloatText(player.x, 2.0, player.z, `+${Math.max(1, Math.round(regen * 2))}`, '#62e688');
           }
         }
-        // Also passively regenerate Golems and Skeletons!
+        // Also passively regenerate Lieutenants (Dragons, Golems, Cultists) and Skeletons!
         for (let i = 0; i < this.units.length; i++) {
           const ally = this.units[i];
           if (ally.dead || ally.faction !== 'player' || ally.kind === 'necromancer') continue;
           if (ally.hp < ally.maxHp) {
-            const mult = ally.golemVariant ? 0.85 : 0.45;
+            const isLieut = Boolean(
+              ally.golemVariant || ally.allyDragonElement || ally.apprenticeElement
+            );
+            const mult = isLieut ? 0.85 : 0.45;
             ally.hp = Math.min(ally.maxHp, ally.hp + regen * mult * clampedDt);
           }
+        }
+      }
+
+      // Regeneration Rank 3 Ultimate: emergency Bone Shield burst when dropping below 30% HP!
+      if (
+        (talents?.talent_regen ?? 0) >= 3 &&
+        this.emergencyShieldCd <= 0 &&
+        this.shieldHp <= 0 &&
+        player.hp / Math.max(1, player.maxHp) <= 0.3
+      ) {
+        this.emergencyShieldCd = 14;
+        this.shieldActiveTimer = 5.5 + (this.campaignState.shieldDurationBonus ?? 0);
+        this.shieldMaxHp = Math.round(
+          95 + this.campaignState.maxHpBonus * 0.4 + (this.campaignState.shieldHpBonus ?? 0)
+        );
+        this.shieldHp = this.shieldMaxHp;
+        this.arena.shieldGroup.visible = true;
+        sound.playBoneShield();
+        this.spawnFloatText(player.x, 2.4, player.z, 'UNDYING SURGE!', '#62e688');
+      }
+
+      // Conjuration Rank 3 Ultimate: spawn bonus Battle Golem alongside your horde!
+      if ((talents?.talent_conjure ?? 0) >= 3 && this.conjuredGolemsThisBattle < 2) {
+        this.conjureGolemTimer -= clampedDt;
+        if (this.conjureGolemTimer <= 0) {
+          this.conjureGolemTimer = 28;
+          this.conjuredGolemsThisBattle++;
+          const variants: GolemVariant[] = ['clay', 'stone', 'blood'];
+          const v = variants[this.conjuredGolemsThisBattle % 3];
+          const gKind: UnitKind = v === 'clay' ? 'golem_clay' : v === 'stone' ? 'golem_stone' : 'golem_blood';
+          const bonusG = this.spawnUnit(gKind, 'player', player.x + 2.4, player.z + 2.4);
+          this.spawnRingVfx(bonusG.x, bonusG.z, 2.6, PALETTE.clayGlow, 0.5);
+          this.spawnFloatText(bonusG.x, 2.4, bonusG.z, 'VANGUARD GOLEM!', '#e6b25e');
         }
       }
 
@@ -909,9 +1164,26 @@ export class GameEngine {
         this.activeSpell = list[nextIdx];
       }
 
-      // Move Necromancer
-      player.vx = snap.moveX * player.speed;
-      player.vz = snap.moveZ * player.speed;
+      // Tick status effects on the Necromancer (Fire burn, Ice slow, Lightning shock stun!)
+      if (player.slowTimer > 0) player.slowTimer = Math.max(0, player.slowTimer - clampedDt);
+      if (player.burnTimer > 0) player.burnTimer = Math.max(0, player.burnTimer - clampedDt);
+      if (player.stunTimer > 0) {
+        player.stunTimer = Math.max(0, player.stunTimer - clampedDt);
+        if (Math.random() < 0.45) {
+          this.spawnBurstParticles(player.x, 1.0, player.z, 0x8af0ff, 2, 3.2);
+        }
+      }
+
+      // Move Necromancer (slowed by Ice hazards, briefly locked by Lightning shock!)
+      const playerShocked = player.stunTimer > 0;
+      const playerSpeedMult = player.slowTimer > 0 ? 0.55 : 1.0;
+      if (playerShocked) {
+        player.vx *= 0.78;
+        player.vz *= 0.78;
+      } else {
+        player.vx = snap.moveX * player.speed * playerSpeedMult;
+        player.vz = snap.moveZ * player.speed * playerSpeedMult;
+      }
       player.x += player.vx * clampedDt;
       player.z += player.vz * clampedDt;
       this.clampToArena(player);
@@ -951,8 +1223,15 @@ export class GameEngine {
       if (this.explosionCooldown > 0) this.explosionCooldown = Math.max(0, this.explosionCooldown - clampedDt);
       if (this.recallTimer > 0) this.recallTimer = Math.max(0, this.recallTimer - clampedDt);
 
-      if (this.shieldActiveTimer > 0) {
-        this.shieldActiveTimer = Math.max(0, this.shieldActiveTimer - clampedDt);
+      const infiniteShield = (this.campaignState.talents?.talent_shield ?? 0) >= 3;
+      if (this.shieldActiveTimer > 0 && this.shieldHp > 0) {
+        if (infiniteShield) {
+          // Shield Rank 3 Ultimate: lasts indefinitely until broken & regenerates shield HP!
+          this.shieldHp = Math.min(this.shieldMaxHp, this.shieldHp + 8.5 * clampedDt);
+          this.shieldActiveTimer = 99;
+        } else {
+          this.shieldActiveTimer = Math.max(0, this.shieldActiveTimer - clampedDt);
+        }
         this.arena.shieldGroup.visible = this.shieldActiveTimer > 0 && this.shieldHp > 0;
         this.arena.shieldGroup.position.set(player.x, 0, player.z);
         this.arena.shieldGroup.rotation.y += clampedDt * 3.8;
@@ -961,9 +1240,11 @@ export class GameEngine {
         this.arena.shieldGroup.visible = false;
       }
 
-      // Shadow Teleport (RMB / RB)
+      // Shadow Teleport (RMB / RB) — Dash Rank 3 Ultimate is 0 Mana & near-instant!
+      const dashRank = this.campaignState.talents?.talent_dash ?? 0;
+      const teleportManaCost = dashRank >= 3 ? 0 : 14;
       if (snap.teleportPressed && this.teleportCooldown <= 0) {
-        if (this.mana >= 14) {
+        if (this.mana >= teleportManaCost) {
           this.performTeleport(player, clampedAimX, clampedAimZ);
         } else if (this.lowManaToastTimer <= 0) {
           this.lowManaToastTimer = 0.85;
@@ -990,20 +1271,26 @@ export class GameEngine {
         this.tryCorpseExplosion(clampedAimX, clampedAimZ);
       }
 
-      // Cast Active Spell (RT / LMB)
-      if (snap.castPrimary) {
+      // Cast Active Spell (RT / LMB) — blocked briefly while stunned by Lightning shock
+      if (snap.castPrimary && !playerShocked) {
         this.tryCastActiveSpell(player, clampedAimX, clampedAimZ);
       }
 
       this.arena.updateCamera(player.x, player.z, clampedDt);
     }
 
-    // 3. Wave & Royal Gold Pool Progression
+    // 3. Wave & Royal Gold Pool Progression + Thematic Environmental Hazards
     this.updateWaveAndEconomy(clampedDt);
     if (this.battleEnded || this.paused) {
       this.arena.render();
       return;
     }
+    this.hazards.tickSpawner(clampedDt, {
+      waveIndex: this.waveIndex,
+      totalWaves: this.totalWaves,
+      battleElapsed: this.battleElapsed,
+      realmLevel: this.campaignState?.realmLevel ?? 1,
+    });
 
     // 4. Horde & Defender AI (Spatial Hash + Boid Separation + Threat-Weighted Frontline Distribution)
     this.updateUnitsAI(clampedDt);
@@ -1015,13 +1302,12 @@ export class GameEngine {
     // 5. Update Corpses (1.5s automatic Skeleton Raise!)
     this.updateCorpses(clampedDt);
 
-    // 6. Update Projectiles, Lingering Zones, Telegraphs, Particles, Transients, Floating Text
+    // 6. Update Projectiles, Lingering Zones, Hazards, Active Burn DoT & VFX
     this.updateProjectiles(clampedDt);
     this.updateLingeringZones(clampedDt);
-    this.updateTelegraphs(clampedDt);
-    this.updateParticles(clampedDt);
-    this.updateTransients(clampedDt);
-    this.updateFloatingTexts(clampedDt);
+    this.hazards.updateActive(clampedDt);
+    this.updateBurningUnits(clampedDt);
+    this.vfx.updateAll(clampedDt);
 
     // 7. Animate unit rigs & prune dead units
     this.updateVisualsAndCleanup(clampedDt);
@@ -1046,20 +1332,29 @@ export class GameEngine {
         this.skirmishWaveNum++;
         this.skirmishWaveTimer = 18;
         const w = this.skirmishWaveNum;
+        const counts = computeSkirmishWaveCounts(w);
         this.spawnDefenderRing(
-          10 + Math.min(12, w * 2),
-          2 + Math.min(5, Math.floor(w / 2)),
-          1 + Math.min(3, Math.floor(w / 2)),
-          2 + Math.min(5, Math.floor(w / 2)),
-          19
+          counts.militia,
+          counts.knights,
+          counts.clerics,
+          counts.mages,
+          24.5,
+          counts.archers,
+          counts.crossbowmen,
+          counts.giants
         );
         this.callbacks.onBanner(`SKIRMISH REINFORCEMENTS — WAVE ${w}`);
       }
       return;
     }
 
-    // Campaign Mode: Royal Gold Pool slowly ticks up during battle (slower in Easy / 7-Tier)
-    const goldRate = this.campaignState.difficulty === 'easy' ? 0.14 : 0.24;
+    // Campaign Mode: Royal Gold Pool slowly ticks up during battle (gentler in Easy, faster in Hard)
+    const goldRate =
+      this.campaignState.difficulty === 'easy'
+        ? 0.1
+        : this.campaignState.difficulty === 'hard'
+          ? 0.32
+          : 0.22;
     this.campaignState.royalGold = Math.min(100, this.campaignState.royalGold + dt * goldRate);
     if (this.campaignState.royalGold >= 100) {
       this.battleEnded = true;
@@ -1071,27 +1366,192 @@ export class GameEngine {
       return;
     }
 
+    // Royal Gold >= 75% Punishment: mid-battle Royal Bounty Hunter mini-boss ambush!
+    if (
+      !this.bountyHunterSpawned &&
+      this.campaignState.royalGold >= 75 &&
+      this.battleElapsed >= 10
+    ) {
+      this.bountyHunterSpawned = true;
+      const a = Math.random() * Math.PI * 2;
+      const bh = this.spawnUnit('champion', 'enemy', Math.cos(a) * 22, Math.sin(a) * 22);
+      bh.bossName = 'Royal Bounty Hunter';
+      bh.hp = Math.round(bh.maxHp * 0.72);
+      bh.maxHp = bh.hp;
+      sound.playBossHorn();
+      this.arena.addShake(0.4);
+      this.callbacks.onBanner('ROYAL GOLD ≥75% — BOUNTY HUNTER AMBUSH!');
+    }
+
+    // Special Event 1: Rogue Dragon Intrusion (3-way chaos: Dragon fights player & town, and both fight back!)
+    if (
+      this.activeNode?.specialEvent === 'dragon_intrusion' &&
+      !this.rogueDragonSpawned &&
+      this.battleElapsed >= 15
+    ) {
+      this.rogueDragonSpawned = true;
+      const el = this.activeNode.specialEventDragonElement ?? 'fire';
+      const dKind: UnitKind =
+        el === 'ice' ? 'dragon_ice' : el === 'lightning' ? 'dragon_lightning' : 'dragon_fire';
+      const a = Math.random() * Math.PI * 2;
+      const rx = Math.cos(a) * 24;
+      const rz = Math.sin(a) * 24;
+      const rogue = this.spawnUnit(dKind, 'wild', rx, rz);
+      rogue.isRogueDragon = true;
+      rogue.bossName = `Rogue ${el.charAt(0).toUpperCase() + el.slice(1)} Intruder`;
+      rogue.hp = Math.round(rogue.maxHp * 0.85);
+      rogue.maxHp = rogue.hp;
+      sound.playDragonIntrusion();
+      this.arena.addShake(0.6);
+      this.spawnRingVfx(rx, rz, 6.2, el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff6b24, 0.75);
+      this.spawnBurstParticles(rx, 1.8, rz, 0xffb830, 22, 6.8);
+      this.callbacks.onBanner('🥚 ROGUE DRAGON INTRUSION — 3-WAY CHAOS!');
+      this.startSpecialEventCutscene('dragon_intrusion', rogue, rx, rz, {
+        dragonElement: el,
+        bossName: rogue.bossName,
+      });
+      telemetry.log('special_event_trigger', {
+        event: 'dragon_intrusion',
+        nodeId: this.activeNode.id,
+        dragonElement: el,
+      });
+    }
+
+    // Special Event 2: Forest Squirrels leap down from the canopy trees in ambush waves!
+    if (
+      this.activeNode?.specialEvent === 'forest_squirrels' &&
+      this.squirrelAmbushCount < 4
+    ) {
+      this.squirrelAmbushTimer -= dt;
+      if (this.squirrelAmbushTimer <= 0) {
+        this.squirrelAmbushCount++;
+        this.squirrelAmbushTimer = 11.5;
+        const count = 4 + Math.min(3, Math.floor((this.campaignState.realmLevel + 1) / 3));
+        const baseA = Math.random() * Math.PI * 2;
+        let leadSquirrel: Unit | null = null;
+        for (let s = 0; s < count; s++) {
+          const a = baseA + (s / count) * Math.PI * 1.4 + (Math.random() - 0.5) * 0.35;
+          const r = 24 + Math.random() * 4.5;
+          const sx = Math.cos(a) * r;
+          const sz = Math.sin(a) * r;
+          const sq = this.spawnUnit('squirrel', 'enemy', sx, sz);
+          sq.dropHeight = 7.5 + Math.random() * 3.5;
+          sq.dropVy = -2.2;
+          if (!leadSquirrel) leadSquirrel = sq;
+          this.spawnBurstParticles(sx, 6.5, sz, 0x4ca64c, 6, 3.8);
+        }
+        sound.playSquirrelChitter();
+        if (this.squirrelAmbushCount === 1) {
+          this.callbacks.onBanner('🐿 FOREST AMBUSH — SQUIRRELS LEAP FROM THE TREES!');
+          if (leadSquirrel) {
+            this.startSpecialEventCutscene(
+              'forest_squirrels',
+              leadSquirrel,
+              leadSquirrel.x,
+              leadSquirrel.z
+            );
+          }
+          telemetry.log('special_event_trigger', {
+            event: 'forest_squirrels',
+            nodeId: this.activeNode.id,
+            count,
+          });
+        }
+      }
+    }
+
+    // Periodic 5-second combat telemetry heartbeat for agent feedback!
+    if (this.player && !this.player.dead) {
+      const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
+      if (hpRatio < this.battleMinHpRatio) this.battleMinHpRatio = hpRatio;
+      const activeSpec = getSpellTierSpec(
+        this.activeSpell,
+        this.campaignState.spellLevels[this.activeSpell] ?? 1
+      );
+      if (this.mana < activeSpec.manaCost) {
+        this.battleOomSec += dt;
+      }
+      this.telemetryHeartbeatTimer -= dt;
+      if (this.telemetryHeartbeatTimer <= 0) {
+        this.telemetryHeartbeatTimer = 5.0;
+        telemetry.log('heartbeat', {
+          nodeId: this.activeNode?.id ?? 'skirmish',
+          theme: this.activeNode?.townTheme ?? 'default',
+          specialEvent: this.activeNode?.specialEvent ?? null,
+          battleSec: +this.battleElapsed.toFixed(1),
+          hpPct: Math.round(hpRatio * 100),
+          minHpPct: Math.round(this.battleMinHpRatio * 100),
+          shieldHp: Math.round(this.shieldHp),
+          manaPct: Math.round((this.mana / Math.max(1, this.maxMana)) * 100),
+          oomSec: +this.battleOomSec.toFixed(1),
+          skeletons: this.countAllSkeletons(),
+          enemies: livingEnemies,
+          royalGold: Math.round(this.campaignState.royalGold),
+        });
+      }
+    }
+
+    // Dynamic music intensity stepping: battle -> miniboss (Bear / Giant / Bounty Hunter) -> boss
+    const hasMainBoss = Boolean(this.activeBoss && !this.activeBoss.dead);
+    const hasMiniBoss =
+      !hasMainBoss &&
+      this.units.some(
+        (u) =>
+          !u.dead &&
+          (u.kind === 'bear' ||
+            u.kind === 'giant' ||
+            u.isRogueDragon === true ||
+            (u.kind === 'champion' && !u.isBoss))
+      );
+    const desiredMood: 'battle' | 'miniboss' | 'boss' = hasMainBoss
+      ? 'boss'
+      : hasMiniBoss
+        ? 'miniboss'
+        : 'battle';
+    if (desiredMood !== this.currentDynamicMood) {
+      this.currentDynamicMood = desiredMood;
+      sound.setMusicMood(desiredMood);
+    }
+
     if (!this.bossSpawned) {
       this.waveTimer -= dt;
-      if (this.waveIndex < this.totalWaves && (this.waveTimer <= 0 || (this.waveIndex > 0 && livingEnemies <= 3))) {
+      // Snappy 1.4s breather when a wave is nearly cleared for brisk, exciting pacing!
+      if (this.waveIndex > 0 && livingEnemies <= 2 && this.waveTimer > 1.4) {
+        this.waveTimer = 1.4;
+      }
+      if (this.waveIndex < this.totalWaves && this.waveTimer <= 0) {
         this.spawnNextCampaignWave();
-        this.waveTimer = 15.5;
-      } else if (this.waveIndex >= this.totalWaves && (livingEnemies <= 4 || this.waveTimer <= 0)) {
+        this.waveTimer =
+          this.campaignState.difficulty === 'easy'
+            ? 14.5
+            : this.campaignState.difficulty === 'hard'
+              ? 18.5
+              : 16.5;
+      } else if (this.waveIndex >= this.totalWaves && (livingEnemies <= 3 || this.waveTimer <= 0)) {
         this.spawnNodeBoss();
-        this.bossReinforceTimer = 10.5;
+        this.bossReinforceTimer = 11.5;
       }
     } else if (this.activeBoss && !this.activeBoss.dead) {
       // Periodically send small defender squads during boss fights so you always have corpses to raise/explode!
       this.bossReinforceTimer -= dt;
       if (this.bossReinforceTimer <= 0 && livingEnemies <= 7) {
-        this.bossReinforceTimer = 11.5;
-        this.spawnDefenderRing(5, 1, 0, 1, 24.5);
+        this.bossReinforceTimer = 12.5;
+        this.spawnDefenderRing(5, 1, 0, 1, 24.5, 1, 0, 0);
       }
     } else if (this.activeBoss && this.activeBoss.dead && livingEnemies <= 2) {
       // Node conquered!
       this.syncPersistentGolems();
+      telemetry.log('battle_end', {
+        outcome: 'victory',
+        nodeId: this.activeNode?.id ?? 'unknown',
+        nodeName: this.activeNode?.name ?? 'unknown',
+        durationSec: +this.battleElapsed.toFixed(1),
+        kills: this.battleKills,
+        playerHpPct: this.player ? Math.round((this.player.hp / Math.max(1, this.player.maxHp)) * 100) : 0,
+        royalGold: Math.round(this.campaignState.royalGold),
+        stolenGold: Math.round(this.campaignState.stolenGold),
+      });
       if (this.activeNode?.type === 'castle') {
-        // Trigger dramatic Necromancer Flame Ascension animation after beating a King!
         this.startAscensionCutscene(this.activeNode);
       } else {
         this.battleEnded = true;
@@ -1105,11 +1565,12 @@ export class GameEngine {
   }
 
   private syncPersistentGolems(): void {
-    // Save surviving Golem HP back to campaign state (and heal 30% on conquest)
+    // Save surviving persistent Lieutenants (Golems, Undead Dragons & Cultist Apprentices) with post-battle repair
+    const healRatio = this.campaignState.hpRegen >= 4 ? 0.6 : 0.4;
+
     const aliveGolems = this.units.filter(
       (u) => !u.dead && u.faction === 'player' && u.golemVariant !== undefined
     );
-    const healRatio = this.campaignState.hpRegen >= 4 ? 0.6 : 0.4;
     this.campaignState.golems = aliveGolems.map((g, i) => ({
       id: `g_${i}_${Date.now()}`,
       variant: g.golemVariant as GolemVariant,
@@ -1123,12 +1584,46 @@ export class GameEngine {
       maxHp: g.maxHp,
       infusion: g.golemInfusion,
     }));
+
+    const aliveDragons = this.units.filter(
+      (u) => !u.dead && u.faction === 'player' && u.allyDragonElement !== undefined
+    );
+    this.campaignState.dragons = aliveDragons.map((d, i) => {
+      const el = d.allyDragonElement as DragonElement;
+      const baseKey =
+        el === 'fire'
+          ? 'ally_dragon_fire'
+          : el === 'ice'
+            ? 'ally_dragon_ice'
+            : 'ally_dragon_lightning';
+      return {
+        id: `d_${i}_${Date.now()}`,
+        element: el,
+        name: d.allyDragonName ?? `Undead ${el.toUpperCase()} Wyrm`,
+        hp: Math.min(d.maxHp, Math.round(d.hp + d.maxHp * healRatio)),
+        maxHp: d.maxHp,
+        damageBonus: Math.max(0, d.damage - UNIT_STATS[baseKey].damage),
+      };
+    });
+
+    const aliveApprentices = this.units.filter(
+      (u) => !u.dead && u.faction === 'player' && u.apprenticeElement !== undefined
+    );
+    this.campaignState.apprentices = aliveApprentices.map((a, i) => ({
+      id: `ap_${i}_${Date.now()}`,
+      element: a.apprenticeElement as DragonElement,
+      name: a.apprenticeName ?? 'Cultist Apprentice',
+      hp: Math.min(a.maxHp, Math.round(a.hp + a.maxHp * healRatio)),
+      maxHp: a.maxHp,
+    }));
   }
 
   private performTeleport(player: Unit, targetX: number, targetZ: number): void {
-    this.mana -= 14;
-    this.teleportCooldown = 2.4;
-    this.teleportInvulnTimer = 0.35;
+    const dashRank = this.campaignState.talents?.talent_dash ?? 0;
+    const isPhaseDash = dashRank >= 3;
+    this.mana -= isPhaseDash ? 0 : 14;
+    this.teleportCooldown = isPhaseDash ? 0.35 : Math.max(0.9, 2.4 * (1 - dashRank * 0.2));
+    this.teleportInvulnTimer = 0.38;
 
     // Departure VFX
     this.spawnRingVfx(player.x, player.z, 1.9, 0x8d5cff, 0.38);
@@ -1137,7 +1632,7 @@ export class GameEngine {
     const dx = targetX - player.x;
     const dz = targetZ - player.z;
     const dist = Math.hypot(dx, dz);
-    const maxBlink = 11.5;
+    const maxBlink = isPhaseDash ? 14.5 : 11.5;
     if (dist > 0.25) {
       const step = Math.min(maxBlink, dist);
       player.x += (dx / dist) * step;
@@ -1148,8 +1643,16 @@ export class GameEngine {
     // Arrival VFX
     this.spawnRingVfx(player.x, player.z, 2.3, 0x78e08f, 0.42);
     this.spawnBurstParticles(player.x, 0.9, player.z, 0xb084ff, 14, 5.2);
-    this.spawnFloatText(player.x, 2.1, player.z, 'BLINK', '#b994ff');
+    this.spawnFloatText(player.x, 2.1, player.z, isPhaseDash ? 'PHASE DASH' : 'BLINK', '#b994ff');
     sound.playTeleport();
+  }
+
+  private rollSpellCrit(baseDmg: number): { dmg: number; isCrit: boolean } {
+    const chance = this.campaignState?.critChance ?? 0;
+    if (chance > 0 && Math.random() < chance) {
+      return { dmg: Math.round(baseDmg * 1.75), isCrit: true };
+    }
+    return { dmg: baseDmg, isCrit: false };
   }
 
   private tryCastActiveSpell(player: Unit, aimX: number, aimZ: number): void {
@@ -1157,6 +1660,7 @@ export class GameEngine {
     const tier = Math.max(1, Math.min(3, this.campaignState.spellLevels[this.activeSpell] ?? 1));
     const spec = getSpellTierSpec(this.activeSpell, tier);
     const tierColor = def.tierColors[tier - 1];
+    const talents = this.campaignState.talents;
 
     if (this.spellCooldowns[this.activeSpell] > 0) return;
     if (this.mana < spec.manaCost) {
@@ -1168,23 +1672,47 @@ export class GameEngine {
     }
 
     this.mana -= spec.manaCost;
-    this.spellCooldowns[this.activeSpell] = spec.cooldown;
+    const cdMult =
+      (this.campaignState.cooldownMult ?? 1) *
+      (this.activeSpell === 'magic_missile' ? Math.max(0.65, 1 - (talents?.talent_missile ?? 0) * 0.1) : 1);
+    this.spellCooldowns[this.activeSpell] = Math.max(0.18, spec.cooldown * cdMult);
     player.swingAnim = 1.0;
 
-    const dmg = getSpellDisplayDamage(this.activeSpell, tier, this.campaignState.spellPower);
+    const baseSpellDmg = getSpellDisplayDamage(this.activeSpell, tier, this.campaignState.spellPower);
+    const missileBonus = this.activeSpell === 'magic_missile' ? 1 + (talents?.talent_missile ?? 0) * 0.1 : 1;
+    const voltBonus = this.activeSpell === 'chain_lightning' ? 1 + (talents?.talent_lightning ?? 0) * 0.1 : 1;
+    const rolled = this.rollSpellCrit(Math.round(baseSpellDmg * missileBonus * voltBonus));
+    const dmg = rolled.dmg;
+    const critTag = rolled.isCrit;
 
     if (this.activeSpell === 'magic_missile') {
+      this.missileCastCount++;
       const dx = aimX - player.x;
       const dz = aimZ - player.z;
       const baseAngle = Math.atan2(dz, dx);
-      const speed = 18.5 + (tier - 1) * 1.5;
-      const bolts = spec.bolts ?? 1;
-      const spreadStep = tier === 2 ? 0.13 : 0.11;
+      const speed = 19.5 + (tier - 1) * 1.5;
+      const omniHoming = (talents?.talent_homing ?? 0) >= 3;
+      const bolts = (spec.bolts ?? 1) + (omniHoming ? 1 : 0);
+      const spreadStep = tier === 2 ? 0.14 : 0.12;
       const pierce = tier >= 3 ? 1 : 0;
+      const homingLvl = this.campaignState.homingLevel ?? 0;
+      const homingRate = omniHoming ? 13.5 : homingLvl >= 2 ? 9.2 : homingLvl === 1 ? 5.6 : 0;
+      const homingRange = omniHoming ? 48.0 : homingLvl >= 2 ? 14.5 : homingLvl === 1 ? 10.5 : 0;
+
+      // Spread-lock multi-bolt homing missiles across distinct nearby foes when available
+      const lockPool: Unit[] = [];
+      if (homingRate > 0 && bolts > 1) {
+        const near = this.grid
+          .queryRadius(aimX, aimZ, Math.min(34, homingRange), [])
+          .filter((u) => u.faction !== 'player' && !u.dead)
+          .sort((a, b) => Math.hypot(a.x - aimX, a.z - aimZ) - Math.hypot(b.x - aimX, b.z - aimZ));
+        lockPool.push(...near);
+      }
 
       for (let b = 0; b < bolts; b++) {
         const offset = (b - (bolts - 1) / 2) * spreadStep;
         const a = baseAngle + offset;
+        const prefId = lockPool.length > 0 ? lockPool[b % lockPool.length].id : null;
         this.spawnProjectile(
           player.x + Math.cos(a) * 0.75,
           player.z + Math.sin(a) * 0.75,
@@ -1192,29 +1720,52 @@ export class GameEngine {
           Math.sin(a) * speed,
           dmg,
           'player',
-          tierColor,
+          critTag ? 0xffe46b : homingLvl > 0 ? 0x6ef7e0 : tierColor,
           0.52 + (tier - 1) * 0.08,
           pierce,
-          1 + (tier - 1) * 0.28
+          1 + (tier - 1) * 0.28,
+          homingRate,
+          homingRange,
+          prefId
         );
+      }
+
+      // Magic Missile Rank 3 Ultimate: every 3rd cast launches a Map-Wide Seeker Rocket!
+      if ((talents?.talent_missile ?? 0) >= 3 && this.missileCastCount % 3 === 0) {
+        this.spawnProjectile(
+          player.x + Math.cos(baseAngle) * 0.9,
+          player.z + Math.sin(baseAngle) * 0.9,
+          Math.cos(baseAngle) * 23,
+          Math.sin(baseAngle) * 23,
+          Math.round(dmg * 2.2),
+          'player',
+          0xffb830,
+          0.75,
+          0,
+          1.95,
+          14.0,
+          64.0,
+          null,
+          3.4
+        );
+        this.spawnFloatText(player.x, 2.3, player.z, 'SEEKER ROCKET!', '#ffb830');
       }
       sound.playMissile();
     } else if (this.activeSpell === 'firestorm') {
-      const radius = spec.aoeRadius ?? 3.4;
+      const fireBlizzardUlt = (talents?.talent_fire ?? 0) >= 3;
+      const radius = (spec.aoeRadius ?? 3.4) * (fireBlizzardUlt ? 1.38 : 1);
       this.spawnRingVfx(aimX, aimZ, radius, tierColor, 0.58 + tier * 0.08);
       this.spawnFirePillarVfx(aimX, aimZ, radius * 0.48, tierColor, 4.2 + tier * 1.1);
 
-      if (tier >= 2) {
-        // Tier II: Inner crimson shockwave + secondary blast ring
+      if (tier >= 2 || fireBlizzardUlt) {
         this.spawnRingVfx(aimX, aimZ, radius * 0.65, 0xffaa33, 0.45);
         this.spawnFirePillarVfx(aimX, aimZ, radius * 0.25, 0xffdd66, 6.0);
       }
-      if (tier >= 3) {
-        // Tier III: Cataclysm Meteor — 4 orbiting flame spires + golden core shockwave!
-        for (let s = 0; s < 4; s++) {
-          const sa = (s / 4) * Math.PI * 2 + Math.random() * 0.5;
-          const sr = radius * 0.6;
-          this.spawnFirePillarVfx(aimX + Math.cos(sa) * sr, aimZ + Math.sin(sa) * sr, 1.15, 0xff4518, 5.2);
+      if (tier >= 3 || fireBlizzardUlt) {
+        for (let s = 0; s < (fireBlizzardUlt ? 6 : 4); s++) {
+          const sa = (s / (fireBlizzardUlt ? 6 : 4)) * Math.PI * 2 + Math.random() * 0.5;
+          const sr = radius * 0.62;
+          this.spawnFirePillarVfx(aimX + Math.cos(sa) * sr, aimZ + Math.sin(sa) * sr, 1.25, 0xff4518, 5.6);
         }
         this.spawnRingVfx(aimX, aimZ, radius * 1.06, 0xffe484, 0.85);
       }
@@ -1223,27 +1774,42 @@ export class GameEngine {
       this.arena.addShake(0.24 + tier * 0.14);
       sound.playFirestorm();
 
+      const burnDur = (spec.zoneDuration ?? 0) + (fireBlizzardUlt ? 2.6 : 0);
+      if (burnDur > 0) {
+        this.spawnLingeringBlizzard(
+          aimX,
+          aimZ,
+          radius * 0.92,
+          burnDur,
+          Math.max(16, Math.round(dmg * (fireBlizzardUlt ? 0.28 : 0.21))),
+          0,
+          tierColor
+        );
+      }
+
       const candidates = this.grid.queryRadius(aimX, aimZ, radius + 1.5, []);
       for (const u of candidates) {
-        if (u.faction === 'enemy' && !u.dead) {
+        if (u.faction !== 'player' && !u.dead) {
           if (Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius) {
-            this.damageUnit(u, dmg, tier >= 3 ? '#ffd05c' : '#ff8647');
+            u.burnTimer = Math.max(u.burnTimer, 4.5);
+            this.damageUnit(u, dmg, critTag ? '#ffe866' : tier >= 3 ? '#ffd05c' : '#ff8647');
           }
         }
       }
+      if (critTag) this.spawnFloatText(aimX, 2.3, aimZ, 'CRIT!', '#ffe866');
     } else if (this.activeSpell === 'frost_nova') {
+      const iceStormUlt = (talents?.talent_ice ?? 0) >= 3;
       const radius = spec.aoeRadius ?? 3.8;
       const slowDur = spec.slowDuration ?? 3.5;
-      const freezeDur = spec.freezeDuration ?? 0;
+      const freezeDur = Math.max(spec.freezeDuration ?? 0, iceStormUlt ? 2.0 : 0);
       const zoneDur = spec.zoneDuration ?? 0;
 
-      this.spawnRingVfx(aimX, aimZ, radius, tierColor, 0.65 + tier * 0.12);
+      this.spawnRingVfx(aimX, aimZ, iceStormUlt ? 22 : radius, tierColor, 0.65 + tier * 0.12);
       this.spawnBurstParticles(aimX, 0.45, aimZ, tierColor, 18 + tier * 10, 5.0 + tier * 1.0);
-      if (tier >= 2) {
+      if (tier >= 2 || iceStormUlt) {
         this.spawnRingVfx(aimX, aimZ, radius * 0.6, 0xffffff, 0.55);
       }
-      if (tier >= 3) {
-        // Tier III: Ring of crystalline ice spires erupting around perimeter!
+      if (tier >= 3 || iceStormUlt) {
         this.spawnIceSpiresVfx(aimX, aimZ, radius * 0.78, 8);
         this.arena.addShake(0.32);
       }
@@ -1253,7 +1819,7 @@ export class GameEngine {
           aimZ,
           radius,
           zoneDur,
-          Math.max(8, Math.round(dmg * 0.24)),
+          Math.max(12, Math.round(dmg * 0.3)),
           slowDur,
           tierColor
         );
@@ -1261,24 +1827,40 @@ export class GameEngine {
 
       sound.playFrostNova();
 
-      const candidates = this.grid.queryRadius(aimX, aimZ, radius + 1.5, []);
-      for (const u of candidates) {
-        if (u.faction === 'enemy' && !u.dead) {
-          if (Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius) {
-            u.slowTimer = Math.max(u.slowTimer, slowDur);
-            if (freezeDur > 0 && !u.isBoss) {
-              u.stunTimer = Math.max(u.stunTimer, freezeDur);
+      // Ice Rank 3 Ultimate freezes/chills EVERY enemy on the map!
+      if (iceStormUlt) {
+        this.spawnFloatText(player.x, 2.5, player.z, 'ABSOLUTE ICE STORM!', '#8ce8ff');
+        for (const u of this.units) {
+          if (u.faction !== 'player' && !u.dead) {
+            u.slowTimer = Math.max(u.slowTimer, slowDur + 2);
+            if (!u.isBoss) u.stunTimer = Math.max(u.stunTimer, freezeDur);
+            const inCore = Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius;
+            this.damageUnit(u, inCore ? dmg : Math.round(dmg * 0.55), '#d6f8ff');
+          }
+        }
+      } else {
+        const candidates = this.grid.queryRadius(aimX, aimZ, radius + 1.5, []);
+        for (const u of candidates) {
+          if (u.faction !== 'player' && !u.dead) {
+            if (Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius) {
+              u.slowTimer = Math.max(u.slowTimer, slowDur);
+              if (freezeDur > 0 && !u.isBoss) {
+                u.stunTimer = Math.max(u.stunTimer, freezeDur);
+              }
+              this.damageUnit(u, dmg, critTag ? '#ffe866' : tier >= 3 ? '#d6f8ff' : '#80dcff');
             }
-            this.damageUnit(u, dmg, tier >= 3 ? '#d6f8ff' : '#80dcff');
           }
         }
       }
     } else if (this.activeSpell === 'chain_lightning') {
-      const bounceRange = spec.bounceRange ?? 5.5;
-      const maxBounces = spec.maxBounces ?? 4;
-      const candidates = this.grid
-        .queryRadius(aimX, aimZ, bounceRange + 1.5, [])
-        .filter((u) => u.faction === 'enemy' && !u.dead);
+      const screenChainUlt = (talents?.talent_lightning ?? 0) >= 3;
+      const bounceRange = screenChainUlt ? 42 : (spec.bounceRange ?? 5.5);
+      const maxBounces = screenChainUlt ? 99 : (spec.maxBounces ?? 4);
+      const candidates = screenChainUlt
+        ? this.units.filter((u) => u.faction !== 'player' && !u.dead)
+        : this.grid
+            .queryRadius(aimX, aimZ, bounceRange + 1.5, [])
+            .filter((u) => u.faction !== 'player' && !u.dead);
 
       if (candidates.length === 0) {
         this.mana = Math.min(this.maxMana, this.mana + spec.manaCost * 0.5);
@@ -1312,14 +1894,14 @@ export class GameEngine {
           this.spawnRingVfx(target.x, target.z, tier >= 3 ? 2.1 : 1.4, tierColor, 0.28);
         }
 
-        const hopDmg = Math.max(Math.round(dmg * 0.55), Math.round(dmg * (1 - hop.depth * 0.06)));
+        const hopDmg = Math.max(Math.round(dmg * 0.75), Math.round(dmg * (1 - hop.depth * 0.04)));
         this.damageUnit(target, hopDmg, tier >= 3 ? '#d4a6ff' : '#8af0ff');
         this.spawnBurstParticles(target.x, 0.9, target.z, tierColor, 5 + tier * 2, 3.6 + tier * 0.6);
 
         // Find next nearby unvisited foes within bounceRange
         const nearby = this.grid
           .queryRadius(target.x, target.z, bounceRange, [])
-          .filter((n) => n.faction === 'enemy' && !n.dead && !visited.has(n.id))
+          .filter((n) => n.faction !== 'player' && !n.dead && !visited.has(n.id))
           .sort(
             (a, b) =>
               Math.hypot(a.x - target.x, a.z - target.z) -
@@ -1331,6 +1913,25 @@ export class GameEngine {
           visited.add(nxt.id);
           queue.push({ fromX: target.x, fromZ: target.z, target: nxt, depth: hop.depth + 1 });
         }
+      }
+
+      // Mana Siphon: Chain Lightning refunds +3 Mana per enemy struck (up to +12) for rapid casting tempo!
+      const manaRefund = Math.min(12, hitsDone * 3);
+      if (manaRefund > 0) {
+        this.mana = Math.min(this.maxMana, this.mana + manaRefund);
+        if (manaRefund >= 6) {
+          this.spawnFloatText(player.x, 2.1, player.z, `+${manaRefund} MP`, '#80d8ff');
+        }
+      }
+
+      // Boss / Lone-Target Overcharge: if Chain Lightning hit <= 2 foes, discharge +55% bonus thunderstrike on the primary target!
+      const primary = candidates[0];
+      if (hitsDone <= 2 && primary && !primary.dead) {
+        const bonusDmg = Math.round(dmg * 0.55);
+        this.spawnLightningArc(primary.x, primary.z - 0.1, primary.x, primary.z + 0.1, 0xffffff, true);
+        this.spawnRingVfx(primary.x, primary.z, 2.4, tierColor, 0.35);
+        this.damageUnit(primary, bonusDmg, '#ffe88a');
+        this.spawnFloatText(primary.x, 2.4, primary.z, 'OVERCHARGE!', '#a8f4ff');
       }
     }
   }
@@ -1364,7 +1965,7 @@ export class GameEngine {
       const enemies = this.grid.queryRadius(corpse.x, corpse.z, blastRadius + 1.5, []);
       for (const e of enemies) {
         if (
-          e.faction === 'enemy' &&
+          e.faction !== 'player' &&
           !e.dead &&
           Math.hypot(e.x - corpse.x, e.z - corpse.z) <= blastRadius + e.radius
         ) {
@@ -1380,22 +1981,41 @@ export class GameEngine {
    */
   private updateUnitsAI(dt: number): void {
     const player = this.player;
+    const livingBears = this.countKind('bear');
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       if (u.dead || u.kind === 'necromancer') continue;
 
       if (u.slowTimer > 0) u.slowTimer = Math.max(0, u.slowTimer - dt);
+      if (u.burnTimer > 0) u.burnTimer = Math.max(0, u.burnTimer - dt);
+      if (u.betrayedTimer > 0) u.betrayedTimer = Math.max(0, u.betrayedTimer - dt);
+
+      // Canopy leap-down arc (Forest Squirrels dropping from the trees!)
+      if (u.dropHeight !== undefined && u.dropHeight > 0) {
+        u.dropVy = (u.dropVy ?? -2) - 24 * dt;
+        u.dropHeight = Math.max(0, u.dropHeight + u.dropVy * dt);
+        if (u.dropHeight <= 0) {
+          u.dropHeight = 0;
+          u.dropVy = 0;
+          this.spawnBurstParticles(u.x, 0.35, u.z, 0x52a84b, 5, 2.8);
+        }
+      }
+
       if (u.stunTimer > 0) {
         u.stunTimer = Math.max(0, u.stunTimer - dt);
         u.vx *= 0.8;
         u.vz *= 0.8;
         continue;
       }
-      if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt);
+      // Chilled units also recover their attack cooldown 40% slower!
+      const atkRate = u.slowTimer > 0 ? 0.6 : 1.0;
+      if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt * atkRate);
       if (u.specialTimer > 0) u.specialTimer = Math.max(0, u.specialTimer - dt);
 
-      const enemyFaction: Faction = u.faction === 'player' ? 'enemy' : 'player';
+      // Lone Bear Rule: if a Bear is alive and there are NO other Bears alive, it attacks BOTH player & town NPCs!
+      const isLoneBear = u.kind === 'bear' && livingBears <= 1;
+      const isValidTarget = (cand: Unit): boolean => isValidCombatTarget(u, cand, livingBears);
 
       // --- Special Unit Behaviors (Cleric Heal, Golem Abilities, Boss Slam) ---
       if (u.kind === 'cleric' && u.attackTimer <= 0) {
@@ -1418,6 +2038,118 @@ export class GameEngine {
           u.swingAnim = 1.0;
           this.spawnRingVfx(mostInjured.x, mostInjured.z, 1.3, PALETTE.clericGlow, 0.45);
           this.spawnFloatText(mostInjured.x, 1.9, mostInjured.z, `+${healAmt}`, '#ffe380');
+        }
+      }
+
+      // Friendly Skeletal Healer (Bone Mender) heals the most injured ally within range (unless betrayed!)
+      if (u.kind === 'skeleton_healer' && u.attackTimer <= 0 && u.betrayedTimer <= 0) {
+        const allies = this.grid.queryRadius(u.x, u.z, 8.6, this.targetScratch);
+        let mostInjured: Unit | null = null;
+        let lowestRatio = 0.88;
+        for (const a of allies) {
+          if (a.faction === 'player' && !a.dead) {
+            const ratio = a.hp / a.maxHp;
+            if (ratio < lowestRatio) {
+              lowestRatio = ratio;
+              mostInjured = a;
+            }
+          }
+        }
+        if (mostInjured) {
+          const healAmt = Math.round(18 + ((this.campaignState?.realmLevel ?? 1) - 1) * 3);
+          mostInjured.hp = Math.min(mostInjured.maxHp, mostInjured.hp + healAmt);
+          u.attackTimer = u.attackCooldown;
+          u.swingAnim = 1.0;
+          this.spawnRingVfx(mostInjured.x, mostInjured.z, 1.35, PALETTE.necroGlow, 0.45);
+          this.spawnFloatText(mostInjured.x, 1.9, mostInjured.z, `+${healAmt}`, '#78e08f');
+        } else if (
+          (this.campaignState?.talents?.talent_command ?? 0) >= 3 &&
+          this.fallenLieutenants.length > 0 &&
+          u.specialTimer <= 0
+        ) {
+          // Command Rank 3 Ultimate: Skeletal Healers revive fallen Lieutenants (Golems, Cultists & Dragons)!
+          const rec = this.fallenLieutenants.shift()!;
+          const revived = this.spawnUnit(rec.kind, 'player', u.x + 1.1, u.z + 1.1);
+          revived.maxHp = rec.maxHp;
+          revived.hp = Math.round(rec.maxHp * 0.65);
+          revived.damage = rec.damage;
+          revived.golemVariant = rec.golemVariant;
+          revived.golemInfusion = rec.golemInfusion;
+          revived.allyDragonElement = rec.allyDragonElement;
+          revived.allyDragonName = rec.allyDragonElement ? rec.name : undefined;
+          revived.apprenticeElement = rec.apprenticeElement;
+          revived.apprenticeName = rec.apprenticeElement ? rec.name : undefined;
+          u.attackTimer = u.attackCooldown * 1.5;
+          u.specialTimer = 10.0;
+          u.swingAnim = 1.0;
+          this.spawnRingVfx(revived.x, revived.z, 3.0, PALETTE.necroGlow, 0.65);
+          this.spawnBurstParticles(revived.x, 0.8, revived.z, 0x78e08f, 18, 5.2);
+          sound.playRaiseSkeleton();
+          this.callbacks.onBanner(`HEALER REVIVED ${rec.name.toUpperCase()}!`);
+        }
+      }
+
+      // Harvested Undead Dragon Lieutenant Elemental Breath!
+      if (
+        (u.kind === 'ally_dragon_fire' ||
+          u.kind === 'ally_dragon_ice' ||
+          u.kind === 'ally_dragon_lightning') &&
+        u.specialTimer <= 0
+      ) {
+        const breathTarget = u.targetId ? this.unitMap.get(u.targetId) : null;
+        if (
+          breathTarget &&
+          !breathTarget.dead &&
+          breathTarget.faction !== 'player' &&
+          Math.hypot(breathTarget.x - u.x, breathTarget.z - u.z) <= 11.5
+        ) {
+          u.specialTimer = 5.2;
+          u.swingAnim = 1.0;
+          const bDmg = Math.round(u.damage * 1.15);
+          if (u.kind === 'ally_dragon_fire') {
+            const baseA = Math.atan2(breathTarget.z - u.z, breathTarget.x - u.x);
+            sound.playFirestorm();
+            for (let k = -1; k <= 1; k++) {
+              const a = baseA + k * 0.34;
+              const bx = u.x + Math.cos(a) * 5.2;
+              const bz = u.z + Math.sin(a) * 5.2;
+              this.spawnFirePillarVfx(bx, bz, 1.4, 0xff6b24, 3.8);
+              this.spawnRingVfx(bx, bz, 3.1, 0xff6b24, 0.45);
+              this.spawnBurstParticles(bx, 0.5, bz, 0xff7b29, 10, 4.8);
+              const hits = this.grid.queryRadius(bx, bz, 4.2, []);
+              for (const foe of hits) {
+                if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - bx, foe.z - bz) <= 3.1 + foe.radius) {
+                  foe.burnTimer = Math.max(foe.burnTimer, 4.0);
+                  this.damageUnit(foe, bDmg, '#ff8647');
+                }
+              }
+            }
+          } else if (u.kind === 'ally_dragon_ice') {
+            const bx = breathTarget.x;
+            const bz = breathTarget.z;
+            sound.playFrostNova();
+            this.spawnRingVfx(bx, bz, 4.6, 0x6ec9f0, 0.55);
+            this.spawnBurstParticles(bx, 0.5, bz, 0x9ee8ff, 14, 4.5);
+            this.spawnLingeringBlizzard(bx, bz, 4.4, 3.4, Math.round(bDmg * 0.3), 4.0, 0x6ec9f0);
+            const hits = this.grid.queryRadius(bx, bz, 5.8, []);
+            for (const foe of hits) {
+              if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - bx, foe.z - bz) <= 4.6 + foe.radius) {
+                foe.slowTimer = Math.max(foe.slowTimer, 4.5);
+                this.damageUnit(foe, bDmg, '#80dcff');
+              }
+            }
+          } else {
+            sound.playLightning();
+            const hits = this.grid
+              .queryRadius(breathTarget.x, breathTarget.z, 7.5, [])
+              .filter((foe) => foe.faction !== 'player' && !foe.dead)
+              .slice(0, 5);
+            for (const foe of hits) {
+              this.spawnLightningArc(u.x, u.z, foe.x, foe.z, 0x8af0ff, true);
+              this.spawnRingVfx(foe.x, foe.z, 1.8, 0xb78cff, 0.3);
+              this.damageUnit(foe, bDmg, '#cfa6ff');
+            }
+          }
         }
       }
 
@@ -1448,6 +2180,40 @@ export class GameEngine {
         }
       }
 
+      // Elite Giant Ground Slam AoE
+      if (u.kind === 'giant' && u.specialTimer <= 0) {
+        u.specialTimer = 5.6;
+        u.swingAnim = 1.0;
+        const slamTarget = u.targetId ? this.unitMap.get(u.targetId) : player;
+        const sx = slamTarget && !slamTarget.dead ? slamTarget.x : u.x;
+        const sz = slamTarget && !slamTarget.dead ? slamTarget.z : u.z;
+        if (Math.hypot(sx - u.x, sz - u.z) <= 6.5) {
+          this.spawnTelegraphAoE(sx, sz, 3.1, 1.15, Math.round(u.damage * 1.15), 'enemy', 0xc97b36);
+        }
+      }
+
+      // Forest Dire Bear Mini-Boss Feral Mauling Slam!
+      if (u.kind === 'bear' && u.specialTimer <= 0) {
+        u.specialTimer = 5.2;
+        u.swingAnim = 1.0;
+        const maulTarget = u.targetId ? this.unitMap.get(u.targetId) : player;
+        const mx = maulTarget && !maulTarget.dead ? maulTarget.x : u.x;
+        const mz = maulTarget && !maulTarget.dead ? maulTarget.z : u.z;
+        if (Math.hypot(mx - u.x, mz - u.z) <= 5.8) {
+          sound.playBearRoar();
+          this.spawnFloatText(u.x, 2.8, u.z, 'FERAL MAUL!', '#ffaa44');
+          this.spawnTelegraphAoE(
+            mx,
+            mz,
+            3.3,
+            1.05,
+            Math.round(u.damage * 1.15),
+            isLoneBear ? 'wild' : 'enemy',
+            0xd98632
+          );
+        }
+      }
+
       if (
         (u.kind === 'champion' ||
           u.kind === 'king' ||
@@ -1459,42 +2225,153 @@ export class GameEngine {
       ) {
         const targetPos = player && !player.dead ? player : u;
         u.swingAnim = 1.0;
+        const moveIdx = this.omniCycleIdx++;
 
         if (u.kind === 'king_fire') {
-          u.specialTimer = 4.6;
-          for (let k = 0; k < 3; k++) {
-            const a = (k / 3) * Math.PI * 2 + this.battleElapsed;
+          const move = moveIdx % 3;
+          if (move === 0) {
+            // GUARANTEED LARGE AoE: Sovereign Cataclysm (8.2m blazing inferno!)
+            u.specialTimer = 5.0;
+            this.spawnFloatText(u.x, 3.2, u.z, 'SOVEREIGN CATACLYSM!', '#ff7b29');
             this.spawnTelegraphAoE(
-              targetPos.x + Math.cos(a) * 3.2,
-              targetPos.z + Math.sin(a) * 3.2,
-              3.4,
-              1.1,
-              u.damage,
+              targetPos.x,
+              targetPos.z,
+              8.2,
+              1.6,
+              Math.round(u.damage * 1.35),
               'enemy',
-              0xff6b24
+              0xff5518
             );
+          } else if (move === 1) {
+            // Move 2: Triple Flame Crown around player
+            u.specialTimer = 4.4;
+            for (let k = 0; k < 3; k++) {
+              const a = (k / 3) * Math.PI * 2 + this.battleElapsed;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * 3.4,
+                targetPos.z + Math.sin(a) * 3.4,
+                3.4,
+                1.1,
+                u.damage,
+                'enemy',
+                0xff6b24
+              );
+            }
+          } else {
+            // Move 3: Royal Fire Ring (6 pillars erupting around the King)
+            u.specialTimer = 4.6;
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.5;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 6.0,
+                u.z + Math.sin(a) * 6.0,
+                3.1,
+                1.15,
+                u.damage,
+                'enemy',
+                0xff9436
+              );
+            }
           }
         } else if (u.kind === 'king_ice') {
-          u.specialTimer = 5.0;
-          this.spawnTelegraphAoE(targetPos.x, targetPos.z, 5.2, 1.25, u.damage, 'enemy', 0x6ec9f0);
-        } else if (u.kind === 'king_lightning') {
-          u.specialTimer = 4.1;
-          for (let k = 0; k < 4; k++) {
+          const move = moveIdx % 3;
+          if (move === 0) {
+            // GUARANTEED LARGE AoE: Absolute Winter (8.6m permafrost storm!)
+            u.specialTimer = 5.2;
+            this.spawnFloatText(u.x, 3.2, u.z, 'ABSOLUTE WINTER!', '#7beeff');
             this.spawnTelegraphAoE(
-              targetPos.x + (Math.random() - 0.5) * 9,
-              targetPos.z + (Math.random() - 0.5) * 9,
-              2.6,
-              0.95,
-              u.damage,
+              targetPos.x,
+              targetPos.z,
+              8.6,
+              1.65,
+              Math.round(u.damage * 1.3),
+              'enemy',
+              0x6ec9f0
+            );
+          } else if (move === 1) {
+            // Move 2: Glacial Lance Line (4 cascading ice blasts toward Necromancer)
+            u.specialTimer = 4.5;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 4; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 3.8),
+                u.z + (dz / len) * (k * 3.8),
+                2.8,
+                0.75 + k * 0.22,
+                u.damage,
+                'enemy',
+                0x6ec9f0
+              );
+            }
+          } else {
+            // Move 3: Frozen Bastion Nova around King
+            u.specialTimer = 4.8;
+            this.spawnTelegraphAoE(u.x, u.z, 6.4, 1.2, u.damage, 'enemy', 0x6ec9f0);
+          }
+        } else if (u.kind === 'king_lightning') {
+          const move = moveIdx % 3;
+          if (move === 0) {
+            // GUARANTEED LARGE AoE: Royal Maelstrom (8.4m electric cataclysm!)
+            u.specialTimer = 4.9;
+            this.spawnFloatText(u.x, 3.2, u.z, 'ROYAL MAELSTROM!', '#cfa6ff');
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              8.4,
+              1.6,
+              Math.round(u.damage * 1.3),
               'enemy',
               0xc094ff
             );
+          } else if (move === 1) {
+            // Move 2: 5-Strike Skyrend Volley
+            u.specialTimer = 4.1;
+            for (let k = 0; k < 5; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 10,
+                targetPos.z + (Math.random() - 0.5) * 10,
+                2.6,
+                0.95,
+                u.damage,
+                'enemy',
+                0xc094ff
+              );
+            }
+          } else {
+            // Move 3: Storm Ring encircling the King
+            u.specialTimer = 4.4;
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 6.5,
+                u.z + Math.sin(a) * 6.5,
+                2.8,
+                1.05,
+                u.damage,
+                'enemy',
+                0x8af0ff
+              );
+            }
           }
         } else if (u.kind === 'omniking') {
-          // The Omniking cycles through Fire, Ice, and Lightning sovereign barrages!
-          u.specialTimer = 3.8;
-          const phase = this.omniCycleIdx++ % 3;
+          // The Omniking rotates 4 moves including colossal 9.5m Omnicrown Cataclysm Large AoE!
+          const phase = moveIdx % 4;
           if (phase === 0) {
+            u.specialTimer = 4.8;
+            this.spawnFloatText(u.x, 3.8, u.z, 'OMNICROWN CATACLYSM!', '#ffe07a');
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              9.5,
+              1.7,
+              Math.round(u.damage * 1.45),
+              'enemy',
+              0xffb830
+            );
+          } else if (phase === 1) {
+            u.specialTimer = 3.9;
             for (let k = 0; k < 4; k++) {
               const a = (k / 4) * Math.PI * 2 + this.battleElapsed;
               this.spawnTelegraphAoE(
@@ -1507,14 +2384,29 @@ export class GameEngine {
                 0xff6b24
               );
             }
-          } else if (phase === 1) {
-            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 5.8, 1.2, u.damage, 'enemy', 0x6ec9f0);
-          } else {
-            for (let k = 0; k < 5; k++) {
+          } else if (phase === 2) {
+            u.specialTimer = 4.0;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 5; k++) {
               this.spawnTelegraphAoE(
-                targetPos.x + (Math.random() - 0.5) * 10,
-                targetPos.z + (Math.random() - 0.5) * 10,
-                2.7,
+                u.x + (dx / len) * (k * 3.6),
+                u.z + (dz / len) * (k * 3.6),
+                3.0,
+                0.7 + k * 0.2,
+                u.damage,
+                'enemy',
+                0x6ec9f0
+              );
+            }
+          } else {
+            u.specialTimer = 3.8;
+            for (let k = 0; k < 6; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 11,
+                targetPos.z + (Math.random() - 0.5) * 11,
+                2.8,
                 0.9,
                 u.damage,
                 'enemy',
@@ -1522,17 +2414,81 @@ export class GameEngine {
               );
             }
           }
+        } else if (u.kind === 'champion') {
+          // Town Champion 2-Move Kit: Crushing Slam + Wide Whirlwind War-Ring!
+          const move = moveIdx % 2;
+          if (move === 0) {
+            u.specialTimer = 5.2;
+            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 3.5, 1.15, Math.round(u.damage * 1.1), 'enemy', 0xd93b32);
+          } else {
+            u.specialTimer = 5.4;
+            this.spawnFloatText(u.x, 2.7, u.z, 'WHIRLWIND SLAM!', '#f2c14e');
+            this.spawnTelegraphAoE(u.x, u.z, 5.2, 1.2, u.damage, 'enemy', 0xe06d32);
+          }
         } else {
-          u.specialTimer = u.kind === 'king' ? 4.8 : 6.2;
-          this.spawnTelegraphAoE(
-            targetPos.x,
-            targetPos.z,
-            u.kind === 'king' ? 4.2 : 3.2,
-            1.15,
-            u.kind === 'king' ? 38 : 26,
-            'enemy',
-            0xd93b32
-          );
+          // Fallback classic King Large AoE
+          u.specialTimer = 4.8;
+          this.spawnTelegraphAoE(targetPos.x, targetPos.z, 8.0, 1.55, 42, 'enemy', 0xd93b32);
+        }
+      }
+
+      // Rare Temple Archmage Boss: casts "UPRISING" to temporarily turn player skeletons against you!
+      if (u.kind === 'arcane_archmage' && u.specialTimer <= 0) {
+        const targetPos = player && !player.dead ? player : u;
+        u.swingAnim = 1.0;
+        const archMove = this.omniCycleIdx++ % 2;
+        if (archMove === 0) {
+          u.specialTimer = 8.2;
+          const victimIds = selectUprisingTargets(this.units, 0.45);
+          sound.playUprising();
+          this.arena.addShake(0.42);
+          this.spawnRingVfx(u.x, u.z, 9.5, 0xff2e68, 0.8);
+          this.spawnRingVfx(u.x, u.z, 6.0, 0xdf58ff, 0.65);
+          this.spawnFloatText(u.x, 3.3, u.z, 'UPRISING!', '#ff5ca8');
+          if (victimIds.length > 0) {
+            const victimSet = new Set(victimIds);
+            for (const ally of this.units) {
+              if (victimSet.has(ally.id)) {
+                ally.betrayedTimer = 5.5;
+                ally.targetId = player?.id ?? null;
+                this.spawnRingVfx(ally.x, ally.z, 1.6, 0xff2e68, 0.45);
+                this.spawnFloatText(ally.x, 1.9, ally.z, 'BETRAYED!', '#ff4d88');
+              }
+            }
+            this.callbacks.onBanner(
+              `👁 UPRISING! ${victimIds.length} SKELETONS TURNED AGAINST YOU (5.5s)!`
+            );
+            if (!this.uprisingCutsceneShown) {
+              this.uprisingCutsceneShown = true;
+              this.startSpecialEventCutscene('arcane_uprising', u, u.x, u.z, {
+                bossName: u.bossName,
+                turnedCount: victimIds.length,
+              });
+            }
+            telemetry.log('special_event_trigger', {
+              event: 'arcane_uprising',
+              nodeId: this.activeNode?.id ?? null,
+              turnedCount: victimIds.length,
+            });
+          } else {
+            // Fallback arcane shockwave if player currently has no skeletons
+            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 4.4, 1.15, Math.round(u.damage * 1.1), 'enemy', 0xdf58ff);
+          }
+        } else {
+          // Move 2: Quad Arcane Sigil Barrage
+          u.specialTimer = 5.2;
+          this.spawnFloatText(u.x, 3.2, u.z, 'ARCANE BARRAGE!', '#df78ff');
+          for (let k = 0; k < 4; k++) {
+            this.spawnTelegraphAoE(
+              targetPos.x + (Math.random() - 0.5) * 9.5,
+              targetPos.z + (Math.random() - 0.5) * 9.5,
+              2.6,
+              1.05 + k * 0.14,
+              u.damage,
+              'enemy',
+              0xc77dff
+            );
+          }
         }
       }
 
@@ -1540,47 +2496,108 @@ export class GameEngine {
         (u.kind === 'dragon_fire' || u.kind === 'dragon_ice' || u.kind === 'dragon_lightning') &&
         u.specialTimer <= 0
       ) {
-        const targetPos = player && !player.dead ? player : u;
+        const lockedTarget = u.targetId ? this.unitMap.get(u.targetId) : null;
+        const targetPos =
+          lockedTarget && !lockedTarget.dead
+            ? lockedTarget
+            : player && !player.dead
+              ? player
+              : u;
+        const aoeFaction: Faction = u.faction === 'wild' ? 'wild' : 'enemy';
         u.swingAnim = 1.0;
+        const dMove = this.omniCycleIdx++ % 3;
 
         if (u.kind === 'dragon_fire') {
-          // Sweeping triple Flame Breath blast!
-          u.specialTimer = 5.0;
-          const dx = targetPos.x - u.x;
-          const dz = targetPos.z - u.z;
-          const baseA = Math.atan2(dz, dx);
-          for (let k = -1; k <= 1; k++) {
-            const a = baseA + k * 0.36;
-            const dist = 5.5 + (k === 0 ? 1.5 : 0);
-            this.spawnTelegraphAoE(
-              u.x + Math.cos(a) * dist,
-              u.z + Math.sin(a) * dist,
-              3.2,
-              1.1,
-              30,
-              'enemy',
-              0xff6b24
-            );
+          if (dMove === 0) {
+            // Move 1: Sweeping triple Flame Breath cone
+            u.specialTimer = 4.8;
+            const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
+            for (let k = -1; k <= 1; k++) {
+              const a = baseA + k * 0.36;
+              const dist = 6.2 + (k === 0 ? 1.8 : 0);
+              this.spawnTelegraphAoE(u.x + Math.cos(a) * dist, u.z + Math.sin(a) * dist, 3.5, 1.1, u.damage, aoeFaction, 0xff6b24);
+            }
+          } else if (dMove === 1) {
+            // Move 2: Magma Meteor Rain (5 craters)
+            u.specialTimer = 5.0;
+            this.spawnFloatText(u.x, 3.8, u.z, 'MAGMA METEORS!', '#ff8a47');
+            for (let k = 0; k < 5; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 11,
+                targetPos.z + (Math.random() - 0.5) * 11,
+                3.0,
+                0.95 + k * 0.14,
+                u.damage,
+                aoeFaction,
+                0xff4d14
+              );
+            }
+          } else {
+            // Move 3: Infernal Wing Buffet around Dragon
+            u.specialTimer = 4.8;
+            this.spawnTelegraphAoE(u.x, u.z, 6.4, 1.2, u.damage, aoeFaction, 0xff6b24);
           }
         } else if (u.kind === 'dragon_ice') {
-          // Wide Glacial Blizzard telegraphed zone!
-          u.specialTimer = 5.4;
-          this.spawnTelegraphAoE(targetPos.x, targetPos.z, 4.8, 1.25, 28, 'enemy', 0x6ec9f0);
+          if (dMove === 0) {
+            // Move 1: Wide Glacial Blizzard
+            u.specialTimer = 5.0;
+            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 5.4, 1.25, u.damage, aoeFaction, 0x6ec9f0);
+          } else if (dMove === 1) {
+            // Move 2: Frost Spike Line (4 cascading blasts)
+            u.specialTimer = 4.8;
+            this.spawnFloatText(u.x, 3.8, u.z, 'GLACIAL SPIKES!', '#7beeff');
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 4; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 3.8),
+                u.z + (dz / len) * (k * 3.8),
+                2.9,
+                0.75 + k * 0.2,
+                u.damage,
+                aoeFaction,
+                0x6ec9f0
+              );
+            }
+          } else {
+            // Move 3: Permafrost Nova around Dragon
+            u.specialTimer = 5.0;
+            this.spawnTelegraphAoE(u.x, u.z, 6.6, 1.25, u.damage, aoeFaction, 0x6ec9f0);
+          }
         } else {
-          // Storm Dragon triple rapid lightning strike rings!
-          u.specialTimer = 4.4;
-          for (let k = 0; k < 3; k++) {
-            const ox = (Math.random() - 0.5) * 8;
-            const oz = (Math.random() - 0.5) * 8;
-            this.spawnTelegraphAoE(
-              targetPos.x + ox,
-              targetPos.z + oz,
-              2.5,
-              0.95,
-              28,
-              'enemy',
-              0xb78cff
-            );
+          if (dMove === 0) {
+            // Move 1: Triple rapid Storm Strikes
+            u.specialTimer = 4.2;
+            for (let k = 0; k < 3; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 8.5,
+                targetPos.z + (Math.random() - 0.5) * 8.5,
+                2.7,
+                0.95,
+                u.damage,
+                aoeFaction,
+                0xb78cff
+              );
+            }
+          } else if (dMove === 1) {
+            // Move 2: Thunder Cross (5-bolt X formation around target!)
+            u.specialTimer = 4.6;
+            this.spawnFloatText(u.x, 3.8, u.z, 'THUNDER CROSS!', '#cfa6ff');
+            const offsets = [
+              [0, 0],
+              [3.6, 3.6],
+              [-3.6, 3.6],
+              [3.6, -3.6],
+              [-3.6, -3.6],
+            ];
+            for (const [ox, oz] of offsets) {
+              this.spawnTelegraphAoE(targetPos.x + ox, targetPos.z + oz, 2.5, 1.05, u.damage, aoeFaction, 0x8af0ff);
+            }
+          } else {
+            // Move 3: Tempest Surge around Dragon
+            u.specialTimer = 4.5;
+            this.spawnTelegraphAoE(u.x, u.z, 6.2, 1.15, u.damage, aoeFaction, 0xb78cff);
           }
         }
       }
@@ -1609,7 +2626,7 @@ export class GameEngine {
       if (!bestTarget) {
         for (let c = 0; c < candidates.length; c++) {
           const cand = candidates[c];
-          if (cand.faction !== enemyFaction || cand.dead) continue;
+          if (!isValidTarget(cand)) continue;
           const dx = cand.x - u.x;
           const dz = cand.z - u.z;
           const distSq = Math.max(0.65, dx * dx + dz * dz);
@@ -1628,10 +2645,10 @@ export class GameEngine {
       }
 
       // Fallback global scan only if nothing within local spatial radius
-      if (!bestTarget && (u.faction === 'enemy' || this.stance === 'aggressive')) {
+      if (!bestTarget && (u.faction !== 'player' || this.stance === 'aggressive')) {
         for (let k = 0; k < this.units.length; k++) {
           const cand = this.units[k];
-          if (cand.faction !== enemyFaction || cand.dead) continue;
+          if (!isValidTarget(cand)) continue;
           const dx = cand.x - u.x;
           const dz = cand.z - u.z;
           const distSq = Math.max(1, dx * dx + dz * dz);
@@ -1714,10 +2731,21 @@ export class GameEngine {
           attackingNow = true;
           u.facing = Math.atan2(dx, dz);
 
-          // Ranged defenders (Mages / Clerics) kite slightly if enemies get too close
-          if ((u.kind === 'mage' || u.kind === 'cleric') && dist < 4.2) {
-            steerX -= (dx / Math.max(0.1, dist)) * 1.1;
-            steerZ -= (dz / Math.max(0.1, dist)) * 1.1;
+          // Ranged units (enemy & friendly archers/healers/cultists) kite slightly if foes get too close
+          if (
+            (u.kind === 'mage' ||
+              u.kind === 'cleric' ||
+              u.kind === 'archer' ||
+              u.kind === 'crossbowman' ||
+              u.kind === 'skeleton_archer' ||
+              u.kind === 'skeleton_healer' ||
+              u.kind === 'apprentice_fire' ||
+              u.kind === 'apprentice_ice' ||
+              u.kind === 'apprentice_lightning') &&
+            dist < 4.8
+          ) {
+            steerX -= (dx / Math.max(0.1, dist)) * 1.15;
+            steerZ -= (dz / Math.max(0.1, dist)) * 1.15;
           }
 
           if (u.attackTimer <= 0) {
@@ -1759,9 +2787,158 @@ export class GameEngine {
     attacker.attackTimer = attacker.attackCooldown;
     attacker.swingAnim = 1.0;
 
-    if (attacker.kind === 'mage') {
-      // Telegraphed arcane AoE spell zone!
-      this.spawnTelegraphAoE(target.x, target.z, 2.3, 1.05, attacker.damage, 'enemy', PALETTE.mageGlow);
+    if (attacker.kind === 'skeleton_archer') {
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      const betrayed = attacker.betrayedTimer > 0;
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 16.5,
+        (dz / len) * 16.5,
+        attacker.damage,
+        betrayed ? 'enemy' : 'player',
+        betrayed ? 0xff2e68 : PALETTE.necroGlow,
+        0.34,
+        0,
+        0.82
+      );
+      return;
+    }
+
+    if (attacker.kind === 'skeleton_healer') {
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      const betrayed = attacker.betrayedTimer > 0;
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 13.5,
+        (dz / len) * 13.5,
+        attacker.damage,
+        betrayed ? 'enemy' : 'player',
+        betrayed ? 0xff2e68 : PALETTE.soulCyan,
+        0.38,
+        0,
+        0.85
+      );
+      return;
+    }
+
+    // Cultist Mage Apprentices: cast basic versions of the PC's Fire, Ice, and Lightning spells!
+    if (attacker.kind === 'apprentice_fire') {
+      const radius = 2.7;
+      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
+      this.spawnRingVfx(target.x, target.z, radius, 0xe8612c, 0.45);
+      this.spawnFirePillarVfx(target.x, target.z, radius * 0.42, 0xff6b24, 3.2);
+      this.spawnBurstParticles(target.x, 0.45, target.z, 0xff7b29, 12, 4.8);
+      sound.playFirestorm();
+      const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
+      for (const foe of hits) {
+        if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
+          foe.burnTimer = Math.max(foe.burnTimer, 3.0);
+          this.damageUnit(foe, spellDmg, '#ff8647');
+        }
+      }
+      return;
+    }
+
+    if (attacker.kind === 'apprentice_ice') {
+      const radius = 3.0;
+      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
+      this.spawnRingVfx(target.x, target.z, radius, 0x6ec9f0, 0.48);
+      this.spawnBurstParticles(target.x, 0.45, target.z, 0x8ce8ff, 12, 4.0);
+      this.spawnLingeringBlizzard(target.x, target.z, radius * 0.9, 2.2, Math.max(8, Math.round(spellDmg * 0.28)), 3.2, 0x6ec9f0);
+      sound.playFrostNova();
+      const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
+      for (const foe of hits) {
+        if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
+          foe.slowTimer = Math.max(foe.slowTimer, 3.5);
+          this.damageUnit(foe, spellDmg, '#80dcff');
+        }
+      }
+      return;
+    }
+
+    if (attacker.kind === 'apprentice_lightning') {
+      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
+      const visited = new Set<number>([target.id]);
+      let fromX = attacker.x;
+      let fromZ = attacker.z;
+      let cur: Unit | null = target;
+      sound.playLightning();
+      for (let hop = 0; hop < 4 && cur && !cur.dead; hop++) {
+        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0x8af0ff, false);
+        this.spawnBurstParticles(cur.x, 0.85, cur.z, 0x8af0ff, 5, 3.2);
+        this.damageUnit(cur, Math.round(spellDmg * (1 - hop * 0.08)), '#8af0ff');
+        fromX = cur.x;
+        fromZ = cur.z;
+        const nxt: Unit | undefined = this.grid
+          .queryRadius(cur.x, cur.z, 5.6, [])
+          .filter((n) => n.faction !== 'player' && !n.dead && !visited.has(n.id))
+          .sort((a, b) => Math.hypot(a.x - fromX, a.z - fromZ) - Math.hypot(b.x - fromX, b.z - fromZ))[0];
+        if (nxt) {
+          visited.add(nxt.id);
+          cur = nxt;
+        } else {
+          cur = null;
+        }
+      }
+      return;
+    }
+
+    if (attacker.kind === 'mage' || attacker.kind === 'arcane_archmage') {
+      // Telegraphed arcane AoE spell zone (wider & deadlier for Rare Archmage!)
+      this.spawnTelegraphAoE(
+        target.x,
+        target.z,
+        attacker.kind === 'arcane_archmage' ? 3.1 : 2.3,
+        attacker.kind === 'arcane_archmage' ? 0.95 : 1.05,
+        attacker.damage,
+        'enemy',
+        attacker.kind === 'arcane_archmage' ? 0xdf58ff : PALETTE.mageGlow
+      );
+      return;
+    }
+
+    if (attacker.kind === 'archer') {
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 14.5,
+        (dz / len) * 14.5,
+        attacker.damage,
+        'enemy',
+        0xd9c28c,
+        0.34,
+        0,
+        0.8
+      );
+      return;
+    }
+
+    if (attacker.kind === 'crossbowman') {
+      // Heavy piercing iron bolt
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 18.5,
+        (dz / len) * 18.5,
+        attacker.damage,
+        'enemy',
+        0xffd27a,
+        0.38,
+        1,
+        0.95
+      );
       return;
     }
 
@@ -1793,19 +2970,54 @@ export class GameEngine {
       this.spawnBurstParticles(attacker.x, 1.1, attacker.z, PALETTE.bloodGlow, 4, 2.4);
     }
 
-    // Boss cleave hits nearby friendly units
+    // Friendly cleave for Armored Skeletal Brutes & Harvested Undead Dragon Lieutenants
     if (
+      attacker.kind === 'skeleton_brute' ||
+      attacker.kind === 'ally_dragon_fire' ||
+      attacker.kind === 'ally_dragon_ice' ||
+      attacker.kind === 'ally_dragon_lightning'
+    ) {
+      const isDragon = attacker.kind !== 'skeleton_brute';
+      const cleaveR = isDragon ? 2.9 : 1.85;
+      const cleave = this.grid.queryRadius(target.x, target.z, cleaveR, []);
+      const betrayed = attacker.betrayedTimer > 0;
+      for (const c of cleave) {
+        const validCleaveTarget = betrayed
+          ? c.faction === 'player' && c.betrayedTimer <= 0
+          : c.faction !== 'player';
+        if (validCleaveTarget && c.id !== target.id && c.id !== attacker.id && !c.dead) {
+          this.damageUnit(c, Math.round(attacker.damage * (isDragon ? 0.6 : 0.52)));
+        }
+      }
+      if (isDragon) this.arena.addShake(0.14);
+    }
+
+    // Heavy cleave for Elite Giants, Forest Bears, Dragons, Champions & Kings
+    if (
+      attacker.kind === 'giant' ||
+      attacker.kind === 'bear' ||
       attacker.kind === 'champion' ||
+      attacker.kind === 'dragon_fire' ||
+      attacker.kind === 'dragon_ice' ||
+      attacker.kind === 'dragon_lightning' ||
       attacker.kind === 'king' ||
       attacker.kind === 'king_fire' ||
       attacker.kind === 'king_ice' ||
       attacker.kind === 'king_lightning' ||
       attacker.kind === 'omniking'
     ) {
-      const cleave = this.grid.queryRadius(target.x, target.z, attacker.kind === 'omniking' ? 3.2 : 2.3, []);
+      const cleaveR =
+        attacker.kind === 'omniking' ? 3.2 : attacker.kind === 'giant' || attacker.kind === 'bear' ? 2.2 : 2.5;
+      const cleave = this.grid.queryRadius(target.x, target.z, cleaveR, []);
+      const loneBear = attacker.kind === 'bear' && this.countKind('bear') <= 1;
+      const isThreeWay = loneBear || attacker.isRogueDragon === true;
       for (const c of cleave) {
-        if (c.faction === 'player' && c.id !== target.id) {
-          this.damageUnit(c, Math.round(attacker.damage * 0.55));
+        if (c.id === target.id || c.id === attacker.id || c.dead) continue;
+        const canHit = isThreeWay
+          ? c.faction === 'player' || c.faction === 'enemy'
+          : c.faction === 'player';
+        if (canHit) {
+          this.damageUnit(c, Math.round(attacker.damage * 0.58));
         }
       }
       this.arena.addShake(attacker.kind === 'omniking' ? 0.24 : 0.14);
@@ -1829,15 +3041,20 @@ export class GameEngine {
       if (rawDamage <= 0) return;
     }
 
+    // Firestorm Burn debuff amplifies all incoming damage by +20%!
+    if (target.burnTimer > 0 && target.faction !== 'player') {
+      rawDamage *= 1.2;
+    }
+
     const dmg = Math.max(1, Math.round(rawDamage - target.armor * 0.55));
     target.hp -= dmg;
     target.hitFlash = 0.14;
 
-    if (target.faction === 'enemy' && this.campaignState) {
+    if (target.faction !== 'player' && this.campaignState) {
       this.campaignState.totalDamageDealt += dmg;
     }
 
-    if (target.faction === 'enemy' || target.kind === 'necromancer') {
+    if (target.faction !== 'player' || target.kind === 'necromancer') {
       const col =
         colorOverride ?? (target.kind === 'necromancer' ? '#ff4d4d' : '#f0e2c6');
       this.spawnFloatText(
@@ -1867,13 +3084,72 @@ export class GameEngine {
       return;
     }
 
-    if (u.faction === 'enemy') {
+    if (u.faction === 'enemy' || u.faction === 'wild') {
       this.campaignState.totalKills++;
-      this.spawnBurstParticles(u.x, 0.6, u.z, 0x8f1d21, 9, 4.2);
+      this.battleKills++;
+      this.spawnBurstParticles(u.x, 0.6, u.z, u.faction === 'wild' ? 0xd98632 : 0x8f1d21, 9, 4.2);
+
+      // Stolen Gold drops for the Dark Market!
+      if (this.campaignState.mode === 'campaign') {
+        let goldGain = 0;
+        let goldLabel = '';
+        if (u.kind === 'bear') {
+          goldGain = 25;
+          goldLabel = '+25g BEAR BOUNTY';
+          sound.playCoin();
+        } else if (u.isRogueDragon) {
+          goldGain = 65;
+          goldLabel = '+65g ROGUE DRAGON!';
+          this.campaignState.dragonsSlain++;
+          sound.playCoin();
+        } else if (u.kind === 'champion' && !u.isBoss) {
+          // Royal Bounty Hunter slain: steals gold & cuts Royal Gold Pool!
+          goldGain = 35;
+          this.campaignState.royalGold = Math.max(0, this.campaignState.royalGold - 6);
+          goldLabel = '+35g · -6% POOL';
+          sound.playCoin();
+        } else if (u.kind === 'giant') {
+          goldGain = 15;
+          goldLabel = '+15g';
+        } else if (u.isBoss) {
+          const isKing =
+            u.kind === 'king' ||
+            u.kind === 'king_fire' ||
+            u.kind === 'king_ice' ||
+            u.kind === 'king_lightning' ||
+            u.kind === 'omniking';
+          const isDragon =
+            u.kind === 'dragon_fire' ||
+            u.kind === 'dragon_ice' ||
+            u.kind === 'dragon_lightning';
+          goldGain = isKing ? 90 : isDragon ? 55 : 30;
+          goldLabel = `+${goldGain}g PLUNDER`;
+          sound.playCoin();
+        } else if (Math.random() < 0.18) {
+          goldGain = 2;
+        }
+        if (goldGain > 0) {
+          this.campaignState.stolenGold += goldGain;
+          if (goldLabel) {
+            this.spawnFloatText(u.x, 2.3, u.z, goldLabel, '#ffd166');
+          }
+        }
+      }
+
+      if (u.kind === 'arcane_archmage') {
+        // Slaying the Rare Archmage instantly frees any betrayed skeletons!
+        for (const ally of this.units) {
+          if (ally.betrayedTimer > 0) {
+            ally.betrayedTimer = 0;
+            ally.targetId = null;
+          }
+        }
+        this.callbacks.onBanner('👁 ARCHMAGE SLAIN — UPRISING BROKEN!');
+      }
 
       // Soul Siphon (innate starting heal-on-kill passive)
       if (this.player && !this.player.dead) {
-        const healAmt = this.campaignState.soulSiphonHeal * (u.isBoss ? 3 : 1);
+        const healAmt = this.campaignState.soulSiphonHeal * (u.isBoss || u.kind === 'bear' ? 3 : 1);
         if (this.player.hp < this.player.maxHp) {
           const gained = Math.min(this.player.maxHp - this.player.hp, healAmt);
           this.player.hp += gained;
@@ -1906,18 +3182,47 @@ export class GameEngine {
         if (u.kind === 'dragon_fire' || u.kind === 'dragon_ice' || u.kind === 'dragon_lightning') {
           this.campaignState.dragonsSlain++;
         }
+        telemetry.log('boss_kill', {
+          bossKind: u.kind,
+          bossName: u.bossName ?? 'Boss',
+          timeToKillSec: +(this.battleElapsed - this.bossSpawnedAtSec).toFixed(1),
+          realmLevel: this.campaignState.realmLevel,
+        });
         this.arena.addShake(0.5);
         this.spawnBurstParticles(u.x, 1.2, u.z, PALETTE.kingGold, 28, 7.5);
         this.callbacks.onBanner(`${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!`);
+      } else if (u.kind === 'bear') {
+        this.arena.addShake(0.32);
+        this.callbacks.onBanner('DIRE FOREST BEAR SLAIN — +25g!');
       }
     } else {
+      // Track fallen Lieutenants so Healers with Command Rank 3 Ultimate can revive them!
+      if (u.golemVariant || u.allyDragonElement || u.apprenticeElement) {
+        this.fallenLieutenants.push({
+          kind: u.kind,
+          name:
+            u.allyDragonName ??
+            u.apprenticeName ??
+            (u.golemVariant === 'clay'
+              ? 'Clay Colossus'
+              : u.golemVariant === 'stone'
+                ? 'Stone Monolith'
+                : 'Blood Reaver'),
+          maxHp: u.maxHp,
+          damage: u.damage,
+          golemVariant: u.golemVariant,
+          golemInfusion: u.golemInfusion,
+          allyDragonElement: u.allyDragonElement,
+          apprenticeElement: u.apprenticeElement,
+        });
+      }
       // Friendly skeleton / golem bone burst
       this.spawnBurstParticles(u.x, 0.7, u.z, PALETTE.bone, 10, 4.2);
     }
   }
 
   private updateCorpses(dt: number): void {
-    let skeletonCount = this.countKind('skeleton');
+    let skeletonCount = this.countAllSkeletons();
 
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const c = this.corpses[i];
@@ -1946,7 +3251,8 @@ export class GameEngine {
         c.raised = true;
         skeletonCount++;
         if (this.campaignState) this.campaignState.corpsesRaised++;
-        this.spawnUnit('skeleton', 'player', c.x, c.z);
+        const nextKind = this.pickNextSkeletonKind();
+        this.spawnUnit(nextKind, 'player', c.x, c.z);
         this.spawnRingVfx(c.x, c.z, 1.25, PALETTE.necroGlow, 0.35);
         this.spawnBurstParticles(c.x, 0.3, c.z, PALETTE.necroGlow, 7, 3.2);
         sound.playRaiseSkeleton();
@@ -1973,7 +3279,11 @@ export class GameEngine {
     color: number,
     radius: number,
     pierceLeft = 0,
-    visualScale = 1
+    visualScale = 1,
+    homingRate = 0,
+    homingRange = 0,
+    preferredTargetId: number | null = null,
+    splashRadius?: number
   ): void {
     const mat = new THREE.MeshBasicMaterial({ color });
     const mesh = new THREE.Mesh(projectileGeo, mat);
@@ -1990,9 +3300,13 @@ export class GameEngine {
       radius,
       damage,
       faction,
-      life: 1.5,
+      life: splashRadius ? 3.2 : homingRate > 0 ? 2.1 : 1.5,
       color,
       pierceLeft,
+      homingRate,
+      homingRange,
+      preferredTargetId,
+      splashRadius,
       hitIds: new Set<number>(),
       mesh,
     });
@@ -2001,6 +3315,54 @@ export class GameEngine {
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+
+      // Homing steering for upgraded Magic Missiles (prefers spread-locked target first!)
+      if (p.homingRate > 0 && p.homingRange > 0) {
+        let nearest: Unit | null = null;
+        if (p.preferredTargetId !== null) {
+          const pref = this.unitMap.get(p.preferredTargetId);
+          if (
+            pref &&
+            !pref.dead &&
+            pref.faction !== p.faction &&
+            !p.hitIds.has(pref.id) &&
+            Math.hypot(pref.x - p.x, pref.z - p.z) <= p.homingRange * 1.25
+          ) {
+            nearest = pref;
+          } else {
+            p.preferredTargetId = null;
+          }
+        }
+        if (!nearest) {
+          const candidates = this.grid.queryRadius(p.x, p.z, p.homingRange, this.targetScratch);
+          let bestDistSq = Infinity;
+          for (let c = 0; c < candidates.length; c++) {
+            const cand = candidates[c];
+            if (cand.faction === p.faction || cand.dead || p.hitIds.has(cand.id)) continue;
+            const dx = cand.x - p.x;
+            const dz = cand.z - p.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              nearest = cand;
+            }
+          }
+        }
+        if (nearest) {
+          const speed = Math.hypot(p.vx, p.vz);
+          const curA = Math.atan2(p.vz, p.vx);
+          const desA = Math.atan2(nearest.z - p.z, nearest.x - p.x);
+          let diff = desA - curA;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const maxTurn = p.homingRate * dt;
+          const nextA = curA + Math.max(-maxTurn, Math.min(maxTurn, diff));
+          p.vx = Math.cos(nextA) * speed;
+          p.vz = Math.sin(nextA) * speed;
+          p.mesh.rotation.y = Math.atan2(p.vx, p.vz);
+        }
+      }
+
       p.x += p.vx * dt;
       p.z += p.vz * dt;
       p.life -= dt;
@@ -2014,8 +3376,25 @@ export class GameEngine {
           if (dist <= u.radius + p.radius) {
             p.hitIds.add(u.id);
             this.damageUnit(u, p.damage);
-            this.spawnBurstParticles(p.x, 0.85, p.z, p.color, 6, 3.8);
-            sound.playHit(false);
+            this.spawnBurstParticles(p.x, 0.85, p.z, p.color, p.splashRadius ? 16 : 6, p.splashRadius ? 6.5 : 3.8);
+            if (p.splashRadius) {
+              this.spawnRingVfx(p.x, p.z, p.splashRadius, 0xff9436, 0.45);
+              this.arena.addShake(0.24);
+              sound.playFirestorm();
+              const splashHits = this.grid.queryRadius(p.x, p.z, p.splashRadius + 1.2, []);
+              for (const sUnit of splashHits) {
+                if (
+                  sUnit.faction !== p.faction &&
+                  !sUnit.dead &&
+                  sUnit.id !== u.id &&
+                  Math.hypot(sUnit.x - p.x, sUnit.z - p.z) <= p.splashRadius + sUnit.radius
+                ) {
+                  this.damageUnit(sUnit, Math.round(p.damage * 0.75), '#ffb830');
+                }
+              }
+            } else {
+              sound.playHit(false);
+            }
             if (p.pierceLeft > 0) {
               p.pierceLeft--;
             } else {
@@ -2106,9 +3485,14 @@ export class GameEngine {
         );
         const hits = this.grid.queryRadius(z.x, z.z, z.radius + 1.2, []);
         for (const u of hits) {
-          if (u.faction === 'enemy' && !u.dead && Math.hypot(u.x - z.x, u.z - z.z) <= z.radius + u.radius) {
-            u.slowTimer = Math.max(u.slowTimer, z.slowDuration * 0.6);
-            this.damageUnit(u, z.damagePerTick, '#9ee8ff');
+          if (u.faction !== 'player' && !u.dead && Math.hypot(u.x - z.x, u.z - z.z) <= z.radius + u.radius) {
+            if (z.slowDuration > 0) {
+              u.slowTimer = Math.max(u.slowTimer, z.slowDuration * 0.6);
+              this.damageUnit(u, z.damagePerTick, '#9ee8ff');
+            } else {
+              u.burnTimer = Math.max(u.burnTimer, 2.8);
+              this.damageUnit(u, z.damagePerTick, '#ff9947');
+            }
           }
         }
       }
@@ -2120,6 +3504,7 @@ export class GameEngine {
     }
   }
 
+  // Thin delegation helpers to HazardSystem & VfxSystem
   private spawnTelegraphAoE(
     x: number,
     z: number,
@@ -2127,265 +3512,68 @@ export class GameEngine {
     delay: number,
     damage: number,
     faction: Faction,
-    color: number
-  ): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0.05, z);
-
-    const border = new THREE.Mesh(
-      new THREE.RingGeometry(radius - 0.14, radius, 28),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    border.rotation.x = -Math.PI / 2;
-    group.add(border);
-
-    const fillMesh = new THREE.Mesh(
-      new THREE.CircleGeometry(radius, 28),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.25,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    fillMesh.rotation.x = -Math.PI / 2;
-    fillMesh.scale.setScalar(0.05);
-    group.add(fillMesh);
-
-    this.arena.scene.add(group);
-    this.telegraphs.push({
-      x,
-      z,
-      radius,
-      delay,
-      age: 0,
-      damage,
-      faction,
-      color,
-      mesh: group,
-      fillMesh,
-    });
-  }
-
-  private updateTelegraphs(dt: number): void {
-    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
-      const t = this.telegraphs[i];
-      t.age += dt;
-      const ratio = Math.min(1, t.age / t.delay);
-      t.fillMesh.scale.setScalar(0.05 + ratio * 0.95);
-
-      if (t.age >= t.delay) {
-        // Detonate telegraphed AoE
-        this.spawnRingVfx(t.x, t.z, t.radius, t.color, 0.35);
-        this.spawnBurstParticles(t.x, 0.4, t.z, t.color, 14, 5.2);
-        const hits = this.grid.queryRadius(t.x, t.z, t.radius, []);
-        for (const u of hits) {
-          if (u.faction !== t.faction) {
-            this.damageUnit(u, t.damage);
-          }
-        }
-        this.arena.scene.remove(t.mesh);
-        this.telegraphs.splice(i, 1);
-      }
-    }
-  }
-
-  private spawnBurstParticles(
-    x: number,
-    y: number,
-    z: number,
     color: number,
-    count: number,
-    speed: number
+    hazardKind?: 'fireball' | 'lightning'
   ): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (0.35 + Math.random() * 0.65) * speed;
-      const mesh = new THREE.Mesh(particleBoxGeo, mat);
-      mesh.position.set(x, y, z);
-      this.arena.scene.add(mesh);
-      const maxLife = 0.28 + Math.random() * 0.28;
-      this.particles.push({
-        x,
-        y,
-        z,
-        vx: Math.cos(a) * sp,
-        vy: 1.8 + Math.random() * 3.8,
-        vz: Math.sin(a) * sp,
-        life: maxLife,
-        maxLife,
-        mesh,
-      });
-    }
+    this.hazards.spawnTelegraphAoE(x, z, radius, delay, damage, faction, color, hazardKind);
+  }
+
+  private spawnBurstParticles(x: number, y: number, z: number, color: number, count: number, speed: number): void {
+    this.vfx.spawnBurstParticles(x, y, z, color, count, speed);
   }
 
   private updateParticles(dt: number): void {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      p.vy -= 14 * dt;
-      p.x += p.vx * dt;
-      p.y = Math.max(0.08, p.y + p.vy * dt);
-      p.z += p.vz * dt;
-      p.mesh.position.set(p.x, p.y, p.z);
-      const s = Math.max(0.01, p.life / p.maxLife);
-      p.mesh.scale.setScalar(s);
-
-      if (p.life <= 0) {
-        this.arena.scene.remove(p.mesh);
-        this.particles.splice(i, 1);
-      }
-    }
+    this.vfx.updateParticles(dt);
   }
 
   private spawnRingVfx(x: number, z: number, radius: number, color: number, duration: number): void {
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(radius * 0.72, radius, 28),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.82,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, 0.08, z);
-    mesh.scale.setScalar(0.25);
-    this.arena.scene.add(mesh);
-    this.transients.push({ mesh, life: duration, maxLife: duration, expandRate: 1 });
+    this.vfx.spawnRingVfx(x, z, radius, color, duration);
   }
 
-  private spawnFirePillarVfx(
-    x: number,
-    z: number,
-    radius: number,
-    color = 0xff6b24,
-    height = 4.2
-  ): void {
-    const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.55, radius, height, 8, 1, true),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    pillar.position.set(x, height / 2, z);
-    this.arena.scene.add(pillar);
-    this.transients.push({ mesh: pillar, life: 0.4, maxLife: 0.4 });
+  private spawnFirePillarVfx(x: number, z: number, radius: number, color = 0xff6b24, height = 4.2): void {
+    this.vfx.spawnFirePillarVfx(x, z, radius, color, height);
   }
 
   private spawnIceSpiresVfx(x: number, z: number, ringRadius: number, count: number): void {
-    const spireGeo = new THREE.ConeGeometry(0.45, 2.6, 5);
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      const spire = new THREE.Mesh(
-        spireGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xbef4ff,
-          transparent: true,
-          opacity: 0.85,
-        })
-      );
-      spire.position.set(x + Math.cos(a) * ringRadius, 1.25, z + Math.sin(a) * ringRadius);
-      spire.rotation.z = (Math.random() - 0.5) * 0.25;
-      this.arena.scene.add(spire);
-      this.transients.push({ mesh: spire, life: 0.95, maxLife: 0.95 });
-    }
+    this.vfx.spawnIceSpiresVfx(x, z, ringRadius, count);
   }
 
-  private spawnLightningArc(
-    x1: number,
-    z1: number,
-    x2: number,
-    z2: number,
-    color = 0x8af0ff,
-    doubleFork = false
-  ): void {
-    const strands = doubleFork ? 2 : 1;
-    for (let s = 0; s < strands; s++) {
-      const pts: THREE.Vector3[] = [];
-      const segments = doubleFork ? 7 : 6;
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments;
-        const jitter = i === 0 || i === segments ? 0 : s === 0 ? 0.45 : 0.78;
-        pts.push(
-          new THREE.Vector3(
-            x1 + (x2 - x1) * t + (Math.random() - 0.5) * jitter,
-            0.95 + (Math.random() - 0.5) * 0.3,
-            z1 + (z2 - z1) * t + (Math.random() - 0.5) * jitter
-          )
-        );
-      }
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({
-        color: s === 0 ? color : 0xffffff,
-        transparent: true,
-        opacity: 1,
-      });
-      const line = new THREE.Line(geo, mat);
-      this.arena.scene.add(line);
-      this.transients.push({ mesh: line, life: 0.26, maxLife: 0.26 });
-    }
+  private spawnLightningArc(x1: number, z1: number, x2: number, z2: number, color = 0x8af0ff, doubleFork = false): void {
+    this.vfx.spawnLightningArc(x1, z1, x2, z2, color, doubleFork);
   }
 
   private updateTransients(dt: number): void {
-    for (let i = this.transients.length - 1; i >= 0; i--) {
-      const tr = this.transients[i];
-      tr.life -= dt;
-      const progress = 1 - Math.max(0, tr.life / tr.maxLife);
-
-      if (tr.expandRate) {
-        const s = 0.25 + progress * 0.85;
-        tr.mesh.scale.set(s, s, 1);
-      }
-
-      const mat = (tr.mesh as THREE.Mesh).material as THREE.Material | undefined;
-      if (mat && 'opacity' in mat) {
-        (mat as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - progress);
-      }
-
-      if (tr.life <= 0) {
-        this.arena.scene.remove(tr.mesh);
-        this.transients.splice(i, 1);
-      }
-    }
+    this.vfx.updateTransients(dt);
   }
 
   private spawnFloatText(x: number, y: number, z: number, text: string, color: string): void {
-    if (this.floatingTexts.length > 42) return;
-    const el = document.createElement('div');
-    el.className = 'float-text';
-    el.textContent = text;
-    el.style.color = color;
-    this.floatingLayer.appendChild(el);
-    this.floatingTexts.push({ x, y, z, life: 0.72, maxLife: 0.72, el });
+    this.vfx.spawnFloatText(x, y, z, text, color);
   }
 
-  private updateFloatingTexts(dt: number): void {
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = this.floatingTexts[i];
-      ft.life -= dt;
-      ft.y += dt * 1.45;
-      const { sx, sy } = this.arena.worldToScreen(ft.x, ft.y, ft.z);
-      ft.el.style.left = `${sx}px`;
-      ft.el.style.top = `${sy}px`;
-      ft.el.style.opacity = `${Math.max(0, ft.life / ft.maxLife)}`;
+  private updateBurningUnits(dt: number): void {
+    this.burnDotTimer -= dt;
+    const doTick = this.burnDotTimer <= 0;
+    if (doTick) this.burnDotTimer = 0.9;
 
-      if (ft.life <= 0) {
-        ft.el.remove();
-        this.floatingTexts.splice(i, 1);
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead || u.burnTimer <= 0) continue;
+
+      // Visible flickering flame sparks on any burning player, minion, or enemy!
+      if (Math.random() < dt * 7.5) {
+        this.spawnBurstParticles(
+          u.x + (Math.random() - 0.5) * u.radius,
+          0.95,
+          u.z + (Math.random() - 0.5) * u.radius,
+          Math.random() > 0.4 ? 0xff5a18 : 0xffcc44,
+          1,
+          2.2
+        );
+      }
+
+      if (doTick) {
+        const burnDmg = u.faction === 'player' ? 4 : 7;
+        this.damageUnit(u, burnDmg, '#ff7b29');
       }
     }
   }
@@ -2403,7 +3591,7 @@ export class GameEngine {
       }
 
       const { rig } = u;
-      rig.root.position.set(u.x, 0, u.z);
+      rig.root.position.set(u.x, u.dropHeight ?? 0, u.z);
       rig.body.rotation.y = u.facing;
 
       // Chunky pixel-art walk bob & leg stride
@@ -2434,17 +3622,38 @@ export class GameEngine {
         rig.rightWing.rotation.z = -flap;
       }
 
-      // Hit flash / frost tint
+      // Hit flash / lightning shock / frost chill / fire burn tint
       if (u.hitFlash > 0) {
         u.hitFlash = Math.max(0, u.hitFlash - dt);
         for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
           (rig.hitFlashMeshes[m].material as THREE.MeshStandardMaterial).color.setHex(0xffffff);
+        }
+      } else if (u.stunTimer > 0) {
+        const flashHex = Math.floor(this.battleElapsed * 22) % 2 === 0 ? 0xa8f4ff : 0xffffff;
+        for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
+          (rig.hitFlashMeshes[m].material as THREE.MeshStandardMaterial).color
+            .setHex(rig.originalColors[m])
+            .lerp(new THREE.Color(flashHex), 0.65);
+        }
+      } else if (u.betrayedTimer > 0) {
+        // Pulsing cursed crimson-magenta corruption tint while turned by Archmage "Uprising"!
+        const pulse = 0.55 + Math.sin(this.battleElapsed * 16) * 0.25;
+        for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
+          (rig.hitFlashMeshes[m].material as THREE.MeshStandardMaterial).color
+            .setHex(rig.originalColors[m])
+            .lerp(new THREE.Color(0xff2e68), pulse);
         }
       } else if (u.slowTimer > 0) {
         for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
           (rig.hitFlashMeshes[m].material as THREE.MeshStandardMaterial).color
             .setHex(rig.originalColors[m])
             .lerp(new THREE.Color(0x5ec8f5), 0.55);
+        }
+      } else if (u.burnTimer > 0) {
+        for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
+          (rig.hitFlashMeshes[m].material as THREE.MeshStandardMaterial).color
+            .setHex(rig.originalColors[m])
+            .lerp(new THREE.Color(0xff6b24), 0.48);
         }
       } else {
         for (let m = 0; m < rig.hitFlashMeshes.length; m++) {
@@ -2538,26 +3747,85 @@ export class GameEngine {
     return n;
   }
 
+  private getSkeletonBreakdown(): SkeletonBreakdown {
+    let basic = 0;
+    let archer = 0;
+    let healer = 0;
+    let brute = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead || u.faction !== 'player') continue;
+      if (u.kind === 'skeleton') basic++;
+      else if (u.kind === 'skeleton_archer') archer++;
+      else if (u.kind === 'skeleton_healer') healer++;
+      else if (u.kind === 'skeleton_brute') brute++;
+    }
+    return { basic, archer, healer, brute };
+  }
+
+  private countAllSkeletons(): number {
+    let n = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.dead && u.faction === 'player' && isSkeletonKind(u.kind)) n++;
+    }
+    return n;
+  }
+
+  private pickNextSkeletonKind(): SkeletonKind {
+    return pickNextSkeletonKind(
+      this.getSkeletonBreakdown(),
+      this.campaignState?.talents?.talent_command ?? 0
+    );
+  }
+
   public getHudSnapshot(): HudSnapshot {
     const player = this.player;
-    const golems = this.units
-      .filter((u) => !u.dead && u.faction === 'player' && u.golemVariant !== undefined)
-      .map((g) => ({
-        name:
-          g.golemVariant === 'clay'
-            ? 'Clay Colossus'
-            : g.golemVariant === 'stone'
-              ? 'Stone Monolith'
-              : 'Blood Reaver',
-        hp: g.hp,
-        maxHp: g.maxHp,
-        variant: g.golemVariant!,
-      }));
+    const lieutenants: Array<{ name: string; hp: number; maxHp: number; color: string; badge: string }> = [];
+
+    for (const u of this.units) {
+      if (u.dead || u.faction !== 'player') continue;
+      if (u.allyDragonElement) {
+        const el = u.allyDragonElement;
+        lieutenants.push({
+          name: u.allyDragonName ?? 'Undead Dragon',
+          hp: u.hp,
+          maxHp: u.maxHp,
+          color: el === 'fire' ? '#ff6f24' : el === 'ice' ? '#6ec9f0' : '#b78cff',
+          badge: el === 'fire' ? '🔥🐉' : el === 'ice' ? '❄🐉' : '⚡🐉',
+        });
+      } else if (u.golemVariant) {
+        const v = u.golemVariant;
+        lieutenants.push({
+          name: v === 'clay' ? 'Clay Colossus' : v === 'stone' ? 'Stone Monolith' : 'Blood Reaver',
+          hp: u.hp,
+          maxHp: u.maxHp,
+          color: v === 'clay' ? '#b37a42' : v === 'stone' ? '#67b7cc' : '#c93338',
+          badge: '🗿',
+        });
+      } else if (u.apprenticeElement) {
+        const el = u.apprenticeElement;
+        lieutenants.push({
+          name: u.apprenticeName ?? 'Cultist Apprentice',
+          hp: u.hp,
+          maxHp: u.maxHp,
+          color: el === 'fire' ? '#ff7b29' : el === 'ice' ? '#70e4ff' : '#c08aff',
+          badge: el === 'fire' ? '🔥🧙' : el === 'ice' ? '❄🧙' : '⚡🧙',
+        });
+      }
+    }
+
+    const skeletonBreakdown = this.getSkeletonBreakdown();
+    const skeletonCount =
+      skeletonBreakdown.basic +
+      skeletonBreakdown.archer +
+      skeletonBreakdown.healer +
+      skeletonBreakdown.brute;
 
     const isSkirmish = this.campaignState?.mode === 'skirmish';
     const nodeTitle = isSkirmish
       ? 'Milestone 1 Skirmish Arena'
-      : `Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 20} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
+      : `Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 10} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
     const nodeSubtitle = isSkirmish
       ? `Endless Wave ${this.skirmishWaveNum} • Spatial Hash & Boid Frontline Test`
       : this.bossSpawned
@@ -2570,12 +3838,15 @@ export class GameEngine {
       nodeTitle,
       nodeSubtitle,
       royalGold: this.campaignState?.royalGold ?? 0,
+      royalGoldAlert: getRoyalGoldAlert(this.campaignState?.royalGold ?? 0),
+      stolenGold: this.campaignState?.stolenGold ?? 0,
       hp: player?.hp ?? 0,
       maxHp: player?.maxHp ?? 160,
       mana: this.mana,
       maxMana: this.maxMana,
-      skeletonCount: this.countKind('skeleton'),
+      skeletonCount,
       skeletonCap: this.campaignState?.skeletonCap ?? 20,
+      skeletonBreakdown,
       corpseCount: this.corpses.length,
       enemyCount: this.countFaction('enemy'),
       stance: this.stance,
@@ -2586,6 +3857,7 @@ export class GameEngine {
         frost_nova: 1,
         chain_lightning: 1,
       },
+      homingLevel: this.campaignState?.homingLevel ?? 0,
       spellPower: this.campaignState?.spellPower ?? 1,
       activeSpell: this.activeSpell,
       spellCooldowns: { ...this.spellCooldowns },
@@ -2598,7 +3870,7 @@ export class GameEngine {
       bossName: this.activeBoss && !this.activeBoss.dead ? (this.activeBoss.bossName ?? 'Champion') : null,
       bossHp: this.activeBoss?.hp ?? 0,
       bossMaxHp: this.activeBoss?.maxHp ?? 1,
-      golems,
+      lieutenants,
       gamepadConnected: this.lastGamepadConnected,
       debugEnabled: this.arena.debugEnabled,
       muted: sound.muted,

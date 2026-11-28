@@ -9,7 +9,7 @@ import {
 } from '../types';
 
 export interface CutsceneBannerState {
-  mode: 'none' | 'boss_intro' | 'ascension';
+  mode: 'none' | 'boss_intro' | 'ascension' | 'special_event';
   speaker: string;
   role: string;
   quote: string;
@@ -22,17 +22,21 @@ export interface HudSnapshot {
   nodeTitle: string;
   nodeSubtitle: string;
   royalGold: number;
+  royalGoldAlert: 'none' | 'mobilized' | 'bounty';
+  stolenGold: number;
   hp: number;
   maxHp: number;
   mana: number;
   maxMana: number;
   skeletonCount: number;
   skeletonCap: number;
+  skeletonBreakdown: { basic: number; archer: number; healer: number; brute: number };
   corpseCount: number;
   enemyCount: number;
   stance: HordeStance;
   unlockedSpells: SpellId[];
   spellLevels: Record<SpellId, number>;
+  homingLevel: number;
   spellPower: number;
   activeSpell: SpellId;
   spellCooldowns: Record<SpellId, number>;
@@ -45,7 +49,7 @@ export interface HudSnapshot {
   bossName: string | null;
   bossHp: number;
   bossMaxHp: number;
-  golems: Array<{ name: string; hp: number; maxHp: number; variant: string }>;
+  lieutenants: Array<{ name: string; hp: number; maxHp: number; color: string; badge: string }>;
   gamepadConnected: boolean;
   debugEnabled: boolean;
   muted: boolean;
@@ -76,6 +80,7 @@ export class HudView {
   private purseWrapEl!: HTMLElement;
   private purseValEl!: HTMLElement;
   private purseFillEl!: HTMLElement;
+  private purseStatusEl!: HTMLElement;
   private bossWrapEl!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossFillEl!: HTMLElement;
@@ -89,6 +94,7 @@ export class HudView {
   private skelValEl!: HTMLElement;
   private corpseValEl!: HTMLElement;
   private enemyValEl!: HTMLElement;
+  private goldValEl!: HTMLElement;
   private sustainValEl!: HTMLElement;
   private stanceEl!: HTMLElement;
   private gamepadPillEl!: HTMLElement;
@@ -132,6 +138,7 @@ export class HudView {
           <div class="purse-bar-bg">
             <div class="purse-bar-fill" id="hud-purse-fill" style="width: 8%"></div>
           </div>
+          <div class="purse-status" id="hud-purse-status">Crown Calm · 50% Mobilizes · 75% Bounty Hunters</div>
         </div>
 
         <div class="hud-top-right">
@@ -140,7 +147,7 @@ export class HudView {
             <button class="hud-pill" id="hud-debug-pill" tabindex="-1" title="Toggle Spatial Hash & AI Target Overlay (H)">AI Grid [H]</button>
             <button class="hud-pill" id="hud-music-pill" tabindex="-1" title="Toggle Background Music">Music: On</button>
             <button class="hud-pill" id="hud-mute-pill" tabindex="-1" title="Toggle All Audio">Audio: On</button>
-            <button class="hud-pill" id="hud-pause-pill" tabindex="-1" title="Pause & View Progress Map (Esc)">Pause [Esc]</button>
+            <button class="hud-pill" id="hud-pause-pill" tabindex="-1" title="Pause & View Progress Map (Esc or P)">Pause [Esc/P]</button>
           </div>
         </div>
       </div>
@@ -197,6 +204,10 @@ export class HudView {
               <span class="stat-dot" style="background: #c93338"></span>
               Foes: <strong id="hud-enemy-val">0</strong>
             </div>
+            <div class="horde-stat" title="Stolen Gold — spend at the Dark Market Shop between battles">
+              <span class="stat-dot" style="background: #f2c14e"></span>
+              Gold: <strong id="hud-gold-val" style="color:#ffd166">0g</strong>
+            </div>
             <div class="horde-stat" title="Soul Siphon heals on every enemy kill; Undying Regeneration heals HP per second">
               <span class="stat-dot" style="background: #78e08f"></span>
               <strong id="hud-sustain-val">Siphon +3</strong>
@@ -229,6 +240,7 @@ export class HudView {
     this.purseWrapEl = root.querySelector('#hud-purse-wrap')!;
     this.purseValEl = root.querySelector('#hud-purse-val')!;
     this.purseFillEl = root.querySelector('#hud-purse-fill')!;
+    this.purseStatusEl = root.querySelector('#hud-purse-status')!;
     this.bossWrapEl = root.querySelector('#hud-boss-wrap')!;
     this.bossNameEl = root.querySelector('#hud-boss-name')!;
     this.bossFillEl = root.querySelector('#hud-boss-fill')!;
@@ -242,6 +254,7 @@ export class HudView {
     this.skelValEl = root.querySelector('#hud-skel-val')!;
     this.corpseValEl = root.querySelector('#hud-corpse-val')!;
     this.enemyValEl = root.querySelector('#hud-enemy-val')!;
+    this.goldValEl = root.querySelector('#hud-gold-val')!;
     this.sustainValEl = root.querySelector('#hud-sustain-val')!;
     this.stanceEl = root.querySelector('#hud-stance')!;
     this.gamepadPillEl = root.querySelector('#hud-gamepad-pill')!;
@@ -374,6 +387,17 @@ export class HudView {
       this.purseValEl.textContent = `${Math.floor(pct)}%`;
       this.purseFillEl.style.width = `${pct.toFixed(1)}%`;
       this.purseFillEl.classList.toggle('danger', pct >= 75);
+      this.purseFillEl.classList.toggle('warn', pct >= 50 && pct < 75);
+      if (s.royalGoldAlert === 'bounty') {
+        this.purseStatusEl.textContent = '☠ ROYAL BOUNTY: +30% Enemy Power & Hunter Ambush!';
+        this.purseStatusEl.className = 'purse-status danger';
+      } else if (s.royalGoldAlert === 'mobilized') {
+        this.purseStatusEl.textContent = '⚠ Crown Mobilized: +15% Enemy Power & Extra Crossbowmen';
+        this.purseStatusEl.className = 'purse-status warn';
+      } else {
+        this.purseStatusEl.textContent = 'Crown Calm · 50% Mobilizes · 75% Bounty Hunters';
+        this.purseStatusEl.className = 'purse-status';
+      }
     } else {
       this.purseWrapEl.style.display = 'none';
     }
@@ -404,9 +428,11 @@ export class HudView {
     this.manaValEl.textContent = `${Math.floor(s.mana)}`;
     this.manaFillEl.style.height = `${Math.max(0, (s.mana / Math.max(1, s.maxMana)) * 100)}%`;
 
-    this.skelValEl.textContent = `${s.skeletonCount} / ${s.skeletonCap}`;
+    const sb = s.skeletonBreakdown;
+    this.skelValEl.textContent = `${s.skeletonCount}/${s.skeletonCap} (${sb.basic}S·${sb.archer}A·${sb.healer}H·${sb.brute}B)`;
     this.corpseValEl.textContent = `${s.corpseCount}`;
     this.enemyValEl.textContent = `${s.enemyCount}`;
+    this.goldValEl.textContent = `${Math.floor(s.stolenGold)}g`;
     this.sustainValEl.textContent =
       s.hpRegen > 0
         ? `Siphon +${s.soulSiphonHeal} · Regen +${s.hpRegen.toFixed(1)}/s`
@@ -445,7 +471,11 @@ export class HudView {
     const activeTier = s.spellLevels[s.activeSpell] ?? 1;
     const activeSpec = getSpellTierSpec(s.activeSpell, activeTier);
     const activeDmg = getSpellDisplayDamage(s.activeSpell, activeTier, s.spellPower);
-    this.spellDetailEl.innerHTML = `<strong>${activeSpec.tierName}</strong> · Base Power: <strong>${activeDmg}</strong> · ${activeSpec.summary}`;
+    const homingTag =
+      s.activeSpell === 'magic_missile' && s.homingLevel > 0
+        ? ` · <strong style="color:#78e08f">HOMING${s.homingLevel >= 2 ? ' II' : ''}</strong>`
+        : '';
+    this.spellDetailEl.innerHTML = `<strong>${activeSpec.tierName}</strong>${homingTag} · Base Power: <strong>${activeDmg}</strong> · ${activeSpec.summary}`;
 
     if (s.teleportCooldown > 0.05) {
       this.teleportCdEl.style.display = 'flex';
@@ -484,24 +514,22 @@ export class HudView {
     const bottomDeck = this.root.querySelector('.hud-bottom') as HTMLElement | null;
     if (bottomDeck) bottomDeck.style.opacity = inCutscene ? '0.08' : '1';
 
-    // Golems
-    if (s.golems.length > 0) {
+    // Persistent Lieutenants (Undead Dragons, Golems & Cultist Mage Apprentices)
+    if (s.lieutenants.length > 0) {
       this.golemRosterEl.style.display = 'block';
       this.golemRosterEl.innerHTML =
-        `<div class="golem-roster-title">Golem Lieutenants</div>` +
-        s.golems
+        `<div class="golem-roster-title">Lieutenants</div>` +
+        s.lieutenants
           .map((g) => {
             const pct = Math.max(0, (g.hp / Math.max(1, g.maxHp)) * 100);
-            const color =
-              g.variant === 'clay' ? '#b37a42' : g.variant === 'stone' ? '#67b7cc' : '#c93338';
             return `
               <div class="golem-item">
                 <div class="golem-item-head">
-                  <span>${g.name}</span>
+                  <span>${g.badge} ${g.name}</span>
                   <span>${Math.ceil(g.hp)}/${g.maxHp}</span>
                 </div>
                 <div class="golem-hp-bar">
-                  <div class="golem-hp-fill" style="width:${pct.toFixed(0)}%;background:${color}"></div>
+                  <div class="golem-hp-fill" style="width:${pct.toFixed(0)}%;background:${g.color}"></div>
                 </div>
               </div>
             `;

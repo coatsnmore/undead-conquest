@@ -1,17 +1,32 @@
 import type * as THREE from 'three';
 
-export type Faction = 'player' | 'enemy';
+export type Faction = 'player' | 'enemy' | 'wild';
 
 export type UnitKind =
   | 'necromancer'
   | 'skeleton'
+  | 'skeleton_archer'
+  | 'skeleton_healer'
+  | 'skeleton_brute'
+  | 'apprentice_fire'
+  | 'apprentice_ice'
+  | 'apprentice_lightning'
   | 'golem_clay'
   | 'golem_stone'
   | 'golem_blood'
+  | 'ally_dragon_fire'
+  | 'ally_dragon_ice'
+  | 'ally_dragon_lightning'
   | 'militia'
+  | 'archer'
+  | 'crossbowman'
   | 'knight'
+  | 'giant'
+  | 'bear'
+  | 'squirrel'
   | 'cleric'
   | 'mage'
+  | 'arcane_archmage'
   | 'champion'
   | 'dragon_fire'
   | 'dragon_ice'
@@ -22,9 +37,41 @@ export type UnitKind =
   | 'king_lightning'
   | 'omniking';
 
+export type SkeletonKind =
+  | 'skeleton'
+  | 'skeleton_archer'
+  | 'skeleton_healer'
+  | 'skeleton_brute';
+
+export const SKELETON_KINDS: SkeletonKind[] = [
+  'skeleton',
+  'skeleton_archer',
+  'skeleton_healer',
+  'skeleton_brute',
+];
+
+export function isSkeletonKind(kind: UnitKind): kind is SkeletonKind {
+  return (
+    kind === 'skeleton' ||
+    kind === 'skeleton_archer' ||
+    kind === 'skeleton_healer' ||
+    kind === 'skeleton_brute'
+  );
+}
+
 export type DragonElement = 'fire' | 'ice' | 'lightning';
 export type KingElement = 'fire' | 'ice' | 'lightning' | 'omni';
-export type TownTheme = 'neutral' | 'fire' | 'ice' | 'lightning' | 'temple' | 'forest' | 'omni';
+export type TownTheme =
+  | 'neutral'
+  | 'mountain'
+  | 'fire'
+  | 'ice'
+  | 'lightning'
+  | 'temple'
+  | 'forest'
+  | 'omni';
+
+export type SpecialEventId = 'dragon_intrusion' | 'arcane_uprising' | 'forest_squirrels';
 
 export type GolemVariant = 'clay' | 'stone' | 'blood';
 
@@ -66,31 +113,31 @@ export const SPELL_DEFS: Record<SpellId, SpellDef> = {
     icon: '✦',
     color: 0x78e08f,
     tierColors: [0x78e08f, 0x5ce8d4, 0xa8ff7a],
-    description: 'Fast necrotic bolts fired toward your reticle.',
+    description: 'Reliable necrotic bolts for picking off kiting foes.',
     tiers: [
       {
         tierName: 'Magic Missile I',
-        baseDamage: 18,
-        manaCost: 9,
-        cooldown: 0.38,
+        baseDamage: 14,
+        manaCost: 10,
+        cooldown: 0.52,
         bolts: 1,
-        summary: '1 necrotic bolt (18 dmg · 9 mana)',
+        summary: '1 bolt (14 dmg · 10 mana)',
       },
       {
-        tierName: 'Triple Soulbolts II',
-        baseDamage: 23,
-        manaCost: 13,
-        cooldown: 0.42,
+        tierName: 'Twin Soulbolts II',
+        baseDamage: 16,
+        manaCost: 15,
+        cooldown: 0.58,
+        bolts: 2,
+        summary: '2 spread bolts (16 dmg each · 15 mana)',
+      },
+      {
+        tierName: 'Tri-Bolt Volley III',
+        baseDamage: 18,
+        manaCost: 20,
+        cooldown: 0.62,
         bolts: 3,
-        summary: '3 spread arcane bolts (23 dmg each · 13 mana)',
-      },
-      {
-        tierName: 'Eldritch Barrage III',
-        baseDamage: 30,
-        manaCost: 17,
-        cooldown: 0.44,
-        bolts: 5,
-        summary: '5 piercing fan bolts (30 dmg each · 17 mana)',
+        summary: '3 piercing bolts (18 dmg each · 20 mana)',
       },
     ],
   },
@@ -101,31 +148,34 @@ export const SPELL_DEFS: Record<SpellId, SpellDef> = {
     icon: '🔥',
     color: 0xe8612c,
     tierColors: [0xe8612c, 0xff4518, 0xffb830],
-    description: 'Calls down an infernal blast at the reticle.',
+    description: 'Heavy infernal burst that ignites foes (+20% damage taken) and scorches the ground.',
     tiers: [
       {
         tierName: 'Firestorm I',
-        baseDamage: 42,
-        manaCost: 20,
-        cooldown: 2.2,
-        aoeRadius: 3.4,
-        summary: '3.4m fire blast (42 dmg)',
+        baseDamage: 62,
+        manaCost: 18,
+        cooldown: 1.65,
+        aoeRadius: 3.8,
+        zoneDuration: 0,
+        summary: '3.8m blast + Burn (+20% dmg taken, 62 dmg)',
       },
       {
         tierName: 'Inferno Tempest II',
-        baseDamage: 76,
-        manaCost: 22,
-        cooldown: 2.05,
-        aoeRadius: 4.9,
-        summary: '4.9m twin-pillar inferno (76 dmg)',
+        baseDamage: 115,
+        manaCost: 20,
+        cooldown: 1.5,
+        aoeRadius: 5.2,
+        zoneDuration: 3.2,
+        summary: '5.2m inferno + 3.2s scorch & Burn (115 dmg)',
       },
       {
         tierName: 'Cataclysm Meteor III',
-        baseDamage: 120,
-        manaCost: 24,
-        cooldown: 1.9,
-        aoeRadius: 6.5,
-        summary: '6.5m solar cataclysm with flame spires (120 dmg)',
+        baseDamage: 190,
+        manaCost: 22,
+        cooldown: 1.35,
+        aoeRadius: 6.8,
+        zoneDuration: 4.5,
+        summary: '6.8m solar cataclysm + 4.5s molten scorch (190 dmg)',
       },
     ],
   },
@@ -136,40 +186,40 @@ export const SPELL_DEFS: Record<SpellId, SpellDef> = {
     icon: '❄',
     color: 0x6ec9f0,
     tierColors: [0x6ec9f0, 0x4de0ff, 0xc7f6ff],
-    description: 'Freezes a zone at the reticle, chilling and slowing defenders.',
+    description: 'Summons a freezing blizzard that slows attacks & movement and freezes armies.',
     tiers: [
       {
         tierName: 'Blizzard Nova I',
-        baseDamage: 26,
-        manaCost: 18,
-        cooldown: 2.5,
-        aoeRadius: 3.8,
-        slowDuration: 3.5,
-        zoneDuration: 0,
+        baseDamage: 42,
+        manaCost: 16,
+        cooldown: 1.9,
+        aoeRadius: 4.2,
+        slowDuration: 4.5,
+        zoneDuration: 3.0,
         freezeDuration: 0,
-        summary: '3.8m frost burst, 3.5s chill (26 dmg)',
+        summary: '4.2m frost + 3.0s blizzard, 4.5s chill (42 dmg)',
       },
       {
         tierName: 'Glacial Gale II',
-        baseDamage: 48,
-        manaCost: 20,
-        cooldown: 2.35,
-        aoeRadius: 5.4,
-        slowDuration: 6.0,
-        zoneDuration: 3.2,
-        freezeDuration: 0.4,
-        summary: '5.4m lingering blizzard (3.2s zone, 6s chill, 48 dmg)',
+        baseDamage: 80,
+        manaCost: 18,
+        cooldown: 1.75,
+        aoeRadius: 5.8,
+        slowDuration: 7.0,
+        zoneDuration: 4.5,
+        freezeDuration: 0.8,
+        summary: '5.8m blizzard (4.5s zone, 0.8s freeze, 80 dmg)',
       },
       {
         tierName: 'Absolute Zero III',
-        baseDamage: 76,
-        manaCost: 22,
-        cooldown: 2.2,
-        aoeRadius: 7.1,
-        slowDuration: 8.5,
-        zoneDuration: 4.8,
-        freezeDuration: 1.5,
-        summary: '7.1m ice-spire tempest, 1.5s freeze & 4.8s blizzard (76 dmg)',
+        baseDamage: 130,
+        manaCost: 20,
+        cooldown: 1.6,
+        aoeRadius: 7.4,
+        slowDuration: 9.5,
+        zoneDuration: 6.0,
+        freezeDuration: 2.0,
+        summary: '7.4m ice-spire tempest, 2.0s freeze & 6.0s blizzard (130 dmg)',
       },
     ],
   },
@@ -180,34 +230,34 @@ export const SPELL_DEFS: Record<SpellId, SpellDef> = {
     icon: '⚡',
     color: 0x8af0ff,
     tierColors: [0x8af0ff, 0x5cc8ff, 0xc68aff],
-    description: 'Unleashes jagged lightning that jumps between clustered defenders.',
+    description: 'Fast jagged lightning that refunds mana on arcs—or Overcharges lone bosses.',
     tiers: [
       {
         tierName: 'Chain Lightning I',
-        baseDamage: 32,
-        manaCost: 18,
-        cooldown: 1.85,
-        maxBounces: 4,
-        bounceRange: 5.5,
-        summary: 'Arcs to 4 foes within 5.5m (32 dmg)',
+        baseDamage: 52,
+        manaCost: 16,
+        cooldown: 1.25,
+        maxBounces: 6,
+        bounceRange: 6.4,
+        summary: '6 arcs + mana siphon · +55% vs lone boss (52 dmg)',
       },
       {
         tierName: 'Storm Chain II',
-        baseDamage: 54,
-        manaCost: 20,
-        cooldown: 1.7,
-        maxBounces: 8,
-        bounceRange: 8.2,
-        summary: 'Forked arcs across 8 foes within 8.2m (54 dmg)',
+        baseDamage: 90,
+        manaCost: 18,
+        cooldown: 1.1,
+        maxBounces: 10,
+        bounceRange: 8.8,
+        summary: '10 forked arcs + mana siphon · Boss Overcharge (90 dmg)',
       },
       {
         tierName: 'Tempest Overcharge III',
-        baseDamage: 82,
-        manaCost: 22,
-        cooldown: 1.55,
-        maxBounces: 13,
-        bounceRange: 10.8,
-        summary: 'Split storm arcs across 13 foes within 10.8m (82 dmg)',
+        baseDamage: 145,
+        manaCost: 20,
+        cooldown: 0.95,
+        maxBounces: 15,
+        bounceRange: 11.6,
+        summary: '15 split arcs + mana siphon · Boss Overcharge (145 dmg)',
       },
     ],
   },
@@ -246,199 +296,366 @@ export interface UnitStats {
 export const UNIT_STATS: Record<UnitKind, UnitStats> = {
   necromancer: {
     maxHp: 160,
-    speed: 6.6,
+    speed: 5.9,
     radius: 0.55,
     damage: 18,
     attackRange: 15,
-    attackCooldown: 0.25,
+    attackCooldown: 0.28,
     armor: 2,
     threatPriority: 3.0,
     scale: 1.08,
   },
+  // Horde power & distribution hierarchy (left -> right):
+  // basic skeleton < skeleton_archer < skeleton_healer < skeleton_brute < apprentice_*
   skeleton: {
     maxHp: 46,
-    speed: 5.6,
+    speed: 4.8,
     radius: 0.44,
-    damage: 11,
+    damage: 10,
     attackRange: 1.15,
-    attackCooldown: 0.82,
+    attackCooldown: 0.9,
     armor: 0,
     threatPriority: 1.0,
     scale: 0.94,
   },
-  golem_clay: {
-    maxHp: 340,
+  skeleton_archer: {
+    maxHp: 54,
+    speed: 4.45,
+    radius: 0.44,
+    damage: 15,
+    attackRange: 10.6,
+    attackCooldown: 1.38,
+    armor: 0,
+    threatPriority: 1.4,
+    scale: 0.97,
+  },
+  skeleton_healer: {
+    maxHp: 68,
     speed: 4.2,
+    radius: 0.46,
+    damage: 12,
+    attackRange: 8.6,
+    attackCooldown: 1.75,
+    armor: 1,
+    threatPriority: 2.0,
+    scale: 1.02,
+  },
+  skeleton_brute: {
+    maxHp: 145,
+    speed: 3.85,
+    radius: 0.58,
+    damage: 24,
+    attackRange: 1.5,
+    attackCooldown: 1.18,
+    armor: 5,
+    threatPriority: 2.8,
+    scale: 1.24,
+  },
+  apprentice_fire: {
+    maxHp: 195,
+    speed: 3.7,
+    radius: 0.54,
+    damage: 36,
+    attackRange: 11.4,
+    attackCooldown: 2.4,
+    armor: 3,
+    threatPriority: 2.6,
+    scale: 1.16,
+  },
+  apprentice_ice: {
+    maxHp: 205,
+    speed: 3.65,
+    radius: 0.54,
+    damage: 28,
+    attackRange: 11.4,
+    attackCooldown: 2.45,
+    armor: 3,
+    threatPriority: 2.6,
+    scale: 1.16,
+  },
+  apprentice_lightning: {
+    maxHp: 190,
+    speed: 3.8,
+    radius: 0.54,
+    damage: 32,
+    attackRange: 11.4,
+    attackCooldown: 2.0,
+    armor: 3,
+    threatPriority: 2.6,
+    scale: 1.16,
+  },
+  golem_clay: {
+    maxHp: 380,
+    speed: 3.3,
     radius: 0.85,
     damage: 20,
     attackRange: 1.65,
-    attackCooldown: 1.15,
+    attackCooldown: 1.3,
     armor: 5,
     threatPriority: 5.5,
     scale: 1.55,
   },
   golem_stone: {
-    maxHp: 280,
-    speed: 4.0,
+    maxHp: 310,
+    speed: 3.2,
     radius: 0.85,
     damage: 28,
     attackRange: 1.8,
-    attackCooldown: 1.35,
+    attackCooldown: 1.5,
     armor: 6,
     threatPriority: 3.8,
     scale: 1.6,
   },
   golem_blood: {
-    maxHp: 240,
-    speed: 5.2,
+    maxHp: 270,
+    speed: 4.1,
     radius: 0.78,
-    damage: 34,
+    damage: 32,
     attackRange: 1.6,
-    attackCooldown: 0.85,
+    attackCooldown: 1.0,
     armor: 2,
     threatPriority: 3.5,
     scale: 1.48,
   },
+  ally_dragon_fire: {
+    maxHp: 690,
+    speed: 3.75,
+    radius: 1.32,
+    damage: 48,
+    attackRange: 3.0,
+    attackCooldown: 1.35,
+    armor: 7,
+    threatPriority: 6.4,
+    scale: 2.15,
+  },
+  ally_dragon_ice: {
+    maxHp: 750,
+    speed: 3.6,
+    radius: 1.34,
+    damage: 42,
+    attackRange: 3.0,
+    attackCooldown: 1.4,
+    armor: 8,
+    threatPriority: 6.4,
+    scale: 2.18,
+  },
+  ally_dragon_lightning: {
+    maxHp: 660,
+    speed: 3.95,
+    radius: 1.3,
+    damage: 50,
+    attackRange: 3.0,
+    attackCooldown: 1.25,
+    armor: 6,
+    threatPriority: 6.4,
+    scale: 2.12,
+  },
   militia: {
-    maxHp: 34,
-    speed: 4.0,
+    maxHp: 52,
+    speed: 3.2,
     radius: 0.44,
-    damage: 7,
+    damage: 9,
     attackRange: 1.15,
-    attackCooldown: 1.05,
+    attackCooldown: 1.18,
     armor: 0,
     threatPriority: 1.0,
     scale: 0.96,
   },
-  knight: {
-    maxHp: 110,
+  archer: {
+    maxHp: 64,
     speed: 3.1,
+    radius: 0.44,
+    damage: 14,
+    attackRange: 11.5,
+    attackCooldown: 1.85,
+    armor: 0,
+    threatPriority: 3.6,
+    scale: 0.98,
+  },
+  crossbowman: {
+    maxHp: 98,
+    speed: 2.6,
+    radius: 0.48,
+    damage: 23,
+    attackRange: 12.8,
+    attackCooldown: 2.55,
+    armor: 3,
+    threatPriority: 3.9,
+    scale: 1.05,
+  },
+  knight: {
+    maxHp: 175,
+    speed: 2.5,
     radius: 0.56,
-    damage: 15,
+    damage: 19,
     attackRange: 1.35,
-    attackCooldown: 1.25,
-    armor: 5,
+    attackCooldown: 1.38,
+    armor: 6,
     threatPriority: 1.25,
     scale: 1.12,
   },
-  cleric: {
-    maxHp: 56,
-    speed: 3.4,
-    radius: 0.46,
+  giant: {
+    maxHp: 460,
+    speed: 2.3,
+    radius: 0.92,
+    damage: 32,
+    attackRange: 2.0,
+    attackCooldown: 1.75,
+    armor: 5,
+    threatPriority: 2.8,
+    scale: 1.72,
+  },
+  bear: {
+    maxHp: 620,
+    speed: 3.45,
+    radius: 1.05,
+    damage: 36,
+    attackRange: 2.1,
+    attackCooldown: 1.35,
+    armor: 4,
+    threatPriority: 3.6,
+    scale: 1.82,
+  },
+  squirrel: {
+    maxHp: 34,
+    speed: 5.4,
+    radius: 0.34,
     damage: 8,
+    attackRange: 1.0,
+    attackCooldown: 0.72,
+    armor: 0,
+    threatPriority: 1.8,
+    scale: 0.72,
+  },
+  cleric: {
+    maxHp: 88,
+    speed: 2.7,
+    radius: 0.46,
+    damage: 10,
     attackRange: 8.5,
-    attackCooldown: 2.3,
+    attackCooldown: 2.45,
     armor: 1,
     threatPriority: 4.6,
     scale: 1.02,
   },
   mage: {
-    maxHp: 48,
-    speed: 3.3,
+    maxHp: 78,
+    speed: 2.6,
     radius: 0.46,
-    damage: 19,
+    damage: 24,
     attackRange: 10.5,
-    attackCooldown: 2.7,
+    attackCooldown: 2.9,
     armor: 0,
     threatPriority: 4.2,
     scale: 1.02,
   },
-  champion: {
-    maxHp: 440,
-    speed: 3.7,
-    radius: 0.88,
-    damage: 28,
-    attackRange: 2.1,
-    attackCooldown: 1.3,
+  arcane_archmage: {
+    maxHp: 940,
+    speed: 2.95,
+    radius: 0.92,
+    damage: 36,
+    attackRange: 11.2,
+    attackCooldown: 1.75,
     armor: 5,
+    threatPriority: 4.6,
+    scale: 1.74,
+  },
+  champion: {
+    maxHp: 720,
+    speed: 3.0,
+    radius: 0.88,
+    damage: 34,
+    attackRange: 2.1,
+    attackCooldown: 1.45,
+    armor: 6,
     threatPriority: 3.2,
     scale: 1.62,
   },
   dragon_fire: {
-    maxHp: 620,
-    speed: 4.0,
-    radius: 1.25,
-    damage: 32,
-    attackRange: 2.8,
-    attackCooldown: 1.35,
-    armor: 6,
-    threatPriority: 4.0,
-    scale: 1.78,
+    maxHp: 1080,
+    speed: 3.2,
+    radius: 1.75,
+    damage: 40,
+    attackRange: 3.6,
+    attackCooldown: 1.5,
+    armor: 7,
+    threatPriority: 4.2,
+    scale: 2.6,
   },
   dragon_ice: {
-    maxHp: 660,
-    speed: 3.8,
-    radius: 1.25,
-    damage: 29,
-    attackRange: 2.8,
-    attackCooldown: 1.4,
-    armor: 7,
-    threatPriority: 4.0,
-    scale: 1.78,
+    maxHp: 1150,
+    speed: 3.0,
+    radius: 1.75,
+    damage: 36,
+    attackRange: 3.6,
+    attackCooldown: 1.55,
+    armor: 8,
+    threatPriority: 4.2,
+    scale: 2.62,
   },
   dragon_lightning: {
-    maxHp: 590,
-    speed: 4.4,
-    radius: 1.2,
-    damage: 34,
-    attackRange: 2.8,
-    attackCooldown: 1.25,
-    armor: 5,
-    threatPriority: 4.0,
-    scale: 1.75,
+    maxHp: 1040,
+    speed: 3.5,
+    radius: 1.7,
+    damage: 42,
+    attackRange: 3.5,
+    attackCooldown: 1.4,
+    armor: 6,
+    threatPriority: 4.2,
+    scale: 2.55,
   },
   king: {
-    maxHp: 960,
-    speed: 3.9,
+    maxHp: 1650,
+    speed: 3.1,
     radius: 1.02,
-    damage: 36,
+    damage: 42,
     attackRange: 2.5,
-    attackCooldown: 1.2,
-    armor: 7,
+    attackCooldown: 1.35,
+    armor: 8,
     threatPriority: 3.8,
     scale: 1.88,
   },
   king_fire: {
-    maxHp: 980,
-    speed: 4.0,
+    maxHp: 1700,
+    speed: 3.2,
     radius: 1.04,
-    damage: 38,
+    damage: 44,
     attackRange: 2.55,
-    attackCooldown: 1.18,
-    armor: 7,
+    attackCooldown: 1.32,
+    armor: 8,
     threatPriority: 4.0,
     scale: 1.9,
   },
   king_ice: {
-    maxHp: 1060,
-    speed: 3.7,
+    maxHp: 1850,
+    speed: 2.95,
     radius: 1.06,
-    damage: 34,
+    damage: 40,
     attackRange: 2.55,
-    attackCooldown: 1.25,
-    armor: 9,
+    attackCooldown: 1.4,
+    armor: 10,
     threatPriority: 4.0,
     scale: 1.92,
   },
   king_lightning: {
-    maxHp: 940,
-    speed: 4.35,
+    maxHp: 1620,
+    speed: 3.45,
     radius: 1.02,
-    damage: 40,
+    damage: 46,
     attackRange: 2.55,
-    attackCooldown: 1.1,
-    armor: 6,
+    attackCooldown: 1.25,
+    armor: 7,
     threatPriority: 4.0,
     scale: 1.88,
   },
   omniking: {
-    maxHp: 2200,
-    speed: 4.3,
+    maxHp: 3600,
+    speed: 3.4,
     radius: 1.25,
-    damage: 48,
+    damage: 56,
     attackRange: 3.0,
-    attackCooldown: 1.05,
-    armor: 10,
+    attackCooldown: 1.2,
+    armor: 11,
     threatPriority: 4.5,
     scale: 2.25,
   },
@@ -483,13 +700,22 @@ export interface Unit {
   swingAnim: number;
   walkPhase: number;
   slowTimer: number;
+  burnTimer: number;
   stunTimer: number;
+  betrayedTimer: number;
   specialTimer: number;
+  dropHeight?: number;
+  dropVy?: number;
   dead: boolean;
   isBoss?: boolean;
+  isRogueDragon?: boolean;
   bossName?: string;
   golemVariant?: GolemVariant;
   golemInfusion?: string;
+  allyDragonElement?: DragonElement;
+  allyDragonName?: string;
+  apprenticeElement?: DragonElement;
+  apprenticeName?: string;
   rig: UnitVisualRig;
 }
 
@@ -523,6 +749,8 @@ export interface CampaignNode {
   townTheme: TownTheme;
   dragonElement?: DragonElement;
   kingElement?: KingElement;
+  specialEvent?: SpecialEventId;
+  specialEventDragonElement?: DragonElement;
   nextIds: string[];
   cleared: boolean;
   modifier?: string;
@@ -549,12 +777,58 @@ export interface PersistentGolem {
   infusion?: string;
 }
 
+export interface PersistentDragon {
+  id: string;
+  element: DragonElement;
+  name: string;
+  hp: number;
+  maxHp: number;
+  damageBonus: number;
+}
+
+export interface PersistentApprentice {
+  id: string;
+  element: DragonElement;
+  name: string;
+  hp: number;
+  maxHp: number;
+}
+
+export type Difficulty = 'easy' | 'standard' | 'hard';
+
+export type TalentId =
+  | 'talent_missile'
+  | 'talent_fire'
+  | 'talent_ice'
+  | 'talent_lightning'
+  | 'talent_shield'
+  | 'talent_dash'
+  | 'talent_homing'
+  | 'talent_regen'
+  | 'talent_conjure'
+  | 'talent_command';
+
+export type TalentRanks = Record<TalentId, number>;
+
+export interface RunScoreEntry {
+  id: string;
+  dateIso: string;
+  difficulty: Difficulty;
+  outcome: 'victory' | 'defeat';
+  realmReached: number;
+  kingsSlain: number;
+  totalKills: number;
+  runTimeSeconds: number;
+  score: number;
+}
+
 export interface CampaignState {
   mode: 'campaign' | 'skirmish';
-  difficulty: 'easy' | 'standard';
-  totalTiers: number; // 5 or 7 towns per region
-  realmLevel: number; // 1..20 ascending difficulty tier
-  maxRealmLevels: number; // 20 (Omniking at 20)
+  difficulty: Difficulty;
+  saveSlot: number;
+  totalTiers: number; // 3 (Easy), 5 (Normal), or 7 (Hard) towns per region
+  realmLevel: number; // 1..10 ascending difficulty tier
+  maxRealmLevels: number; // 10 (Omniking at 10)
   regionAtlas: RegionNode[];
   currentRegionId: string | null;
   activeRegionName: string;
@@ -563,11 +837,13 @@ export interface CampaignState {
   nodes: CampaignNode[];
   currentNodeId: string | null;
   lastClearedTier: number;
-  royalGold: number; // 0..100
+  royalGold: number; // 0..100 (Global threat timer; triggers punishments at 50%+ & 75%+)
+  stolenGold: number; // Spendable currency raided from towns/treasuries/bosses in the Dark Market!
   skeletonCap: number;
   startingSkeletons: number;
   unlockedSpells: SpellId[];
   spellLevels: Record<SpellId, number>; // 1..3 per spell
+  homingLevel: number; // 0 = off, 1 = Homing Missiles, 2 = Relentless Seekers
   spellPower: number;
   maxHpBonus: number;
   manaRegenBonus: number;
@@ -576,7 +852,16 @@ export interface CampaignState {
   shieldHpBonus: number; // Extra shield absorption HP
   hpRegen: number;
   soulSiphonHeal: number;
+  // Persistent Talent Tree modifiers applied to this run
+  talents: TalentRanks;
+  moveSpeedMult: number;
+  critChance: number;
+  cooldownMult: number;
+  armorBonus: number;
+  maxLieutenantsBonus: number;
   golems: PersistentGolem[];
+  dragons: PersistentDragon[];
+  apprentices: PersistentApprentice[];
   conqueredCount: number;
   kingsSlain: number;
   dragonsSlain: number;
