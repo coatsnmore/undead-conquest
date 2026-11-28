@@ -44,13 +44,52 @@ export interface MapParchmentPalette {
 
 export const REGION_MAP_CARD_W = 148;
 export const REGION_MAP_CARD_H = 114;
-export const REGION_MAP_HEIGHT = 590;
-export const REGION_MAP_LANE_YS: readonly [number, number, number] = [132, 304, 476];
+export const REGION_MAP_HEIGHT = 650;
+export const REGION_MAP_LANE_YS: readonly [number, number, number] = [154, 326, 498];
 
 export const ATLAS_MAP_CARD_W = 144;
 export const ATLAS_MAP_CARD_H = 108;
-export const ATLAS_MAP_HEIGHT = 580;
-export const ATLAS_MAP_LANE_YS: readonly [number, number, number] = [132, 298, 464];
+export const ATLAS_MAP_HEIGHT = 640;
+export const ATLAS_MAP_LANE_YS: readonly [number, number, number] = [154, 322, 490];
+
+export interface MapIllustrationBounds {
+  dragonCenter: { x: number; y: number };
+  dragonBox: { minX: number; maxX: number; minY: number; maxY: number };
+  compassCenter: { x: number; y: number };
+  compassBox: { minX: number; maxX: number; minY: number; maxY: number };
+  waxSealCenter: { x: number; y: number };
+  shipCenter: { x: number; y: number };
+}
+
+/**
+ * Computes safe, strictly in-bounds parchment anchor positions for the hand-drawn dragon
+ * ("Hic Sunt Dracones"), compass rose, sailing ship, and wax seal so nothing ever clips off the map.
+ */
+export function computeMapIllustrationBounds(width: number, height: number): MapIllustrationBounds {
+  const dragonCenter = { x: width - 118, y: 108 };
+  const compassCenter = { x: width - 92, y: height - 88 };
+  const waxSealCenter = { x: 66, y: height - 68 };
+  const shipCenter = { x: 84, y: 112 };
+
+  return {
+    dragonCenter,
+    dragonBox: {
+      minX: dragonCenter.x - 62,
+      maxX: dragonCenter.x + 56,
+      minY: dragonCenter.y - 38,
+      maxY: dragonCenter.y + 52,
+    },
+    compassCenter,
+    compassBox: {
+      minX: compassCenter.x - 36,
+      maxX: compassCenter.x + 36,
+      minY: compassCenter.y - 46,
+      maxY: compassCenter.y + 36,
+    },
+    waxSealCenter,
+    shipCenter,
+  };
+}
 
 /**
  * Computes generous, guaranteed zero-overlap pixel coordinates across a wide continent parchment
@@ -62,8 +101,8 @@ export function computeRegionMapLayout(
 ): RegionMapLayout {
   const tiers = Math.max(2, totalTiers);
   const colSpacing = tiers <= 3 ? 290 : tiers <= 5 ? 232 : 206;
-  const padX = 168;
-  const width = Math.max(1220, padX * 2 + (tiers - 1) * colSpacing);
+  const padX = 216;
+  const width = Math.max(1340, padX * 2 + (tiers - 1) * colSpacing);
   const height = REGION_MAP_HEIGHT;
 
   const tierXs: number[] = [];
@@ -108,8 +147,8 @@ export function computeAtlasMapLayout(
 ): AtlasMapLayout {
   const levels = Math.max(2, maxRealmLevels);
   const colSpacing = 208;
-  const padX = 166;
-  const width = Math.max(1260, padX * 2 + (levels - 1) * colSpacing);
+  const padX = 212;
+  const width = Math.max(1360, padX * 2 + (levels - 1) * colSpacing);
   const height = ATLAS_MAP_HEIGHT;
 
   const levelXs: number[] = [];
@@ -462,64 +501,66 @@ export function buildParchmentCartographySvg(params: {
 }): string {
   const { width, height, regionTheme, terrainFragments, roadFragments } = params;
   const pal = getMapParchmentPalette(regionTheme);
-  const cx = width - 68;
-  const cy = height - 62;
+  const bounds = computeMapIllustrationBounds(width, height);
+  const cx = bounds.compassCenter.x;
+  const cy = bounds.compassCenter.y;
 
-  // Hand-drawn jagged medieval continent shoreline spanning cleanly around all regions/towns
-  const mL = 56;
-  const mR = width - 56;
-  const mT = 46;
-  const mB = height - 44;
+  // Hand-drawn medieval continent shoreline carved cleanly around the 4 open sea corners:
+  // NW bay (sailing ship), NE bay (Dragon + "Hic Sunt Dracones"), SW bay (wax seal), SE bay (compass rose)
+  const mL = 52;
+  const mR = width - 52;
+  const mT = 54;
+  const mB = height - 62;
   const midX = width * 0.5;
-  const q1X = width * 0.25;
-  const q3X = width * 0.75;
+  const q1X = width * 0.26;
+  const q3X = width * 0.74;
   const continentPath = `
-    M ${mL + 26} ${mT + 38}
-    Q ${q1X * 0.62} ${mT - 8} ${q1X} ${mT + 14}
-    Q ${q1X + 95} ${mT + 32} ${midX - 60} ${mT + 8}
-    Q ${midX + 35} ${mT - 12} ${q3X - 40} ${mT + 18}
-    Q ${q3X + 85} ${mT + 34} ${mR - 36} ${mT + 14}
-    Q ${mR + 14} ${height * 0.28} ${mR - 18} ${height * 0.46}
-    Q ${mR + 12} ${height * 0.66} ${mR - 30} ${mB - 48}
-    Q ${q3X + 90} ${mB + 12} ${q3X - 24} ${mB - 14}
-    Q ${midX + 60} ${mB - 32} ${midX - 20} ${mB - 6}
-    Q ${q1X + 75} ${mB + 14} ${q1X - 45} ${mB - 16}
-    Q ${mL + 50} ${mB - 34} ${mL + 16} ${mB - 64}
-    Q ${mL - 12} ${height * 0.62} ${mL + 18} ${height * 0.44}
-    Q ${mL - 10} ${height * 0.26} ${mL + 26} ${mT + 38} Z
+    M ${mL + 98} ${mT + 62}
+    Q ${q1X * 0.76} ${mT + 10} ${q1X + 12} ${mT + 14}
+    Q ${q1X + 105} ${mT + 26} ${midX - 50} ${mT + 10}
+    Q ${midX + 45} ${mT - 4} ${q3X - 24} ${mT + 16}
+    Q ${q3X + 76} ${mT + 26} ${mR - 196} ${mT + 46}
+    Q ${mR - 178} ${height * 0.29} ${mR - 72} ${height * 0.37}
+    Q ${mR - 12} ${height * 0.5} ${mR - 54} ${height * 0.68}
+    Q ${mR - 108} ${mB - 18} ${q3X + 48} ${mB - 10}
+    Q ${midX + 70} ${mB - 24} ${midX - 18} ${mB - 6}
+    Q ${q1X + 70} ${mB + 6} ${q1X - 36} ${mB - 14}
+    Q ${mL + 94} ${mB - 22} ${mL + 66} ${mB - 76}
+    Q ${mL + 16} ${height * 0.62} ${mL + 36} ${height * 0.44}
+    Q ${mL + 22} ${height * 0.28} ${mL + 98} ${mT + 62} Z
   `;
 
   // Subtle cartographic meridian lines
   const gridLines: string[] = [];
-  for (let gx = 150; gx < width; gx += 180) {
+  for (let gx = 150; gx < width - 40; gx += 180) {
     gridLines.push(
-      `<line x1="${gx}" y1="18" x2="${gx}" y2="${height - 18}" stroke="${pal.inkColor}" stroke-width="0.65" opacity="0.09" stroke-dasharray="3,6" />`
+      `<line x1="${gx}" y1="20" x2="${gx}" y2="${height - 20}" stroke="${pal.inkColor}" stroke-width="0.65" opacity="0.09" stroke-dasharray="3,6" />`
     );
   }
-  for (let gy = 110; gy < height; gy += 130) {
+  for (let gy = 110; gy < height - 40; gy += 130) {
     gridLines.push(
-      `<line x1="18" y1="${gy}" x2="${width - 18}" y2="${gy}" stroke="${pal.inkColor}" stroke-width="0.65" opacity="0.09" stroke-dasharray="3,6" />`
+      `<line x1="20" y1="${gy}" x2="${width - 20}" y2="${gy}" stroke="${pal.inkColor}" stroke-width="0.65" opacity="0.09" stroke-dasharray="3,6" />`
     );
   }
 
-  // Hand-drawn continental ocean waves & distant mountain/forest border sketches
+  // Hand-drawn continental ocean waves strictly inside the parchment borders
   const seaWaves = `
     <g stroke="${pal.inkColor}" stroke-width="1.1" fill="none" opacity="0.28">
-      <path d="M 28 118 q 8 -5 16 0 q 8 5 16 0" />
-      <path d="M 22 252 q 7 -4 14 0 q 7 4 14 0" />
-      <path d="M 30 ${height - 142} q 8 -5 16 0 q 8 5 16 0" />
-      <path d="M ${width - 66} 142 q 8 -5 16 0 q 8 5 16 0" />
-      <path d="M ${width - 58} 320 q 7 -4 14 0 q 7 4 14 0" />
-      <path d="M ${q1X - 40} ${height - 24} q 9 -5 18 0 q 9 5 18 0" />
-      <path d="M ${q3X + 10} ${height - 22} q 9 -5 18 0 q 9 5 18 0" />
+      <path d="M 34 198 q 8 -5 16 0 q 8 5 16 0" />
+      <path d="M 32 342 q 7 -4 14 0 q 7 4 14 0" />
+      <path d="M 36 ${height - 156} q 8 -5 16 0 q 8 5 16 0" />
+      <path d="M ${width - 96} 186 q 8 -5 16 0 q 8 5 16 0" />
+      <path d="M ${width - 82} 360 q 7 -4 14 0 q 7 4 14 0" />
+      <path d="M ${q1X - 40} ${height - 28} q 9 -5 18 0 q 9 5 18 0" />
+      <path d="M ${q3X + 10} ${height - 28} q 9 -5 18 0 q 9 5 18 0" />
     </g>
   `;
 
-  // Tiny hand-drawn medieval caravel sailing ship in the western bay
-  const shipX = 56;
-  const shipY = height - 122;
+  // Tiny hand-drawn medieval caravel sailing ship cleanly ON the western sea of the parchment
+  const shipX = bounds.shipCenter.x;
+  const shipY = bounds.shipCenter.y;
   const sailingShip = `
-    <g transform="translate(${shipX}, ${shipY})" opacity="0.58">
+    <g id="map-sailing-ship" transform="translate(${shipX}, ${shipY})" opacity="0.64">
       <path d="M -14 4 Q 0 12 16 4 L 11 10 L -10 10 Z" fill="${pal.inkColor}" />
       <line x1="0" y1="4" x2="0" y2="-16" stroke="${pal.inkColor}" stroke-width="1.5" />
       <path d="M 0 -14 Q 13 -8 10 1 L 0 0 Z" fill="${pal.parchmentLight}" stroke="${pal.inkColor}" stroke-width="1.1" />
@@ -528,58 +569,67 @@ export function buildParchmentCartographySvg(params: {
     </g>
   `;
 
-  // Signature Hand-Drawn Ink Cartographer's Dragon ("Hic Sunt Dracones") in the upper-right sea!
-  const dragX = width - 92;
-  const dragY = 82;
+  // Signature Hand-Drawn Ink Cartographer's Dragon ("Hic Sunt Dracones") — 100% INSIDE the parchment border!
+  const dragX = bounds.dragonCenter.x;
+  const dragY = bounds.dragonCenter.y;
   const handDrawnDragon = `
-    <g class="map-handdrawn-dragon" id="map-handdrawn-dragon" transform="translate(${dragX}, ${dragY})" opacity="0.72">
+    <g class="map-handdrawn-dragon" id="map-handdrawn-dragon" transform="translate(${dragX}, ${dragY})" opacity="0.78">
       <!-- Sweeping bat-like inked dragon wings -->
-      <path d="M -6 -2 C -26 -30, -44 -26, -50 -6 C -38 -10, -28 -4, -18 2 Z"
+      <path d="M -6 -2 C -24 -28, -40 -24, -46 -6 C -35 -10, -26 -4, -16 2 Z"
         fill="${pal.inkColor}" opacity="0.22" stroke="${pal.inkColor}" stroke-width="1.6" stroke-linejoin="round" />
-      <path d="M 4 -6 C 14 -34, 36 -36, 48 -18 C 34 -16, 22 -8, 12 0 Z"
+      <path d="M 4 -6 C 14 -32, 34 -34, 44 -16 C 32 -14, 20 -8, 12 0 Z"
         fill="${pal.inkColor}" opacity="0.24" stroke="${pal.inkColor}" stroke-width="1.6" stroke-linejoin="round" />
       <!-- Wing bone ribs -->
-      <path d="M -12 -4 L -38 -18 M -14 -2 L -44 -10 M 8 -6 L 34 -24 M 10 -4 L 42 -16"
+      <path d="M -12 -4 L -36 -16 M -14 -2 L -41 -9 M 8 -6 L 32 -22 M 10 -4 L 38 -14"
         stroke="${pal.inkColor}" stroke-width="1" opacity="0.7" />
       <!-- Coiled serpentine body & barbed tail curling around -->
-      <path d="M -24 22 C -14 34, 10 34, 18 20 C 26 6, 8 -4, -2 -2 C -14 0, -24 -8, -32 -14"
-        fill="none" stroke="${pal.inkColor}" stroke-width="4.2" stroke-linecap="round" />
-      <path d="M -24 22 C -34 16, -38 28, -28 32" fill="none" stroke="${pal.inkColor}" stroke-width="2" stroke-linecap="round" />
-      <polygon points="-28,32 -35,28 -32,37" fill="${pal.inkColor}" />
+      <path d="M -22 20 C -12 32, 10 32, 18 18 C 24 6, 8 -4, -2 -2 C -14 0, -24 -8, -32 -14"
+        fill="none" stroke="${pal.inkColor}" stroke-width="4" stroke-linecap="round" />
+      <path d="M -22 20 C -32 15, -36 26, -26 30" fill="none" stroke="${pal.inkColor}" stroke-width="2" stroke-linecap="round" />
+      <polygon points="-26,30 -33,26 -30,35" fill="${pal.inkColor}" />
       <!-- Dorsal ink spines along neck & back -->
       <path d="M -18 -5 l -3 -5 l 5 2 M -10 -2 l -2 -5 l 5 2 M 0 -2 l 1 -5 l 4 3 M 10 4 l 4 -4 l 1 5 M 16 14 l 5 -1 l -2 5"
         fill="none" stroke="${pal.inkColor}" stroke-width="1.3" />
       <!-- Horned dragon head, jaws & curling ink flame puff -->
       <path d="M -32 -14 L -44 -18 L -40 -10 L -30 -9 Z" fill="${pal.inkColor}" />
       <path d="M -30 -15 L -24 -23 M -33 -15 L -29 -23" stroke="${pal.inkColor}" stroke-width="1.4" stroke-linecap="round" />
-      <path d="M -45 -14 Q -56 -18 -62 -12 Q -54 -10 -47 -12" fill="none" stroke="${pal.sealColor}" stroke-width="1.8" opacity="0.85" />
-      <text x="-8" y="47" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="${pal.inkColor}" opacity="0.78">Hic Sunt Dracones</text>
+      <path d="M -45 -14 Q -54 -18 -58 -12 Q -52 -10 -47 -12" fill="none" stroke="${pal.sealColor}" stroke-width="1.8" opacity="0.88" />
+      <text x="-4" y="45" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="${pal.inkColor}" opacity="0.84">Hic Sunt Dracones</text>
     </g>
   `;
 
-  // Winding hand-drawn continental river flowing from northern peaks down to the southern coast
+  // Winding hand-drawn continental rivers flowing from northern peaks down to the southern coast
   const riverX1 = Math.round(width * 0.36);
-  const riverX2 = Math.round(width * 0.66);
+  const riverX2 = Math.round(width * 0.65);
   const continentalRivers = `
     <g fill="none" stroke="#466b78" opacity="0.34" stroke-linecap="round">
-      <path d="M ${riverX1} ${mT + 12} C ${riverX1 - 32} ${height * 0.28}, ${riverX1 + 38} ${height * 0.48}, ${riverX1 - 12} ${height * 0.72} S ${riverX1 + 26} ${mB - 20}, ${riverX1 + 8} ${mB - 4}" stroke-width="5" />
-      <path d="M ${riverX2} ${mT + 16} C ${riverX2 + 28} ${height * 0.32}, ${riverX2 - 34} ${height * 0.56}, ${riverX2 + 16} ${mB - 10}" stroke-width="4" />
+      <path d="M ${riverX1} ${mT + 16} C ${riverX1 - 32} ${height * 0.28}, ${riverX1 + 38} ${height * 0.48}, ${riverX1 - 12} ${height * 0.72} S ${riverX1 + 26} ${mB - 24}, ${riverX1 + 8} ${mB - 8}" stroke-width="5" />
+      <path d="M ${riverX2} ${mT + 20} C ${riverX2 + 28} ${height * 0.32}, ${riverX2 - 34} ${height * 0.56}, ${riverX2 + 16} ${mB - 14}" stroke-width="4" />
     </g>
   `;
 
-  // Decorative background northern mountain ridge & woodland clusters along the continent border
+  // Decorative northern mountain spine, southern woodlands & interior rolling hills/groves
   const borderScenery = `
-    <g opacity="0.46">
-      ${inkPeak(Math.round(q1X * 0.85), mT + 38, 36, 30, true)}
-      ${inkPeak(Math.round(q1X * 0.85) + 26, mT + 42, 28, 22, true)}
-      ${inkPeak(Math.round(midX), mT + 36, 42, 34, true)}
-      ${inkPeak(Math.round(midX) + 30, mT + 40, 32, 26, true)}
-      ${inkPeak(Math.round(q3X), mT + 40, 38, 30, true)}
-      ${inkPine(Math.round(q1X * 0.62), mB - 24, 0.85)}
-      ${inkPine(Math.round(q1X * 0.62) + 16, mB - 20, 0.78)}
-      ${inkPine(Math.round(midX - 18), mB - 22, 0.88)}
-      ${inkPine(Math.round(midX + 4), mB - 26, 0.8)}
-      ${inkPine(Math.round(q3X + 42), mB - 24, 0.84)}
+    <g opacity="0.62">
+      ${inkPeak(Math.round(q1X * 0.92), mT + 48, 38, 32, true)}
+      ${inkPeak(Math.round(q1X * 0.92) + 28, mT + 52, 30, 24, true)}
+      ${inkPeak(Math.round(midX), mT + 44, 44, 36, true)}
+      ${inkPeak(Math.round(midX) + 32, mT + 48, 32, 26, true)}
+      ${inkPeak(Math.round(q3X - 22), mT + 48, 38, 30, true)}
+      ${inkPine(Math.round(q1X * 0.72), mB - 26, 0.92)}
+      ${inkPine(Math.round(q1X * 0.72) + 18, mB - 22, 0.84)}
+      ${inkPine(Math.round(midX - 18), mB - 24, 0.92)}
+      ${inkPine(Math.round(midX + 6), mB - 28, 0.84)}
+      ${inkPine(Math.round(q3X + 18), mB - 26, 0.88)}
+      <!-- Interior mid-continent forests & rolling hills filling wide map spaces -->
+      ${inkPine(Math.round(width * 0.23), Math.round(height * 0.34), 0.92, '#345930')}
+      ${inkPine(Math.round(width * 0.245), Math.round(height * 0.37), 0.82, '#2a4a27')}
+      ${inkPine(Math.round(width * 0.22), Math.round(height * 0.68), 0.9, '#345930')}
+      ${inkPine(Math.round(width * 0.76), Math.round(height * 0.36), 0.88, '#345930')}
+      ${inkPine(Math.round(width * 0.775), Math.round(height * 0.39), 0.8, '#2a4a27')}
+      ${inkPine(Math.round(width * 0.75), Math.round(height * 0.66), 0.9, '#345930')}
+      <path d="M ${Math.round(width * 0.2)} ${Math.round(height * 0.56)} q 22 -14 44 0 M ${Math.round(width * 0.73)} ${Math.round(height * 0.54)} q 24 -14 48 0"
+        fill="none" stroke="${pal.inkColor}" stroke-width="1.5" opacity="0.45" />
     </g>
   `;
 
@@ -609,13 +659,13 @@ export function buildParchmentCartographySvg(params: {
         <path d="${continentPath}" fill="${pal.accentTint}" />
       </g>
 
-      <!-- Small Offshore Islets -->
-      <ellipse cx="44" cy="186" rx="14" ry="8" fill="${pal.parchmentMid}" stroke="${pal.inkColor}" stroke-width="1.3" opacity="0.82" />
-      <ellipse cx="${width - 42}" cy="240" rx="13" ry="7" fill="${pal.parchmentMid}" stroke="${pal.inkColor}" stroke-width="1.3" opacity="0.82" />
+      <!-- Small Offshore Islets strictly inside the parchment -->
+      <ellipse cx="48" cy="242" rx="14" ry="8" fill="${pal.parchmentMid}" stroke="${pal.inkColor}" stroke-width="1.3" opacity="0.82" />
+      <ellipse cx="${width - 52}" cy="264" rx="13" ry="7" fill="${pal.parchmentMid}" stroke="${pal.inkColor}" stroke-width="1.3" opacity="0.82" />
 
       <!-- Engraved Double Cartographer Border -->
-      <rect x="10" y="10" width="${width - 20}" height="${height - 20}" fill="none" stroke="${pal.inkColor}" stroke-width="2" opacity="0.45" />
-      <rect x="16" y="16" width="${width - 32}" height="${height - 32}" fill="none" stroke="${pal.inkColor}" stroke-width="1" stroke-dasharray="8,4" opacity="0.32" />
+      <rect x="10" y="10" width="${width - 20}" height="${height - 20}" fill="none" stroke="${pal.inkColor}" stroke-width="2" opacity="0.48" />
+      <rect x="16" y="16" width="${width - 32}" height="${height - 32}" fill="none" stroke="${pal.inkColor}" stroke-width="1" stroke-dasharray="8,4" opacity="0.34" />
 
       <!-- Latitude / Longitude Meridians, Ocean Waves & Continental Rivers -->
       ${gridLines.join('')}
@@ -624,7 +674,7 @@ export function buildParchmentCartographySvg(params: {
       ${borderScenery}
       ${sailingShip}
 
-      <!-- Hand-Drawn Ink Cartographer's Dragon -->
+      <!-- Hand-Drawn Ink Cartographer's Dragon (strictly inside the map!) -->
       ${handDrawnDragon}
 
       <!-- Per-Location Theme-Relevant Hand-Drawn Terrain Illustrations (Trees, Mountains, Villages, etc.) -->
@@ -633,8 +683,8 @@ export function buildParchmentCartographySvg(params: {
       <!-- Curved Ink Roads Connecting Locations -->
       ${roadFragments.join('')}
 
-      <!-- Cartographer Scale Bar (bottom-center) -->
-      <g transform="translate(${Math.round(midX - 58)}, ${height - 29})" opacity="0.58">
+      <!-- Cartographer Scale Bar (bottom-center cleanly in open sea ON the map) -->
+      <g transform="translate(${Math.round(midX - 58)}, ${height - 34})" opacity="0.72">
         <line x1="0" y1="6" x2="116" y2="6" stroke="${pal.inkColor}" stroke-width="1.6" />
         <line x1="0" y1="2" x2="0" y2="10" stroke="${pal.inkColor}" stroke-width="1.4" />
         <line x1="58" y1="3" x2="58" y2="9" stroke="${pal.inkColor}" stroke-width="1.2" />
@@ -642,9 +692,9 @@ export function buildParchmentCartographySvg(params: {
         <text x="58" y="0" text-anchor="middle" font-family="Georgia,serif" font-size="8.5" font-weight="700" letter-spacing="0.12em" fill="${pal.inkColor}">100 LEAGUES</text>
       </g>
 
-      <!-- Engraved Compass Rose (bottom-right corner of parchment) -->
-      <g transform="translate(${cx}, ${cy})" opacity="0.62">
-        <circle cx="0" cy="0" r="30" fill="none" stroke="${pal.inkColor}" stroke-width="1.3" />
+      <!-- Engraved Compass Rose (bottom-right ON the parchment map) -->
+      <g id="map-compass-rose" transform="translate(${cx}, ${cy})" opacity="0.68">
+        <circle cx="0" cy="0" r="30" fill="${pal.parchmentLight}" fill-opacity="0.35" stroke="${pal.inkColor}" stroke-width="1.4" />
         <circle cx="0" cy="0" r="24" fill="none" stroke="${pal.inkColor}" stroke-width="0.8" stroke-dasharray="3,3" />
         <polygon points="0,-34 6,-6 0,0 -6,-6" fill="${pal.sealColor}" />
         <polygon points="0,34 5,6 0,0 -5,6" fill="${pal.inkColor}" />
@@ -653,11 +703,145 @@ export function buildParchmentCartographySvg(params: {
         <text x="0" y="-37" text-anchor="middle" font-family="Georgia,serif" font-size="10" font-weight="700" fill="${pal.inkColor}">N</text>
       </g>
 
-      <!-- Crimson Wax Seal Stamp (bottom-left corner of parchment) -->
-      <g transform="translate(56, ${height - 52})" opacity="0.74">
+      <!-- Crimson Wax Seal Stamp (bottom-left ON the parchment map) -->
+      <g id="map-wax-seal" transform="translate(${bounds.waxSealCenter.x}, ${bounds.waxSealCenter.y})" opacity="0.78">
         <circle cx="0" cy="0" r="21" fill="${pal.sealColor}" stroke="#2b0d0d" stroke-width="1.5" />
         <circle cx="0" cy="0" r="15" fill="none" stroke="#f0d49c" stroke-width="1" opacity="0.55" />
         <text x="0" y="5" text-anchor="middle" font-size="14" fill="#f5e3ba">💀</text>
+      </g>
+    </svg>
+  `;
+}
+
+/**
+ * Generates the atmospheric War-Room Study SVG scene behind the wooden war table:
+ * - Stone castle study wall + roaring hearth fireplace with animated flames & embers in the background
+ * - Perspective stone flagstone floor + crimson-gold study rug underneath the table
+ * - Carved dark-oak gothic chair angled nearby on the floor
+ */
+export function buildWarRoomBackgroundSvg(): string {
+  return `
+    <svg class="warroom-scene-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <radialGradient id="hearthGlow" cx="50%" cy="18%" r="54%">
+          <stop offset="0%" stop-color="#ff8a2b" stop-opacity="0.44" />
+          <stop offset="40%" stop-color="#b84214" stop-opacity="0.2" />
+          <stop offset="100%" stop-color="#0d0a0c" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="studyWallGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#191418" />
+          <stop offset="100%" stop-color="#261c19" />
+        </linearGradient>
+        <linearGradient id="studyFloorGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#1e1715" />
+          <stop offset="100%" stop-color="#0f0c0d" />
+        </linearGradient>
+        <radialGradient id="floorFireReflect" cx="50%" cy="0%" r="72%">
+          <stop offset="0%" stop-color="#ff7b24" stop-opacity="0.22" />
+          <stop offset="55%" stop-color="#7a2c10" stop-opacity="0.08" />
+          <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+
+      <!-- Back Stone Castle Study Wall -->
+      <rect x="0" y="0" width="1600" height="250" fill="url(#studyWallGrad)" />
+      <g stroke="#0e0b0d" stroke-width="2" opacity="0.45">
+        <line x1="0" y1="62" x2="1600" y2="62" />
+        <line x1="0" y1="126" x2="1600" y2="126" />
+        <line x1="0" y1="190" x2="1600" y2="190" />
+        <line x1="160" y1="0" x2="160" y2="62" />
+        <line x1="360" y1="62" x2="360" y2="126" />
+        <line x1="210" y1="126" x2="210" y2="190" />
+        <line x1="1240" y1="0" x2="1240" y2="62" />
+        <line x1="1380" y1="62" x2="1380" y2="126" />
+        <line x1="1180" y1="126" x2="1180" y2="190" />
+      </g>
+
+      <!-- Stone Flagstone Floor & Perspective Grout Lines -->
+      <g id="warroom-floor">
+        <rect x="0" y="248" width="1600" height="652" fill="url(#studyFloorGrad)" />
+        <rect x="0" y="248" width="1600" height="652" fill="url(#floorFireReflect)" />
+        <g stroke="#362c28" stroke-width="1.6" opacity="0.34">
+          <line x1="0" y1="310" x2="1600" y2="310" />
+          <line x1="0" y1="400" x2="1600" y2="400" />
+          <line x1="0" y1="515" x2="1600" y2="515" />
+          <line x1="0" y1="655" x2="1600" y2="655" />
+          <line x1="0" y1="815" x2="1600" y2="815" />
+          <line x1="320" y1="248" x2="40" y2="900" />
+          <line x1="560" y1="248" x2="340" y2="900" />
+          <line x1="800" y1="248" x2="800" y2="900" />
+          <line x1="1040" y1="248" x2="1260" y2="900" />
+          <line x1="1280" y1="248" x2="1560" y2="900" />
+        </g>
+        <!-- Woven Crimson & Gold War-Room Rug Resting on the Stone Floor Under the Table -->
+        <polygon points="150,285 1450,285 1545,870 55,870" fill="#2c1317" opacity="0.72" stroke="#78512b" stroke-width="4" />
+        <polygon points="176,304 1424,304 1508,846 92,846" fill="none" stroke="#b5833d" stroke-width="2" stroke-dasharray="14,8" opacity="0.45" />
+      </g>
+
+      <!-- ROARING STONE FIREPLACE HEARTH IN THE BACKGROUND -->
+      <g id="warroom-roaring-fire" transform="translate(800, 102)">
+        <!-- Warm flickering radial hearthlight -->
+        <ellipse class="warroom-fire-glow" cx="0" cy="24" rx="520" ry="230" fill="url(#hearthGlow)" />
+        <!-- Heavy Carved Stone Chimney Mantle & Side Pillars -->
+        <rect x="-210" y="-128" width="420" height="248" fill="#2b2528" stroke="#473f45" stroke-width="3" />
+        <rect x="-232" y="-76" width="464" height="26" rx="3" fill="#3b3338" stroke="#594e54" stroke-width="2" />
+        <!-- Dark Arched Firebox Recess -->
+        <path d="M -138 120 L -138 6 Q 0 -64 138 6 L 138 120 Z" fill="#120908" stroke="#4a3a35" stroke-width="4" />
+        <!-- Glowing Ember Bed & Charred Firewood Logs -->
+        <ellipse cx="0" cy="108" rx="118" ry="18" fill="#c93b12" opacity="0.88" />
+        <ellipse cx="0" cy="106" rx="86" ry="12" fill="#ff9436" opacity="0.9" />
+        <rect x="-88" y="88" width="120" height="18" rx="6" transform="rotate(9 -28 97)" fill="#2e1912" stroke="#4d2618" stroke-width="2" />
+        <rect x="-32" y="86" width="124" height="18" rx="6" transform="rotate(-11 30 95)" fill="#26140f" stroke="#4d2618" stroke-width="2" />
+        <!-- Animated Multi-Layer Roaring Flames -->
+        <g class="warroom-flame-outer">
+          <path d="M -96 104 Q -108 32 -54 -4 Q -46 38 -20 -34 Q 10 -66 36 -18 Q 58 -40 82 14 Q 104 48 92 104 Z" fill="#e84514" opacity="0.92" />
+        </g>
+        <g class="warroom-flame-mid">
+          <path d="M -70 104 Q -76 48 -36 18 Q -22 46 2 -20 Q 26 -38 42 16 Q 66 44 64 104 Z" fill="#ff8c24" opacity="0.94" />
+        </g>
+        <g class="warroom-flame-core">
+          <path d="M -40 104 Q -36 62 -10 38 Q 2 52 14 14 Q 30 48 36 104 Z" fill="#ffe478" opacity="0.96" />
+        </g>
+        <!-- Floating Rising Hearth Embers -->
+        <circle class="warroom-ember" cx="-52" cy="10" r="3.5" fill="#ffd166" />
+        <circle class="warroom-ember" cx="28" cy="-14" r="3" fill="#ff9436" />
+        <circle class="warroom-ember" cx="-10" cy="-28" r="2.8" fill="#ffe899" />
+        <circle class="warroom-ember" cx="62" cy="22" r="3.2" fill="#ff7b24" />
+        <!-- Stone Hearth Apron -->
+        <rect x="-224" y="118" width="448" height="22" fill="#362e33" stroke="#52474e" stroke-width="2" />
+      </g>
+
+      <!-- CARVED DARK-OAK GOTHIC CHAIR NEARBY ON THE FLOOR (left side of the war table) -->
+      <g id="warroom-chair" transform="translate(86, 610) rotate(-14)">
+        <!-- Cast Shadow on the Stone Floor -->
+        <ellipse cx="14" cy="156" rx="78" ry="26" fill="#070506" opacity="0.72" />
+        <!-- Turned Oak Chair Legs -->
+        <rect x="-54" y="74" width="14" height="84" rx="2" fill="#2b1a12" stroke="#140c08" stroke-width="2" />
+        <rect x="44" y="74" width="14" height="84" rx="2" fill="#2b1a12" stroke="#140c08" stroke-width="2" />
+        <rect x="-42" y="96" width="12" height="58" rx="2" fill="#1f120c" />
+        <rect x="32" y="96" width="12" height="58" rx="2" fill="#1f120c" />
+        <!-- High Carved Gothic Chair Backrest & Brass Finials -->
+        <rect x="-56" y="-86" width="16" height="170" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
+        <rect x="44" y="-86" width="16" height="170" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
+        <circle cx="-48" cy="-94" r="9" fill="#9c7538" stroke="#36230d" stroke-width="1.5" />
+        <circle cx="52" cy="-94" r="9" fill="#9c7538" stroke="#36230d" stroke-width="1.5" />
+        <rect x="-42" y="-76" width="88" height="132" rx="4" fill="#4f181f" stroke="#291214" stroke-width="2" />
+        <rect x="-32" y="-64" width="68" height="108" fill="none" stroke="#b5833d" stroke-width="1.5" opacity="0.55" />
+        <!-- Padded Velvet Seat Cushion & Wooden Armrests -->
+        <polygon points="-60,56 64,56 76,94 -70,94" fill="#5e1b24" stroke="#2c1215" stroke-width="2" />
+        <rect x="-68" y="34" width="18" height="44" rx="4" fill="#452a1c" stroke="#1f120c" stroke-width="2" />
+        <rect x="54" y="34" width="18" height="44" rx="4" fill="#452a1c" stroke="#1f120c" stroke-width="2" />
+      </g>
+
+      <!-- Second Companion Stool / Chair Corner Visible on Right Side of Table -->
+      <g transform="translate(1518, 632) rotate(12)" opacity="0.88">
+        <ellipse cx="-8" cy="146" rx="70" ry="22" fill="#070506" opacity="0.68" />
+        <rect x="-50" y="68" width="14" height="82" rx="2" fill="#2b1a12" />
+        <rect x="38" y="68" width="14" height="82" rx="2" fill="#2b1a12" />
+        <rect x="-52" y="-78" width="16" height="160" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
+        <rect x="38" y="-78" width="16" height="160" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
+        <rect x="-38" y="-68" width="78" height="122" rx="4" fill="#4f181f" stroke="#291214" stroke-width="2" />
+        <polygon points="-56,54 58,54 68,88 -64,88" fill="#5e1b24" stroke="#2c1215" stroke-width="2" />
       </g>
     </svg>
   `;

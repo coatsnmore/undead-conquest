@@ -11,7 +11,9 @@ import {
 import {
   buildLocationTerrainSvg,
   buildParchmentCartographySvg,
+  buildWarRoomBackgroundSvg,
   computeAtlasMapLayout,
+  computeMapIllustrationBounds,
   computeRegionMapLayout,
   findOverlappingMapRects,
   getMapParchmentPalette,
@@ -902,14 +904,38 @@ describe('Mountain Town & Special Events Invariants', () => {
     }
 
     const fullParchment = buildParchmentCartographySvg({
-      width: 1260,
-      height: 590,
+      width: 1340,
+      height: 650,
       regionTheme: 'neutral',
       terrainFragments: [],
       roadFragments: [],
     });
     assert.ok(fullParchment.includes('map-continent-landmass'), 'Parchment map must draw a wide continent landmass');
     assert.ok(fullParchment.includes('map-handdrawn-dragon'), 'Parchment map must include a hand-drawn dragon illustration');
+    assert.ok(fullParchment.includes('map-compass-rose'), 'Compass rose must be drawn directly on the parchment map');
+    assert.ok(fullParchment.includes('map-sailing-ship'), 'Sailing ship must be drawn directly on the parchment map');
+
+    // Verify "Hic Sunt Dracones" dragon & compass rose stay strictly INSIDE the parchment inner border
+    const illusBounds = computeMapIllustrationBounds(1340, 650);
+    assert.ok(
+      illusBounds.dragonBox.minX >= 20 &&
+        illusBounds.dragonBox.maxX <= 1340 - 20 &&
+        illusBounds.dragonBox.minY >= 20 &&
+        illusBounds.dragonBox.maxY <= 650 - 20,
+      'Hand-drawn dragon and "Hic Sunt Dracones" must fit strictly within the parchment map'
+    );
+    assert.ok(
+      illusBounds.compassBox.minX >= 20 &&
+        illusBounds.compassBox.maxX <= 1340 - 20 &&
+        illusBounds.compassBox.minY >= 20 &&
+        illusBounds.compassBox.maxY <= 650 - 20,
+      'Compass rose must fit strictly within the parchment map'
+    );
+
+    const warRoomSvg = buildWarRoomBackgroundSvg();
+    assert.ok(warRoomSvg.includes('warroom-floor'), 'War-room background must include a floor beneath the table');
+    assert.ok(warRoomSvg.includes('warroom-chair'), 'War-room background must include a chair nearby');
+    assert.ok(warRoomSvg.includes('warroom-roaring-fire'), 'War-room background must include a roaring fireplace');
 
     // 14. Talent Tree graveyard backdrop includes buried skeleton, buried treasure chest, graveyard gates & abandoned shovel
     const undergroundSvg = buildTalentTreeUndergroundArtSvg(TALENT_TREE_CANVAS.soilY);

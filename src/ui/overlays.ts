@@ -10,6 +10,7 @@ import {
 import {
   buildLocationTerrainSvg,
   buildParchmentCartographySvg,
+  buildWarRoomBackgroundSvg,
   computeAtlasMapLayout,
   computeRegionMapLayout,
   getMapParchmentPalette,
@@ -1352,6 +1353,36 @@ export class OverlayManager {
     };
   }
 
+  private fitParchmentToTable(
+    scrollEl: HTMLElement | null,
+    sizerEl: HTMLElement | null,
+    sheetEl: HTMLElement | null,
+    width: number,
+    height: number,
+    focusX: number,
+    fitWidthAlso: boolean
+  ): void {
+    if (!scrollEl || !sizerEl || !sheetEl) return;
+    const stage = scrollEl.closest('.warroom-table-stage') as HTMLElement | null;
+    const availW = Math.max(360, (stage ? stage.clientWidth - 132 : scrollEl.clientWidth - 6));
+    const availH = Math.max(320, scrollEl.clientHeight - 4);
+    const scaleY = availH / height;
+    const scaleX = availW / width;
+    const rawScale = fitWidthAlso ? Math.min(scaleX, scaleY) : Math.min(1.06, scaleY);
+    const scale = Math.max(0.55, Math.min(1.16, rawScale));
+    const scaledW = Math.round(width * scale);
+    const scaledH = Math.round(height * scale);
+    sizerEl.style.width = `${scaledW}px`;
+    sizerEl.style.height = `${scaledH}px`;
+    sheetEl.style.transform = `scale(${scale})`;
+    sheetEl.style.transformOrigin = 'top left';
+    if (scaledW > scrollEl.clientWidth) {
+      scrollEl.scrollLeft = Math.max(0, focusX * scale - scrollEl.clientWidth * 0.45);
+    } else {
+      scrollEl.scrollLeft = 0;
+    }
+  }
+
   public showWorldMap(state: CampaignState, unspentTalentPoints = 0): void {
     this.markOpened();
     this.padStatusEl = null;
@@ -1453,12 +1484,13 @@ export class OverlayManager {
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop map-table-backdrop">
-        <div class="gothic-panel map-modal map-table-frame map-theme-${parchmentTheme}">
-          <div class="map-header">
+      <div class="overlay-backdrop warroom-backdrop">
+        ${buildWarRoomBackgroundSvg()}
+        <div class="warroom-layout">
+          <div class="gothic-panel warroom-topbar">
             <div>
-              <h2 class="map-title">Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName}</h2>
-              <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
+              <h2 class="map-title warroom-map-title">Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName}</h2>
+              <div class="warroom-subtitle">
                 Ruler: <strong style="color:${kingMeta.color}">${kingMeta.icon} ${state.activeKingName} (${kingMeta.label})</strong>
                 ${currentNode ? ` · Location: <strong style="color:#f5e1b5">${currentNode.name}</strong>` : ''}
                 ${enemyPowerBonus > 0 ? ` · Enemy Scaling: <strong style="color:#e6765c">+${enemyPowerBonus}% HP</strong>` : ''}
@@ -1474,28 +1506,38 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="map-table-surface">
-            <div class="map-table-pin pin-tl"></div>
-            <div class="map-table-pin pin-tr"></div>
-            <div class="map-table-pin pin-bl"></div>
-            <div class="map-table-pin pin-br"></div>
-            <div class="map-parchment-scroll" id="map-parchment-scroll">
-              <div class="map-parchment-sheet" id="map-nodes-stage" style="width:${layout.width}px;height:${layout.height}px">
-                ${parchmentSvg}
-                ${tierTagsHtml}
+          <div class="warroom-table-stage">
+            <div class="warroom-table-frame map-theme-${parchmentTheme}" id="warroom-table">
+              <div class="map-table-surface warroom-table-surface">
+                <div class="map-table-pin pin-tl"></div>
+                <div class="map-table-pin pin-tr"></div>
+                <div class="map-table-pin pin-bl"></div>
+                <div class="map-table-pin pin-br"></div>
+                <div class="table-candle-prop" aria-hidden="true">
+                  <span class="table-candle-flame"></span>
+                  <span class="table-candle-wax"></span>
+                </div>
+                <div class="map-parchment-scroll warroom-parchment-scroll" id="map-parchment-scroll">
+                  <div class="map-parchment-sizer" id="map-parchment-sizer" style="width:${layout.width}px;height:${layout.height}px">
+                    <div class="map-parchment-sheet" id="map-nodes-stage" style="width:${layout.width}px;height:${layout.height}px">
+                      ${parchmentSvg}
+                      ${tierTagsHtml}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;">
+          <div class="gothic-panel warroom-footer">
+            <div class="warroom-footer-note">
               ${state.royalGold >= 75
         ? '<strong style="color:#e05246">☠ Royal Bounty Active (+30% Enemy Power &amp; Hunter Ambush)!</strong> Visit the Dark Market to sabotage tax ledgers.'
         : state.royalGold >= 50
           ? '<strong style="color:#ff9f43">⚠ Crown Mobilized (+15% Enemy Power &amp; Extra Crossbowmen).</strong> Raid Treasuries or bribe tax collectors.'
           : state.golems.length > 0
             ? `Active Golems: ${state.golems.map((g) => `${g.name} (${g.hp}/${g.maxHp})`).join(' · ')}`
-            : 'Chart your conquest across the physical war map — drag or scroll wide realms, or visit the Dark Market.'
+            : 'Chart your conquest across the war table — all illustrations & paths lie before you.'
       }
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -1582,10 +1624,13 @@ export class OverlayManager {
       stage.appendChild(btn);
     }
 
-    const scrollEl = this.root.querySelector('#map-parchment-scroll') as HTMLElement | null;
-    if (scrollEl) {
-      scrollEl.scrollLeft = Math.max(0, focusX - scrollEl.clientWidth * 0.45);
-    }
+    const scrollEl = this.root.querySelector<HTMLElement>('#map-parchment-scroll');
+    const sizerEl = this.root.querySelector<HTMLElement>('#map-parchment-sizer');
+    const sheetEl = this.root.querySelector<HTMLElement>('#map-nodes-stage');
+    this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusX, !isSevenTier);
+    requestAnimationFrame(() =>
+      this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusX, !isSevenTier)
+    );
 
     this.root.querySelector('#btn-map-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
@@ -1669,12 +1714,13 @@ export class OverlayManager {
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop map-table-backdrop">
-        <div class="gothic-panel map-modal map-table-frame map-theme-${state.activeKingElement}">
-          <div class="map-header">
+      <div class="overlay-backdrop warroom-backdrop">
+        ${buildWarRoomBackgroundSvg()}
+        <div class="warroom-layout">
+          <div class="gothic-panel warroom-topbar">
             <div>
-              <h2 class="map-title">Atlas of Realms · Choose Your Path (Level ${nextLevel} / ${state.maxRealmLevels})</h2>
-              <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
+              <h2 class="map-title warroom-map-title">Atlas of Realms · Choose Your Path (Level ${nextLevel} / ${state.maxRealmLevels})</h2>
+              <div class="warroom-subtitle">
                 ${state.activeKingName} fell! Select the next Elemental King's Region. Every Realm grows deadlier until <strong>Level ${state.maxRealmLevels}: The Omniking</strong>.
               </div>
             </div>
@@ -1687,21 +1733,31 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="map-table-surface">
-            <div class="map-table-pin pin-tl"></div>
-            <div class="map-table-pin pin-tr"></div>
-            <div class="map-table-pin pin-bl"></div>
-            <div class="map-table-pin pin-br"></div>
-            <div class="map-parchment-scroll" id="atlas-scroll">
-              <div class="map-parchment-sheet" id="atlas-stage" style="width:${layout.width}px;height:${layout.height}px">
-                ${parchmentSvg}
-                ${levelTags.join('')}
+          <div class="warroom-table-stage">
+            <div class="warroom-table-frame map-theme-${state.activeKingElement}" id="warroom-table">
+              <div class="map-table-surface warroom-table-surface">
+                <div class="map-table-pin pin-tl"></div>
+                <div class="map-table-pin pin-tr"></div>
+                <div class="map-table-pin pin-bl"></div>
+                <div class="map-table-pin pin-br"></div>
+                <div class="table-candle-prop" aria-hidden="true">
+                  <span class="table-candle-flame"></span>
+                  <span class="table-candle-wax"></span>
+                </div>
+                <div class="map-parchment-scroll warroom-parchment-scroll" id="atlas-scroll">
+                  <div class="map-parchment-sizer" id="atlas-sizer" style="width:${layout.width}px;height:${layout.height}px">
+                    <div class="map-parchment-sheet" id="atlas-stage" style="width:${layout.width}px;height:${layout.height}px">
+                      ${parchmentSvg}
+                      ${levelTags.join('')}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;">
+          <div class="gothic-panel warroom-footer">
+            <div class="warroom-footer-note">
               Next Realm Scaling: <strong style="color:#ff865c">+${Math.round((nextLevel - 1) * 28)}% Enemy HP · +${Math.round((nextLevel - 1) * 18)}% Enemy Damage</strong> · Lieutenants fully repaired &amp; Royal Gold reset.
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -1745,12 +1801,15 @@ export class OverlayManager {
       stage.appendChild(btn);
     }
 
-    // Auto-scroll atlas smoothly to center on the next available Realm Level
-    const scrollEl = this.root.querySelector('#atlas-scroll') as HTMLElement | null;
-    if (scrollEl) {
-      const targetX = layout.padX + (nextLevel - 1) * layout.colSpacing - scrollEl.clientWidth * 0.42;
-      scrollEl.scrollLeft = Math.max(0, targetX);
-    }
+    // Fit Atlas cleanly to table height & auto-scroll horizontally to the next available Realm Level
+    const scrollEl = this.root.querySelector<HTMLElement>('#atlas-scroll');
+    const sizerEl = this.root.querySelector<HTMLElement>('#atlas-sizer');
+    const sheetEl = this.root.querySelector<HTMLElement>('#atlas-stage');
+    const focusAtlasX = layout.padX + (nextLevel - 1) * layout.colSpacing;
+    this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusAtlasX, false);
+    requestAnimationFrame(() =>
+      this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusAtlasX, false)
+    );
 
     this.root.querySelector('#btn-atlas-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;

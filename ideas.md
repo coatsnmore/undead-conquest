@@ -27,6 +27,7 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- fix "hic sunt dracones" on map, its off the map, expand the whole map so all of the illustrations fit within in it. put the compass on the map. put all the background images on the map. the map ona  table. the table on a floor. a chair nearby. and a roaring fire in the background. the map should take most the of the screen space.
 - make the markets more dynamic; add other NPCs, dogs, horses, carts, etc. milling about in the background
 - put the graveyard fence and gate to all the way in the background and distant in the fog
 - add more detail to the map itself. maybe a little hand drawn dragon and a wider continent. put some trees and mountains, etc. near the relative towns
