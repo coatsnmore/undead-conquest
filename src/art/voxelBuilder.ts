@@ -1,0 +1,809 @@
+import * as THREE from 'three';
+import type { UnitKind, UnitVisualRig } from '../types';
+
+/**
+ * Diablo II-inspired muted dark-fantasy hex palette.
+ */
+export const PALETTE = {
+  // Stone & Earth
+  groundDark: 0x1a191d,
+  groundStone: 0x262429,
+  stoneLight: 0x4b484f,
+  stoneDark: 0x2d2b30,
+  woodDark: 0x3b2c22,
+  woodMuted: 0x523f30,
+  ironDark: 0x3c3e45,
+  steel: 0x707582,
+  steelBright: 0x9aa0ad,
+
+  // Undead
+  cloakBlack: 0x1e1a24,
+  cloakTrim: 0x4a1d24,
+  bone: 0xd9cfb8,
+  boneDark: 0xa69b84,
+  necroGlow: 0x62e688,
+  soulCyan: 0x5ce0d8,
+  rustIron: 0x5d463c,
+
+  // Golems
+  clayBase: 0x6e4f35,
+  clayDark: 0x4a3321,
+  clayGlow: 0xd99b43,
+  stoneGolem: 0x5c6068,
+  stoneGolemMoss: 0x3c523c,
+  stoneGlow: 0x73d8e8,
+  bloodBase: 0x69181c,
+  bloodDark: 0x3d0d10,
+  bloodGlow: 0xe63946,
+
+  // Defenders
+  militiaTunic: 0x5c4f41,
+  militiaPants: 0x38322c,
+  skinMuted: 0xc29e80,
+  knightSteel: 0x666d7a,
+  knightTrim: 0xb89242,
+  knightPlume: 0x8f2428,
+  clericRobe: 0xc7bea9,
+  clericTrim: 0xc99c3c,
+  clericGlow: 0xffdf7a,
+  mageRobe: 0x35254d,
+  mageTrim: 0x7d3b72,
+  mageGlow: 0xc95cff,
+  championArmor: 0x7c828f,
+  championCape: 0x7a1a20,
+  kingGold: 0xd9a83e,
+  kingCape: 0x8c1820,
+
+  // Elemental Dragons
+  dragonFireScale: 0x5e1b18,
+  dragonFireBelly: 0x2b1718,
+  dragonFireGlow: 0xff6f24,
+  dragonIceScale: 0x3b5870,
+  dragonIceBelly: 0x213242,
+  dragonIceGlow: 0x7ce8ff,
+  dragonVoltScale: 0x2d294d,
+  dragonVoltBelly: 0x1e1a33,
+  dragonVoltGlow: 0x9cf0ff,
+
+  // Town structures
+  roofSlate: 0x2c2934,
+  roofRed: 0x4b2424,
+  plasterMuted: 0x595148,
+  windowWarm: 0xd99642,
+};
+
+// Shared geometry cache for voxel boxes to keep memory and draw setup lightweight
+const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+function makeMat(color: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.86,
+    metalness: 0.14,
+    flatShading: true,
+    emissive,
+    emissiveIntensity,
+  });
+}
+
+function addBox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  color: number,
+  hitCollector?: { meshes: THREE.Mesh[]; colors: number[] },
+  emissive = 0x000000,
+  emissiveIntensity = 0
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(unitBoxGeo, makeMat(color, emissive, emissiveIntensity));
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  if (hitCollector && emissive === 0x000000) {
+    hitCollector.meshes.push(mesh);
+    hitCollector.colors.push(color);
+  }
+  return mesh;
+}
+
+function attachMiniHpBar(root: THREE.Group, yOffset: number, width: number, isFriendly: boolean): {
+  hpBarBg: THREE.Mesh;
+  hpBarFill: THREE.Mesh;
+} {
+  const bgGeo = new THREE.PlaneGeometry(width, 0.13);
+  const bgMat = new THREE.MeshBasicMaterial({
+    color: 0x0e0b0d,
+    side: THREE.DoubleSide,
+    depthTest: false,
+  });
+  const hpBarBg = new THREE.Mesh(bgGeo, bgMat);
+  hpBarBg.position.set(0, yOffset, 0);
+  hpBarBg.renderOrder = 20;
+  hpBarBg.visible = false;
+
+  const fillGeo = new THREE.PlaneGeometry(width - 0.04, 0.08);
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: isFriendly ? 0x52c472 : 0xc9353b,
+    side: THREE.DoubleSide,
+    depthTest: false,
+  });
+  const hpBarFill = new THREE.Mesh(fillGeo, fillMat);
+  hpBarFill.position.set(0, 0, 0.005);
+  hpBarFill.renderOrder = 21;
+  hpBarBg.add(hpBarFill);
+  root.add(hpBarBg);
+
+  return { hpBarBg, hpBarFill };
+}
+
+/**
+ * Constructs a modular flat-shaded voxel-pixel miniature for any unit kind.
+ */
+export function buildUnitRig(kind: UnitKind, scale = 1): UnitVisualRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const weaponPivot = new THREE.Group();
+  const leftLeg = new THREE.Group();
+  const rightLeg = new THREE.Group();
+  let leftWing: THREE.Object3D | undefined;
+  let rightWing: THREE.Object3D | undefined;
+
+  root.add(body);
+  body.add(leftLeg);
+  body.add(rightLeg);
+  body.add(weaponPivot);
+
+  const hitCollector = { meshes: [] as THREE.Mesh[], colors: [] as number[] };
+
+  // Ground shadow disc for crisp spatial readability in isometric view
+  const shadowRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.01, 0.44, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0x050406,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    })
+  );
+  shadowRing.rotation.x = -Math.PI / 2;
+  shadowRing.position.y = 0.02;
+  root.add(shadowRing);
+
+  switch (kind) {
+    case 'necromancer': {
+      // Subtle necrotic ground aura ring under player
+      const aura = new THREE.Mesh(
+        new THREE.RingGeometry(0.5, 0.64, 18),
+        new THREE.MeshBasicMaterial({
+          color: PALETTE.necroGlow,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.03;
+      root.add(aura);
+
+      // Boots / robe hem
+      addBox(leftLeg, 0.18, 0.34, 0.2, -0.14, 0.17, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(rightLeg, 0.18, 0.34, 0.2, 0.14, 0.17, 0, PALETTE.cloakBlack, hitCollector);
+      // Tattered cloak torso + blood-red sash
+      addBox(body, 0.52, 0.64, 0.36, 0, 0.64, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.56, 0.18, 0.4, 0, 0.86, 0, PALETTE.cloakTrim, hitCollector);
+      addBox(body, 0.14, 0.52, 0.38, 0, 0.6, 0.02, PALETTE.boneDark, hitCollector);
+      // Shoulders / bone pauldrons
+      addBox(body, 0.22, 0.18, 0.26, -0.34, 0.92, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.22, 0.18, 0.26, 0.34, 0.92, 0, PALETTE.bone, hitCollector);
+      // Hood & shadowed skull face
+      addBox(body, 0.4, 0.38, 0.4, 0, 1.18, -0.02, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.28, 0.26, 0.24, 0, 1.15, 0.1, PALETTE.boneDark, hitCollector);
+      // Glowing soulfire eyes
+      addBox(body, 0.06, 0.05, 0.06, -0.07, 1.17, 0.22, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
+      addBox(body, 0.06, 0.05, 0.06, 0.07, 1.17, 0.22, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
+      // Bone staff with glowing emerald crystal
+      weaponPivot.position.set(0.36, 0.78, 0.14);
+      addBox(weaponPivot, 0.09, 1.38, 0.09, 0, 0.12, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.24, 0.1, 0.16, 0, 0.76, 0.12, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.16, 0.22, 0.16, 0, 0.94, 0.12, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.0);
+      break;
+    }
+
+    case 'skeleton': {
+      addBox(leftLeg, 0.11, 0.36, 0.11, -0.11, 0.18, 0, PALETTE.boneDark, hitCollector);
+      addBox(rightLeg, 0.11, 0.36, 0.11, 0.11, 0.18, 0, PALETTE.boneDark, hitCollector);
+      // Ribcage + spine
+      addBox(body, 0.36, 0.46, 0.22, 0, 0.6, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.4, 0.08, 0.25, 0, 0.72, 0, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.36, 0.08, 0.25, 0, 0.56, 0, PALETTE.boneDark, hitCollector);
+      // Skull with dark sockets & faint green pinpoints
+      addBox(body, 0.3, 0.28, 0.28, 0, 1.0, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.06, 0.05, 0.04, -0.06, 1.0, 0.14, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 1.4);
+      addBox(body, 0.06, 0.05, 0.04, 0.06, 1.0, 0.14, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 1.4);
+      // Buckler shield on left arm
+      addBox(body, 0.08, 0.32, 0.28, -0.26, 0.62, 0.1, PALETTE.rustIron, hitCollector);
+      // Rusty sword on right arm
+      weaponPivot.position.set(0.24, 0.68, 0.08);
+      addBox(weaponPivot, 0.07, 0.54, 0.1, 0, 0.22, 0.18, PALETTE.steel, hitCollector);
+      addBox(weaponPivot, 0.18, 0.06, 0.08, 0, -0.02, 0.18, PALETTE.rustIron, hitCollector);
+      break;
+    }
+
+    case 'golem_clay':
+    case 'golem_stone':
+    case 'golem_blood': {
+      const base =
+        kind === 'golem_clay'
+          ? PALETTE.clayBase
+          : kind === 'golem_stone'
+            ? PALETTE.stoneGolem
+            : PALETTE.bloodBase;
+      const dark =
+        kind === 'golem_clay'
+          ? PALETTE.clayDark
+          : kind === 'golem_stone'
+            ? PALETTE.stoneGolemMoss
+            : PALETTE.bloodDark;
+      const glow =
+        kind === 'golem_clay'
+          ? PALETTE.clayGlow
+          : kind === 'golem_stone'
+            ? PALETTE.stoneGlow
+            : PALETTE.bloodGlow;
+
+      // Hulking legs
+      addBox(leftLeg, 0.28, 0.42, 0.3, -0.22, 0.21, 0, dark, hitCollector);
+      addBox(rightLeg, 0.28, 0.42, 0.3, 0.22, 0.21, 0, dark, hitCollector);
+      // Massive chest & broad shoulders
+      addBox(body, 0.78, 0.72, 0.54, 0, 0.78, 0, base, hitCollector);
+      addBox(body, 0.34, 0.36, 0.42, -0.5, 0.96, 0, dark, hitCollector);
+      addBox(body, 0.34, 0.36, 0.42, 0.5, 0.96, 0, dark, hitCollector);
+      // Glowing rune core
+      addBox(body, 0.24, 0.24, 0.12, 0, 0.82, 0.26, glow, undefined, glow, 2.2);
+      // Blocky head
+      addBox(body, 0.38, 0.34, 0.36, 0, 1.28, 0.04, base, hitCollector);
+      addBox(body, 0.2, 0.06, 0.06, 0, 1.3, 0.22, glow, undefined, glow, 2.0);
+      // Heavy smashing arms
+      addBox(body, 0.26, 0.6, 0.28, -0.52, 0.54, 0.14, base, hitCollector);
+      weaponPivot.position.set(0.52, 0.76, 0.14);
+      addBox(weaponPivot, 0.28, 0.66, 0.32, 0, -0.22, 0.12, base, hitCollector);
+      addBox(weaponPivot, 0.32, 0.22, 0.34, 0, -0.46, 0.16, dark, hitCollector);
+      break;
+    }
+
+    case 'militia': {
+      addBox(leftLeg, 0.13, 0.34, 0.14, -0.11, 0.17, 0, PALETTE.militiaPants, hitCollector);
+      addBox(rightLeg, 0.13, 0.34, 0.14, 0.11, 0.17, 0, PALETTE.militiaPants, hitCollector);
+      addBox(body, 0.42, 0.5, 0.28, 0, 0.6, 0, PALETTE.militiaTunic, hitCollector);
+      addBox(body, 0.28, 0.28, 0.28, 0, 1.0, 0, PALETTE.skinMuted, hitCollector);
+      // Cloth cap
+      addBox(body, 0.32, 0.12, 0.32, 0, 1.16, 0, PALETTE.woodDark, hitCollector);
+      // Pitchfork / spear
+      weaponPivot.position.set(0.28, 0.68, 0.1);
+      addBox(weaponPivot, 0.06, 1.05, 0.06, 0, 0.22, 0.16, PALETTE.woodMuted, hitCollector);
+      addBox(weaponPivot, 0.22, 0.18, 0.06, 0, 0.74, 0.16, PALETTE.steel, hitCollector);
+      break;
+    }
+
+    case 'knight': {
+      addBox(leftLeg, 0.17, 0.36, 0.18, -0.13, 0.18, 0, PALETTE.ironDark, hitCollector);
+      addBox(rightLeg, 0.17, 0.36, 0.18, 0.13, 0.18, 0, PALETTE.ironDark, hitCollector);
+      // Plate cuirass + pauldrons
+      addBox(body, 0.5, 0.56, 0.36, 0, 0.64, 0, PALETTE.knightSteel, hitCollector);
+      addBox(body, 0.18, 0.18, 0.38, 0, 0.66, 0.02, PALETTE.knightTrim, hitCollector);
+      addBox(body, 0.2, 0.2, 0.26, -0.32, 0.84, 0, PALETTE.steelBright, hitCollector);
+      addBox(body, 0.2, 0.2, 0.26, 0.32, 0.84, 0, PALETTE.steelBright, hitCollector);
+      // Visored greathelm + crimson plume
+      addBox(body, 0.32, 0.32, 0.32, 0, 1.08, 0, PALETTE.knightSteel, hitCollector);
+      addBox(body, 0.24, 0.05, 0.06, 0, 1.08, 0.16, 0x101014, hitCollector);
+      addBox(body, 0.08, 0.2, 0.24, 0, 1.28, -0.04, PALETTE.knightPlume, hitCollector);
+      // Heavy heater shield
+      addBox(body, 0.1, 0.52, 0.38, -0.34, 0.64, 0.14, PALETTE.knightSteel, hitCollector);
+      addBox(body, 0.12, 0.34, 0.14, -0.35, 0.64, 0.14, PALETTE.knightTrim, hitCollector);
+      // Broadsword
+      weaponPivot.position.set(0.32, 0.72, 0.1);
+      addBox(weaponPivot, 0.08, 0.76, 0.12, 0, 0.3, 0.18, PALETTE.steelBright, hitCollector);
+      addBox(weaponPivot, 0.24, 0.07, 0.1, 0, -0.02, 0.18, PALETTE.knightTrim, hitCollector);
+      break;
+    }
+
+    case 'cleric': {
+      addBox(leftLeg, 0.14, 0.3, 0.16, -0.1, 0.15, 0, PALETTE.woodDark, hitCollector);
+      addBox(rightLeg, 0.14, 0.3, 0.16, 0.1, 0.15, 0, PALETTE.woodDark, hitCollector);
+      // Ivory & gold vestments
+      addBox(body, 0.46, 0.64, 0.34, 0, 0.58, 0, PALETTE.clericRobe, hitCollector);
+      addBox(body, 0.16, 0.62, 0.37, 0, 0.58, 0.01, PALETTE.clericTrim, hitCollector);
+      addBox(body, 0.32, 0.32, 0.32, 0, 1.06, 0, PALETTE.clericRobe, hitCollector);
+      addBox(body, 0.22, 0.22, 0.16, 0, 1.04, 0.12, PALETTE.skinMuted, hitCollector);
+      // Golden halo indicator (makes Clerics unmistakably high-priority targets!)
+      addBox(body, 0.28, 0.06, 0.06, 0, 1.36, 0, PALETTE.clericGlow, undefined, PALETTE.clericGlow, 2.0);
+      // Healing staff
+      weaponPivot.position.set(0.3, 0.72, 0.1);
+      addBox(weaponPivot, 0.07, 1.24, 0.07, 0, 0.14, 0.12, PALETTE.clericTrim, hitCollector);
+      addBox(weaponPivot, 0.2, 0.2, 0.2, 0, 0.82, 0.12, PALETTE.clericGlow, undefined, PALETTE.clericGlow, 2.2);
+      break;
+    }
+
+    case 'mage': {
+      addBox(leftLeg, 0.14, 0.3, 0.16, -0.1, 0.15, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(rightLeg, 0.14, 0.3, 0.16, 0.1, 0.15, 0, PALETTE.cloakBlack, hitCollector);
+      // Deep indigo/violet robes
+      addBox(body, 0.46, 0.64, 0.34, 0, 0.58, 0, PALETTE.mageRobe, hitCollector);
+      addBox(body, 0.48, 0.14, 0.36, 0, 0.82, 0, PALETTE.mageTrim, hitCollector);
+      addBox(body, 0.28, 0.26, 0.26, 0, 1.02, 0, PALETTE.skinMuted, hitCollector);
+      // Pointed wizard hat (stacked boxes)
+      addBox(body, 0.48, 0.07, 0.48, 0, 1.16, 0, PALETTE.mageRobe, hitCollector);
+      addBox(body, 0.28, 0.2, 0.28, 0, 1.28, -0.02, PALETTE.mageRobe, hitCollector);
+      addBox(body, 0.14, 0.18, 0.14, 0, 1.44, -0.05, PALETTE.mageTrim, hitCollector);
+      // Arcane staff
+      weaponPivot.position.set(0.3, 0.72, 0.1);
+      addBox(weaponPivot, 0.07, 1.26, 0.07, 0, 0.16, 0.12, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.2, 0.22, 0.2, 0, 0.86, 0.12, PALETTE.mageGlow, undefined, PALETTE.mageGlow, 2.3);
+      break;
+    }
+
+    case 'dragon_fire':
+    case 'dragon_ice':
+    case 'dragon_lightning': {
+      const scaleCol =
+        kind === 'dragon_fire'
+          ? PALETTE.dragonFireScale
+          : kind === 'dragon_ice'
+            ? PALETTE.dragonIceScale
+            : PALETTE.dragonVoltScale;
+      const darkCol =
+        kind === 'dragon_fire'
+          ? PALETTE.dragonFireBelly
+          : kind === 'dragon_ice'
+            ? PALETTE.dragonIceBelly
+            : PALETTE.dragonVoltBelly;
+      const glowCol =
+        kind === 'dragon_fire'
+          ? PALETTE.dragonFireGlow
+          : kind === 'dragon_ice'
+            ? PALETTE.dragonIceGlow
+            : PALETTE.dragonVoltGlow;
+
+      // Ground elemental boss aura ring
+      const bossAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.65, 0.85, 22),
+        new THREE.MeshBasicMaterial({
+          color: glowCol,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      bossAura.rotation.x = -Math.PI / 2;
+      bossAura.position.y = 0.03;
+      root.add(bossAura);
+
+      // Powerful hind & fore legs
+      addBox(leftLeg, 0.24, 0.44, 0.28, -0.34, 0.22, 0.1, darkCol, hitCollector);
+      addBox(rightLeg, 0.24, 0.44, 0.28, 0.34, 0.22, 0.1, darkCol, hitCollector);
+      // Heavy reptilian torso & underbelly
+      addBox(body, 0.72, 0.56, 1.05, 0, 0.68, -0.05, scaleCol, hitCollector);
+      addBox(body, 0.54, 0.18, 0.9, 0, 0.42, -0.02, darkCol, hitCollector);
+      // Glowing elemental dorsal ridge spines
+      addBox(body, 0.12, 0.22, 0.18, 0, 1.04, 0.15, glowCol, undefined, glowCol, 2.0);
+      addBox(body, 0.12, 0.24, 0.18, 0, 1.02, -0.15, glowCol, undefined, glowCol, 2.0);
+      addBox(body, 0.1, 0.18, 0.18, 0, 0.94, -0.45, glowCol, undefined, glowCol, 1.8);
+      // Long spiked tail
+      addBox(body, 0.32, 0.26, 0.62, 0, 0.54, -0.78, scaleCol, hitCollector);
+      addBox(body, 0.2, 0.18, 0.55, 0, 0.46, -1.24, darkCol, hitCollector);
+      addBox(body, 0.14, 0.18, 0.24, 0, 0.5, -1.56, glowCol, undefined, glowCol, 1.8);
+      // Arched neck, horned dragon head, jaws, glowing eyes
+      weaponPivot.position.set(0, 0.94, 0.44);
+      addBox(weaponPivot, 0.34, 0.46, 0.34, 0, 0.18, 0.08, scaleCol, hitCollector);
+      addBox(weaponPivot, 0.46, 0.36, 0.54, 0, 0.46, 0.28, scaleCol, hitCollector);
+      addBox(weaponPivot, 0.34, 0.16, 0.42, 0, 0.3, 0.42, darkCol, hitCollector);
+      // Glowing snout / eyes
+      addBox(weaponPivot, 0.09, 0.08, 0.08, -0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
+      addBox(weaponPivot, 0.09, 0.08, 0.08, 0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
+      // Swept back dragon horns
+      addBox(weaponPivot, 0.09, 0.12, 0.38, -0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.09, 0.12, 0.38, 0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
+
+      // Sweeping articulated voxel dragon wings!
+      const lw = new THREE.Group();
+      lw.position.set(-0.36, 0.88, 0.05);
+      addBox(lw, 0.85, 0.1, 0.55, -0.45, 0.14, -0.05, scaleCol, hitCollector);
+      addBox(lw, 0.72, 0.08, 0.44, -1.08, 0.24, -0.18, darkCol, hitCollector);
+      addBox(lw, 0.95, 0.1, 0.1, -0.46, 0.18, 0.22, glowCol, undefined, glowCol, 1.4);
+      body.add(lw);
+      leftWing = lw;
+
+      const rw = new THREE.Group();
+      rw.position.set(0.36, 0.88, 0.05);
+      addBox(rw, 0.85, 0.1, 0.55, 0.45, 0.14, -0.05, scaleCol, hitCollector);
+      addBox(rw, 0.72, 0.08, 0.44, 1.08, 0.24, -0.18, darkCol, hitCollector);
+      addBox(rw, 0.95, 0.1, 0.1, 0.46, 0.18, 0.22, glowCol, undefined, glowCol, 1.4);
+      body.add(rw);
+      rightWing = rw;
+      break;
+    }
+
+    case 'champion':
+    case 'king':
+    case 'king_fire':
+    case 'king_ice':
+    case 'king_lightning':
+    case 'omniking': {
+      const isOmni = kind === 'omniking';
+      const isKing = kind !== 'champion';
+      const armor =
+        kind === 'king_fire'
+          ? 0x7c251d
+          : kind === 'king_ice'
+            ? 0x4f7694
+            : kind === 'king_lightning'
+              ? 0x483f78
+              : isOmni
+                ? 0x1d1924
+                : isKing
+                  ? PALETTE.kingGold
+                  : PALETTE.championArmor;
+      const trim =
+        kind === 'king_fire'
+          ? 0xff7b29
+          : kind === 'king_ice'
+            ? 0x7ce8ff
+            : kind === 'king_lightning'
+              ? 0xc68aff
+              : isOmni
+                ? 0xf2c14e
+                : isKing
+                  ? PALETTE.kingCape
+                  : PALETTE.knightTrim;
+      const cape =
+        kind === 'king_fire'
+          ? 0x8f1d14
+          : kind === 'king_ice'
+            ? 0x26445e
+            : kind === 'king_lightning'
+              ? 0x2a1f4d
+              : isOmni
+                ? 0x5c1124
+                : isKing
+                  ? PALETTE.kingCape
+                  : PALETTE.championCape;
+      const crownGlow =
+        kind === 'king_fire'
+          ? 0xff6b24
+          : kind === 'king_ice'
+            ? 0x7beeff
+            : kind === 'king_lightning'
+              ? 0xb78cff
+              : isOmni
+                ? 0xffe484
+                : PALETTE.kingGold;
+
+      if (isKing) {
+        const kingAura = new THREE.Mesh(
+          new THREE.RingGeometry(0.62, 0.82, 24),
+          new THREE.MeshBasicMaterial({
+            color: crownGlow,
+            transparent: true,
+            opacity: isOmni ? 0.65 : 0.45,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        kingAura.rotation.x = -Math.PI / 2;
+        kingAura.position.y = 0.03;
+        root.add(kingAura);
+      }
+
+      addBox(leftLeg, 0.2, 0.4, 0.22, -0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
+      addBox(rightLeg, 0.2, 0.4, 0.22, 0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.6, 0.64, 0.42, 0, 0.7, 0, armor, hitCollector);
+      addBox(body, 0.24, 0.24, 0.34, -0.4, 0.94, 0, trim, hitCollector);
+      addBox(body, 0.24, 0.24, 0.34, 0.4, 0.94, 0, trim, hitCollector);
+      // Flowing royal cape
+      addBox(body, 0.56, 0.86, 0.1, 0, 0.62, -0.26, cape, hitCollector);
+      // Helm + Elemental Crown
+      addBox(body, 0.36, 0.36, 0.36, 0, 1.2, 0, armor, hitCollector);
+      addBox(body, 0.42, 0.12, 0.42, 0, 1.42, 0, crownGlow, undefined, crownGlow, 1.3);
+      if (isKing) {
+        addBox(body, 0.1, 0.18, 0.1, -0.14, 1.54, 0.14, crownGlow, undefined, crownGlow, 1.6);
+        addBox(body, 0.1, 0.24, 0.1, 0, 1.58, 0.14, crownGlow, undefined, crownGlow, 1.8);
+        addBox(body, 0.1, 0.18, 0.1, 0.14, 1.54, 0.14, crownGlow, undefined, crownGlow, 1.6);
+      }
+      if (isOmni) {
+        // Floating tri-elemental crystals (Fire + Ice + Lightning) around the Omniking's shoulders/crown!
+        addBox(body, 0.18, 0.24, 0.18, -0.64, 1.48, 0.05, 0xff6b24, undefined, 0xff6b24, 2.5);
+        addBox(body, 0.18, 0.24, 0.18, 0.64, 1.48, 0.05, 0x7beeff, undefined, 0x7beeff, 2.5);
+        addBox(body, 0.2, 0.28, 0.2, 0, 1.92, -0.05, 0xc68aff, undefined, 0xc68aff, 2.6);
+      }
+      // Greatsword (elementally infused for Kings & Omniking)
+      weaponPivot.position.set(0.42, 0.78, 0.12);
+      addBox(
+        weaponPivot,
+        0.13,
+        isOmni ? 1.5 : 1.28,
+        0.16,
+        0,
+        0.52,
+        0.22,
+        isKing ? crownGlow : PALETTE.steelBright,
+        isKing ? undefined : hitCollector,
+        isKing ? crownGlow : 0x000000,
+        isKing ? 1.3 : 0
+      );
+      addBox(weaponPivot, 0.4, 0.1, 0.14, 0, -0.04, 0.22, PALETTE.kingGold, hitCollector);
+      break;
+    }
+  }
+
+  root.scale.setScalar(scale);
+
+  const isFriendly =
+    kind === 'necromancer' ||
+    kind === 'skeleton' ||
+    kind === 'golem_clay' ||
+    kind === 'golem_stone' ||
+    kind === 'golem_blood';
+
+  let hpBarBg: THREE.Mesh | undefined;
+  let hpBarFill: THREE.Mesh | undefined;
+
+  if (
+    kind !== 'necromancer' &&
+    kind !== 'champion' &&
+    kind !== 'king' &&
+    kind !== 'king_fire' &&
+    kind !== 'king_ice' &&
+    kind !== 'king_lightning' &&
+    kind !== 'omniking' &&
+    kind !== 'dragon_fire' &&
+    kind !== 'dragon_ice' &&
+    kind !== 'dragon_lightning'
+  ) {
+    const bar = attachMiniHpBar(root, 1.65, 0.9, isFriendly);
+    hpBarBg = bar.hpBarBg;
+    hpBarFill = bar.hpBarFill;
+  }
+
+  return {
+    root,
+    body,
+    weaponPivot,
+    leftLeg,
+    rightLeg,
+    leftWing,
+    rightWing,
+    hpBarBg,
+    hpBarFill,
+    hitFlashMeshes: hitCollector.meshes,
+    originalColors: hitCollector.colors,
+  };
+}
+
+/**
+ * Builds a fallen corpse marker with necrotic rising progress ring.
+ */
+export function buildCorpseMesh(): { mesh: THREE.Group; ringMesh: THREE.Mesh } {
+  const mesh = new THREE.Group();
+
+  // Fallen dark body & bone ribs
+  addBox(mesh, 0.56, 0.14, 0.34, 0, 0.08, 0, 0x3b2f2d);
+  addBox(mesh, 0.24, 0.16, 0.24, 0.3, 0.09, 0.04, PALETTE.boneDark);
+  // Dried blood pool
+  const blood = new THREE.Mesh(
+    new THREE.CircleGeometry(0.46, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0x4d1014,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    })
+  );
+  blood.rotation.x = -Math.PI / 2;
+  blood.position.y = 0.025;
+  mesh.add(blood);
+
+  // Glowing green rising ring
+  const ringMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.48, 0.62, 20),
+    new THREE.MeshBasicMaterial({
+      color: PALETTE.necroGlow,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  ringMesh.rotation.x = -Math.PI / 2;
+  ringMesh.position.y = 0.04;
+  mesh.add(ringMesh);
+
+  return { mesh, ringMesh };
+}
+
+function buildGothicHouse(seed: number): THREE.Group {
+  const house = new THREE.Group();
+  const w = 3.2 + (seed % 3) * 0.7;
+  const h = 2.6 + (seed % 2) * 0.8;
+  const d = 2.8 + ((seed + 1) % 2) * 0.6;
+  const roofCol = seed % 2 === 0 ? PALETTE.roofSlate : PALETTE.roofRed;
+
+  // Stone foundation & plaster walls
+  addBox(house, w + 0.25, 0.6, d + 0.25, 0, 0.3, 0, PALETTE.stoneDark);
+  addBox(house, w, h, d, 0, 0.6 + h / 2, 0, PALETTE.plasterMuted);
+  // Timber beams
+  addBox(house, 0.18, h, d + 0.08, -w / 2 + 0.1, 0.6 + h / 2, 0, PALETTE.woodDark);
+  addBox(house, 0.18, h, d + 0.08, w / 2 - 0.1, 0.6 + h / 2, 0, PALETTE.woodDark);
+  addBox(house, w + 0.08, 0.18, d + 0.08, 0, 0.6 + h * 0.55, 0, PALETTE.woodDark);
+  // Stepped voxel pitched roof
+  addBox(house, w + 0.5, 0.45, d + 0.5, 0, 0.6 + h + 0.22, 0, roofCol);
+  addBox(house, w * 0.78, 0.45, d + 0.45, 0, 0.6 + h + 0.66, 0, roofCol);
+  addBox(house, w * 0.45, 0.45, d + 0.4, 0, 0.6 + h + 1.1, 0, roofCol);
+  // Chimney
+  addBox(house, 0.55, 1.4, 0.55, w * 0.28, 0.6 + h + 1.2, -d * 0.2, PALETTE.stoneLight);
+  // Warm candlelit windows facing arena
+  addBox(house, 0.48, 0.58, 0.1, -w * 0.22, 0.6 + h * 0.52, d / 2 + 0.04, PALETTE.windowWarm, undefined, PALETTE.windowWarm, 1.1);
+  addBox(house, 0.48, 0.58, 0.1, w * 0.22, 0.6 + h * 0.52, d / 2 + 0.04, PALETTE.windowWarm, undefined, PALETTE.windowWarm, 1.1);
+  // Wooden door
+  addBox(house, 0.68, 1.25, 0.12, 0, 0.95, d / 2 + 0.04, PALETTE.woodDark);
+  return house;
+}
+
+function buildWatchtower(seed: number): THREE.Group {
+  const tower = new THREE.Group();
+  const h = 5.4 + (seed % 2) * 1.4;
+  addBox(tower, 2.8, 0.8, 2.8, 0, 0.4, 0, PALETTE.stoneDark);
+  addBox(tower, 2.3, h, 2.3, 0, 0.8 + h / 2, 0, PALETTE.stoneLight);
+  // Top battlements platform
+  addBox(tower, 2.8, 0.45, 2.8, 0, 0.8 + h + 0.2, 0, PALETTE.stoneDark);
+  // Corner merlons (crenelations)
+  const topY = 0.8 + h + 0.68;
+  for (const sx of [-1.1, 1.1]) {
+    for (const sz of [-1.1, 1.1]) {
+      addBox(tower, 0.52, 0.58, 0.52, sx, topY, sz, PALETTE.stoneLight);
+    }
+  }
+  // Arrow slit & royal crimson banner
+  addBox(tower, 0.18, 0.85, 0.1, 0, 0.8 + h * 0.68, 1.16, 0x100e14);
+  addBox(tower, 0.72, 1.55, 0.08, 0, 0.8 + h * 0.45, 1.2, PALETTE.championCape);
+  return tower;
+}
+
+function buildMausoleum(): THREE.Group {
+  const crypt = new THREE.Group();
+  addBox(crypt, 3.6, 0.4, 3.8, 0, 0.2, 0, PALETTE.stoneDark);
+  addBox(crypt, 3.0, 2.5, 3.2, 0, 1.65, 0, PALETTE.stoneLight);
+  addBox(crypt, 3.4, 0.35, 3.6, 0, 3.05, 0, PALETTE.stoneDark);
+  addBox(crypt, 2.3, 0.5, 2.6, 0, 3.45, 0, PALETTE.stoneLight);
+  // Dark recessed doorway with faint necrotic glow
+  addBox(crypt, 1.05, 1.7, 0.2, 0, 1.25, 1.56, 0x0c1410);
+  addBox(crypt, 0.45, 0.9, 0.08, 0, 1.1, 1.66, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 0.85);
+  // Flanking pillars
+  addBox(crypt, 0.36, 2.4, 0.36, -1.15, 1.6, 1.62, PALETTE.stoneDark);
+  addBox(crypt, 0.36, 2.4, 0.36, 1.15, 1.6, 1.62, PALETTE.stoneDark);
+  return crypt;
+}
+
+function buildRuinedArchway(): THREE.Group {
+  const arch = new THREE.Group();
+  addBox(arch, 0.8, 3.0, 0.8, -1.5, 1.5, 0, PALETTE.stoneLight);
+  addBox(arch, 0.8, 3.0, 0.8, 1.5, 1.5, 0, PALETTE.stoneLight);
+  addBox(arch, 4.0, 0.65, 0.85, 0, 3.2, 0, PALETTE.stoneDark);
+  addBox(arch, 1.2, 0.45, 0.7, -1.1, 3.75, 0, PALETTE.stoneLight);
+  return arch;
+}
+
+/**
+ * Builds two rich rings of modular dark-fantasy structures & props outside the arena circle.
+ */
+export function buildEnvironmentProps(arenaRadius: number): {
+  group: THREE.Group;
+  braziers: THREE.PointLight[];
+} {
+  const group = new THREE.Group();
+  const braziers: THREE.PointLight[] = [];
+
+  // Ring 1: Immediate perimeter (braziers, ruined walls, iron fence sections, trees, gravestones)
+  const innerCount = 44;
+  for (let i = 0; i < innerCount; i++) {
+    const angle = (i / innerCount) * Math.PI * 2;
+    const r = arenaRadius + 1.8 + (i % 3) * 0.95;
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+
+    if (i % 5 === 0) {
+      // Gothic stone pillar + flickering fire brazier
+      const pillar = new THREE.Group();
+      pillar.position.set(x, 0, z);
+      addBox(pillar, 1.15, 0.5, 1.15, 0, 0.25, 0, PALETTE.stoneDark);
+      addBox(pillar, 0.8, 2.3, 0.8, 0, 1.55, 0, PALETTE.stoneLight);
+      addBox(pillar, 1.05, 0.28, 1.05, 0, 2.8, 0, PALETTE.ironDark);
+      addBox(pillar, 0.5, 0.44, 0.5, 0, 3.1, 0, 0xe86c2c, undefined, 0xe86c2c, 2.6);
+      const light = new THREE.PointLight(0xe87d3a, 18, 18, 1.7);
+      light.position.set(0, 3.5, 0);
+      pillar.add(light);
+      braziers.push(light);
+      group.add(pillar);
+    } else if (i % 4 === 1) {
+      // Leafless gnarled dark tree
+      const tree = new THREE.Group();
+      tree.position.set(x, 0, z);
+      tree.rotation.y = i * 1.3;
+      addBox(tree, 0.6, 2.7, 0.6, 0, 1.35, 0, PALETTE.woodDark);
+      addBox(tree, 1.7, 0.3, 0.3, 0.55, 2.45, 0, PALETTE.woodDark);
+      addBox(tree, 0.3, 0.3, 1.5, -0.35, 2.8, 0.4, PALETTE.woodDark);
+      addBox(tree, 1.2, 0.25, 0.25, -0.55, 2.0, -0.1, PALETTE.woodDark);
+      group.add(tree);
+    } else if (i % 4 === 2) {
+      // Crumbled stone wall + iron cemetery fence
+      const wall = new THREE.Group();
+      wall.position.set(x, 0, z);
+      wall.lookAt(0, 0, 0);
+      addBox(wall, 3.0, 1.15, 0.55, 0, 0.58, 0, PALETTE.stoneDark);
+      for (let p = -1.1; p <= 1.1; p += 0.55) {
+        addBox(wall, 0.08, 1.05, 0.08, p, 1.65, 0, PALETTE.ironDark);
+      }
+      addBox(wall, 2.6, 0.08, 0.1, 0, 1.9, 0, PALETTE.ironDark);
+      group.add(wall);
+    } else {
+      // Cluster of weathered gravestones
+      const grave = new THREE.Group();
+      grave.position.set(x, 0, z);
+      grave.rotation.y = angle + Math.PI / 2;
+      addBox(grave, 0.85, 1.2, 0.26, 0, 0.6, 0, PALETTE.stoneLight);
+      addBox(grave, 0.56, 0.26, 0.26, 0, 1.32, 0, PALETTE.stoneLight);
+      addBox(grave, 0.5, 0.72, 0.2, 1.05, 0.36, 0.2, PALETTE.stoneDark);
+      group.add(grave);
+    }
+  }
+
+  // Ring 2: Outer dark-fantasy town skyline (cottages, watchtowers, crypt mausoleums, gothic arches!)
+  const outerCount = 28;
+  for (let i = 0; i < outerCount; i++) {
+    const angle = (i / outerCount) * Math.PI * 2 + 0.11;
+    const r = arenaRadius + 7.5 + (i % 3) * 3.4;
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+
+    let structure: THREE.Group;
+    if (i % 7 === 0) {
+      structure = buildWatchtower(i);
+    } else if (i % 5 === 2) {
+      structure = buildMausoleum();
+    } else if (i % 4 === 3) {
+      structure = buildRuinedArchway();
+    } else {
+      structure = buildGothicHouse(i);
+    }
+
+    structure.position.set(x, 0, z);
+    structure.lookAt(0, 0, 0);
+    // Slight organic angle jitter so the village feels handcrafted
+    structure.rotation.y += ((i % 3) - 1) * 0.18;
+    group.add(structure);
+  }
+
+  // Scattered low cracked flagstones inside the arena for spatial ground reference
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + 0.2;
+    const r = arenaRadius * (0.45 + (i % 4) * 0.12);
+    const slab = new THREE.Mesh(
+      unitBoxGeo,
+      makeMat(i % 2 === 0 ? 0x26242a : 0x211f24)
+    );
+    slab.scale.set(1.8 + (i % 2) * 0.8, 0.06, 1.4 + ((i + 1) % 2) * 0.6);
+    slab.position.set(Math.cos(a) * r, 0.02, Math.sin(a) * r);
+    slab.rotation.y = (i * 0.7) % Math.PI;
+    slab.receiveShadow = true;
+    group.add(slab);
+  }
+
+  return { group, braziers };
+}
