@@ -1,4 +1,5 @@
 import type { ArenaScene } from '../scene/arenaScene';
+import { sound } from '../sim/audio';
 
 export interface InputSnapshot {
   moveX: number;
@@ -6,6 +7,7 @@ export interface InputSnapshot {
   aimX: number;
   aimZ: number;
   castPrimary: boolean;
+  teleportPressed: boolean;
   boneShieldPressed: boolean;
   corpseExplosionPressed: boolean;
   recallHordePressed: boolean;
@@ -13,6 +15,7 @@ export interface InputSnapshot {
   directSpellIndex: number | null; // 0..3
   toggleStancePressed: boolean;
   toggleDebugPressed: boolean;
+  skipCutscenePressed: boolean;
   gamepadConnected: boolean;
   gamepadName: string;
   usingGamepad: boolean;
@@ -22,6 +25,7 @@ export interface MenuGamepadEvent {
   navDelta: number; // -1 prev, +1 next
   confirm: boolean;
   cancel: boolean;
+  pauseToggle: boolean;
   connected: boolean;
   gamepadName: string;
 }
@@ -30,9 +34,9 @@ const SQRT2_INV = Math.SQRT1_2;
 
 /**
  * Unified Web Gamepad API (Primary) + Keyboard/Mouse fallback.
- * - Clears keys on blur/visibility/overlay transitions so movement never sticks.
- * - Scans ALL gamepad slots (handles virtual HID devices occupying index 0 on Windows).
- * - Polls gamepads on menus as well as during combat.
+ * - Right Click (RMB) & Right Bumper (RB): Teleport
+ * - Middle Mouse Button (MMB), Shift & Left Trigger (LT): Bone Shield
+ * - Escape & Gamepad Start: Pause Menu with Run Progress Map
  */
 export class InputManager {
   private readonly keys = new Set<string>();
@@ -42,13 +46,18 @@ export class InputManager {
   private mouseMovedRecently = false;
 
   // One-shot queued triggers
+  private teleportQueued = false;
   private shieldQueued = false;
   private explosionQueued = false;
   private recallQueued = false;
   private stanceQueued = false;
   private debugQueued = false;
+  private skipQueued = false;
   private cycleDelta = 0;
   private directSpellIndex: number | null = null;
+
+  // External pause callback (Escape / Start)
+  public onPauseToggle: (() => void) | null = null;
 
   // Gamepad state & edge-detection
   private activePadIndex: number | null = null;
@@ -68,7 +77,11 @@ export class InputManager {
     });
     window.addEventListener('mousemove', this.onMouseMove);
     canvas.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mousedown', this.onWindowMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    canvas.addEventListener('auxclick', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       this.mouseLeftDown = false;
@@ -92,18 +105,16 @@ export class InputManager {
     });
   }
 
-  /**
-   * Immediately clears all held keys, mouse buttons, and queued actions.
-   * Prevents stuck movement on window blur, Alt+Tab, or menu transitions.
-   */
   public resetAll = (): void => {
     this.keys.clear();
     this.mouseLeftDown = false;
+    this.teleportQueued = false;
     this.shieldQueued = false;
     this.explosionQueued = false;
     this.recallQueued = false;
     this.stanceQueued = false;
     this.debugQueued = false;
+    this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
   };
@@ -136,10 +147,6 @@ export class InputManager {
     return false;
   }
 
-  /**
-   * Scans ALL connected gamepads across all indices.
-   * Locks onto whichever pad actually receives input (fixes Windows virtual HID slot-0 collisions).
-   */
   public scanGamepads(): Gamepad | null {
     const pads = this.getValidGamepads();
     if (pads.length === 0) {
@@ -149,7 +156,6 @@ export class InputManager {
       return null;
     }
 
-    // 1. If any pad has active button/stick input right now, immediately switch to it
     const activeNow = pads.find((p) => this.hasActivePadInput(p));
     if (activeNow) {
       if (this.activePadIndex !== activeNow.index) {
@@ -161,7 +167,6 @@ export class InputManager {
       return activeNow;
     }
 
-    // 2. Keep previously locked active pad if still connected
     if (this.activePadIndex !== null) {
       const current = pads.find((p) => p.index === this.activePadIndex);
       if (current) {
@@ -171,7 +176,6 @@ export class InputManager {
       }
     }
 
-    // 3. Otherwise prefer a 'standard' mapped controller with >= 12 buttons & >= 4 axes
     const preferred =
       pads.find((p) => p.mapping === 'standard' && p.buttons.length >= 12 && p.axes.length >= 4) ??
       pads.find((p) => p.buttons.length >= 8) ??
@@ -196,9 +200,17 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    sound.unlockAndStartMusic();
     const code = e.code;
 
-    // If user holds Meta/Alt (e.g. Alt+Tab or Win shortcut), clear movement so keys can't stick
+    if (code === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat && this.onPauseToggle) {
+        this.onPauseToggle();
+      }
+      return;
+    }
+
     if (code === 'MetaLeft' || code === 'MetaRight' || code === 'AltLeft' || code === 'AltRight') {
       this.keys.clear();
       return;
@@ -214,6 +226,7 @@ export class InputManager {
 
     if (wasDown) return;
 
+    if (code === 'Space' || code === 'Enter') this.skipQueued = true;
     if (code === 'ShiftLeft' || code === 'ShiftRight') this.shieldQueued = true;
     if (code === 'Space') this.explosionQueued = true;
     if (code === 'KeyR') this.recallQueued = true;
@@ -235,18 +248,32 @@ export class InputManager {
     const moved = Math.hypot(e.clientX - this.mouseClientX, e.clientY - this.mouseClientY);
     this.mouseClientX = e.clientX;
     this.mouseClientY = e.clientY;
-    // Ignore tiny <8px jitter so desk vibration doesn't steal aiming away from a gamepad
     if (moved > 8) {
       this.mouseMovedRecently = true;
       this.usingGamepad = false;
     }
   };
 
+  private onWindowMouseDown = (): void => {
+    sound.unlockAndStartMusic();
+  };
+
   private onMouseDown = (e: MouseEvent): void => {
+    sound.unlockAndStartMusic();
     this.usingGamepad = false;
     this.mouseMovedRecently = true;
-    if (e.button === 0) this.mouseLeftDown = true;
-    if (e.button === 2) this.shieldQueued = true;
+    if (e.button === 0) {
+      this.mouseLeftDown = true;
+      this.skipQueued = true;
+    } else if (e.button === 1) {
+      // Middle Mouse Button -> Bone Shield!
+      e.preventDefault();
+      this.shieldQueued = true;
+    } else if (e.button === 2) {
+      // Right Click -> Teleport!
+      e.preventDefault();
+      this.teleportQueued = true;
+    }
   };
 
   private onMouseUp = (e: MouseEvent): void => {
@@ -259,9 +286,6 @@ export class InputManager {
     }
   };
 
-  /**
-   * Rotates screen-space (right, down) input into isometric world (x, z) axes.
-   */
   private screenVecToIsoWorld(sx: number, sy: number): { x: number; z: number } {
     return {
       x: (sx + sy) * SQRT2_INV,
@@ -273,14 +297,17 @@ export class InputManager {
     return pad.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.25)));
   }
 
-  /**
-   * Polls gamepad even while paused on menus (Title, World Map, Rewards)
-   * so controllers connect immediately and can navigate & confirm menu options.
-   */
   public pollMenuGamepad(): MenuGamepadEvent {
     const pad = this.scanGamepads();
     if (!pad) {
-      return { navDelta: 0, confirm: false, cancel: false, connected: false, gamepadName: '' };
+      return {
+        navDelta: 0,
+        confirm: false,
+        cancel: false,
+        pauseToggle: false,
+        connected: false,
+        gamepadName: '',
+      };
     }
 
     const cur = this.readPadButtons(pad);
@@ -292,17 +319,18 @@ export class InputManager {
 
     const lx = pad.axes[0] ?? 0;
     const ly = pad.axes[1] ?? 0;
-    const stickDir =
-      lx > 0.55 || ly > 0.55 ? 1 : lx < -0.55 || ly < -0.55 ? -1 : 0;
+    const stickDir = lx > 0.55 || ly > 0.55 ? 1 : lx < -0.55 || ly < -0.55 ? -1 : 0;
     if (stickDir !== 0 && this.prevStickNav === 0) {
       navDelta = stickDir;
     }
     this.prevStickNav = stickDir;
 
-    const confirm = justPressed(0) || justPressed(9); // A or Start
+    const confirm = justPressed(0); // A
     const cancel = justPressed(1); // B
+    const pauseToggle = justPressed(9); // Start
 
-    if (navDelta !== 0 || confirm || cancel) {
+    if (navDelta !== 0 || confirm || cancel || pauseToggle) {
+      sound.unlockAndStartMusic();
       this.usingGamepad = true;
       this.mouseMovedRecently = false;
     }
@@ -312,13 +340,13 @@ export class InputManager {
       navDelta,
       confirm,
       cancel,
+      pauseToggle,
       connected: true,
       gamepadName: this.gamepadName,
     };
   }
 
   public poll(playerX: number, playerZ: number): InputSnapshot {
-    // Keyboard movement in screen axes (sx: right+, sy: down+)
     let kRight = 0;
     let kDown = 0;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kRight += 1;
@@ -329,6 +357,7 @@ export class InputManager {
     let screenMoveX = kRight;
     let screenMoveY = kDown;
     let castPrimary = this.mouseLeftDown;
+    let teleportPressed = this.teleportQueued;
     let boneShieldPressed = this.shieldQueued;
     let corpseExplosionPressed = this.explosionQueued;
     let recallHordePressed = this.recallQueued;
@@ -336,17 +365,19 @@ export class InputManager {
     let cycleSpellDelta = this.cycleDelta;
     const directSpellIndex = this.directSpellIndex;
     const toggleDebugPressed = this.debugQueued;
+    let skipCutscenePressed = this.skipQueued;
 
     // Reset one-shots
+    this.teleportQueued = false;
     this.shieldQueued = false;
     this.explosionQueued = false;
     this.recallQueued = false;
     this.stanceQueued = false;
     this.debugQueued = false;
+    this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
 
-    // Poll Web Gamepad API across all slots
     const pad = this.scanGamepads();
     if (pad) {
       const lx = pad.axes[0] ?? 0;
@@ -359,7 +390,6 @@ export class InputManager {
         this.usingGamepad = true;
       }
 
-      // Support standard right stick (axes 2,3) and non-standard fallback (axes 2,5 / 3,4)
       const rx = pad.axes[2] ?? 0;
       const ry = pad.axes[3] ?? 0;
       const rMag = Math.hypot(rx, ry);
@@ -370,8 +400,11 @@ export class InputManager {
         this.stickAimOffset.z = isoAim.z * dist;
         this.usingGamepad = true;
         this.mouseMovedRecently = false;
-      } else if (this.usingGamepad && lMag > 0.35 && Math.hypot(this.stickAimOffset.x, this.stickAimOffset.z) < 0.5) {
-        // Fallback: if stickAimOffset was somehow zero, aim in movement direction
+      } else if (
+        this.usingGamepad &&
+        lMag > 0.35 &&
+        Math.hypot(this.stickAimOffset.x, this.stickAimOffset.z) < 0.5
+      ) {
         const isoMove = this.screenVecToIsoWorld(lx / lMag, ly / lMag);
         this.stickAimOffset.x = isoMove.x * 5.5;
         this.stickAimOffset.z = isoMove.z * 5.5;
@@ -380,7 +413,6 @@ export class InputManager {
       const cur = this.readPadButtons(pad);
       const justPressed = (idx: number): boolean => Boolean(cur[idx] && !this.prevButtons[idx]);
 
-      // RT (button 7) or fallback axis 5 > 0.3 for non-standard mappings
       const rtAxis = pad.mapping !== 'standard' && pad.axes.length >= 6 && pad.axes[5] > 0.3;
       const ltAxis = pad.mapping !== 'standard' && pad.axes.length >= 5 && pad.axes[4] > 0.3;
 
@@ -389,38 +421,50 @@ export class InputManager {
         this.usingGamepad = true;
         this.mouseMovedRecently = false;
       }
+      // LT (6): Bone Shield
       if (justPressed(6) || (ltAxis && !this.prevButtons[6])) {
         boneShieldPressed = true;
         this.usingGamepad = true;
       }
-      if (justPressed(4)) {
-        cycleSpellDelta -= 1;
+      // RB (5): Teleport!
+      if (justPressed(5)) {
+        teleportPressed = true;
         this.usingGamepad = true;
       }
-      if (justPressed(5)) {
+      // LB (4): Cycle Spells forward; Y (3): Cycle Spells backward
+      if (justPressed(4)) {
         cycleSpellDelta += 1;
         this.usingGamepad = true;
       }
-      if (justPressed(0) || justPressed(2)) {
-        // A or X: Corpse Explosion
-        corpseExplosionPressed = true;
+      if (justPressed(3)) {
+        cycleSpellDelta -= 1;
         this.usingGamepad = true;
       }
+      // A (0) or X (2): Corpse Explosion (+ skip cutscene)
+      if (justPressed(0) || justPressed(2)) {
+        corpseExplosionPressed = true;
+        skipCutscenePressed = true;
+        this.usingGamepad = true;
+      }
+      // B (1): Recall Horde
       if (justPressed(1)) {
-        // B: Recall Horde
         recallHordePressed = true;
         this.usingGamepad = true;
       }
-      if (justPressed(12) || justPressed(13) || justPressed(14) || justPressed(15) || justPressed(3)) {
-        // D-Pad or Y: Toggle Horde Stance
+      // D-Pad (12..15): Toggle Horde Stance
+      if (justPressed(12) || justPressed(13) || justPressed(14) || justPressed(15)) {
         toggleStancePressed = true;
         this.usingGamepad = true;
       }
-
-      this.prevButtons = cur;
+      // Start (9): Pause Menu
+      if (justPressed(9) && this.onPauseToggle) {
+        this.prevButtons = cur;
+        this.onPauseToggle();
+      } else {
+        this.prevButtons = cur;
+      }
     }
 
-    // Normalize screen movement vector & map to isometric XZ
     const moveLen = Math.hypot(screenMoveX, screenMoveY);
     let moveX = 0;
     let moveZ = 0;
@@ -434,7 +478,6 @@ export class InputManager {
       moveZ = iso.z;
     }
 
-    // Determine ground aim point
     let aimX = playerX + this.stickAimOffset.x;
     let aimZ = playerZ + this.stickAimOffset.z;
     if (!this.usingGamepad || this.mouseMovedRecently) {
@@ -451,6 +494,7 @@ export class InputManager {
       aimX,
       aimZ,
       castPrimary,
+      teleportPressed,
       boneShieldPressed,
       corpseExplosionPressed,
       recallHordePressed,
@@ -458,6 +502,7 @@ export class InputManager {
       directSpellIndex,
       toggleStancePressed,
       toggleDebugPressed,
+      skipCutscenePressed,
       gamepadConnected: this.gamepadConnected,
       gamepadName: this.gamepadName,
       usingGamepad: this.usingGamepad,

@@ -24,21 +24,43 @@ const inputManager = new InputManager(arenaScene, canvas);
 
 let campaignState: CampaignState = createInitialCampaignState('campaign');
 
+function togglePauseMenu(): void {
+  if (!engine.running) return;
+
+  if (overlays.isPauseOpen) {
+    // Resume battle
+    inputManager.resetAll();
+    overlays.hide();
+    engine.paused = false;
+    return;
+  }
+
+  // Only open pause menu during active gameplay (not while on Title / Map / Reward modals)
+  if (!overlays.isOpen && !engine.paused) {
+    inputManager.resetAll();
+    engine.paused = true;
+    overlays.showPauseMenu(campaignState, engine.activeNode, sound.musicMuted, sound.muted);
+  }
+}
+
+inputManager.onPauseToggle = togglePauseMenu;
+
 const hud = new HudView(hudRoot, {
   onSelectSpell: (spell) => engine.setActiveSpell(spell),
   onToggleDebug: () => engine.toggleDebug(),
   onToggleMute: () => {
     sound.toggleMute();
   },
-  onOpenMenu: () => {
-    inputManager.resetAll();
-    engine.startBackgroundShowcase();
-    overlays.showTitle();
+  onToggleMusic: () => {
+    sound.unlockAndStartMusic();
+    sound.toggleMusic();
   },
+  onPause: () => togglePauseMenu(),
   onScanGamepad: () => {
     inputManager.scanGamepads();
     hud.showBanner(inputManager.getDiagnosticsMessage(), 3400);
   },
+  onSkipCutscene: () => engine.skipCutscene(),
 });
 
 const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
@@ -46,6 +68,7 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   onNodeVictory: (node) => handleNodeVictory(node),
   onDefeat: (reason) => {
     inputManager.resetAll();
+    sound.setMusicMood('title');
     overlays.showDefeat(reason, campaignState);
   },
 });
@@ -53,17 +76,21 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
 const overlays = new OverlayManager(overlayRoot, {
   onStartCampaign: (difficulty) => {
     inputManager.resetAll();
+    sound.unlockAndStartMusic();
+    sound.setMusicMood('title');
     campaignState = createInitialCampaignState('campaign', difficulty);
     overlays.showWorldMap(campaignState);
   },
   onStartSkirmish: () => {
     inputManager.resetAll();
+    sound.unlockAndStartMusic();
     campaignState = createInitialCampaignState('skirmish');
     overlays.hide();
     engine.startBattle(campaignState, null);
   },
   onSelectNode: (node) => {
     inputManager.resetAll();
+    sound.unlockAndStartMusic();
     if (node.tier > 0) {
       const travelGold = campaignState.difficulty === 'easy' ? 5 : 8;
       campaignState.royalGold = Math.min(95, campaignState.royalGold + travelGold);
@@ -84,14 +111,20 @@ const overlays = new OverlayManager(overlayRoot, {
       Math.max(campaignState.startingSkeletons, Math.ceil(campaignState.skeletonCap * 0.65))
     );
     if (isKingReward) {
-      // After slaying a King and picking a Crown Boon, open the Inter-Region Atlas!
       overlays.showRegionMap(campaignState);
     } else {
       overlays.showWorldMap(campaignState);
     }
   },
+  onResumePause: () => togglePauseMenu(),
+  onToggleMusic: () => {
+    sound.unlockAndStartMusic();
+    return sound.toggleMusic();
+  },
+  onToggleMute: () => sound.toggleMute(),
   onReturnTitle: () => {
     inputManager.resetAll();
+    sound.setMusicMood('title');
     engine.startBackgroundShowcase();
     overlays.showTitle();
   },
@@ -118,7 +151,6 @@ function handleNodeVictory(node: CampaignNode | null): void {
       );
     }
 
-    // Level 20 Omniking defeated -> Absolute Victory!
     if (
       node.kingElement === 'omni' ||
       campaignState.realmLevel >= campaignState.maxRealmLevels
@@ -127,7 +159,6 @@ function handleNodeVictory(node: CampaignNode | null): void {
       return;
     }
 
-    // Slain Elemental King (Levels 1..19) -> Pick Sovereign Crown Boon, then travel via Atlas of Realms!
     const kingRewards = buildKingSlayRewards(campaignState);
     overlays.showRewards(node, kingRewards, true);
     return;

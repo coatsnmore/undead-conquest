@@ -20,7 +20,7 @@ import {
   type Unit,
   type UnitKind,
 } from '../types';
-import type { HudSnapshot } from '../ui/hud';
+import type { CutsceneBannerState, HudSnapshot } from '../ui/hud';
 
 interface Projectile {
   x: number;
@@ -137,9 +137,25 @@ export class GameEngine {
   private shieldActiveTimer = 0;
   private shieldHp = 0;
   private shieldCooldown = 0;
+  private teleportCooldown = 0;
+  private teleportInvulnTimer = 0;
   private explosionCooldown = 0;
   private recallTimer = 0;
   private stance: HordeStance = 'aggressive';
+
+  // Cutscene state (Boss Intro & King-Slay Flame Ascension)
+  private cutsceneMode: 'none' | 'boss_intro' | 'ascension' = 'none';
+  private cutsceneTimer = 0;
+  private cutsceneDuration = 3.5;
+  private cutsceneBanner: CutsceneBannerState = {
+    mode: 'none',
+    speaker: '',
+    role: '',
+    quote: '',
+    accentColor: '#f6d48a',
+  };
+  private ascensionFlameTimer = 0;
+  private pendingVictoryNode: CampaignNode | null = null;
 
   // Wave & battle flow
   private battleElapsed = 0;
@@ -192,6 +208,43 @@ export class GameEngine {
     this.arena.debugEnabled = !this.arena.debugEnabled;
     this.arena.debugGroup.visible = this.arena.debugEnabled;
     return this.arena.debugEnabled;
+  }
+
+  public skipCutscene(): void {
+    if (this.cutsceneMode === 'none') return;
+    const elapsed = this.cutsceneDuration - this.cutsceneTimer;
+    if (elapsed < 0.5) return; // Prevent instant accidental skip on frame 0
+    this.finishCutscene();
+  }
+
+  private finishCutscene(): void {
+    const prevMode = this.cutsceneMode;
+    this.cutsceneMode = 'none';
+    this.cutsceneTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'none',
+      speaker: '',
+      role: '',
+      quote: '',
+      accentColor: '#f6d48a',
+    };
+    this.arena.setSpotlight(false);
+    this.arena.setTargetZoom(25.5);
+    this.input.resetAll();
+
+    if (this.player) {
+      this.player.rig.root.position.y = 0;
+    }
+
+    if (prevMode === 'ascension') {
+      const node = this.pendingVictoryNode;
+      this.pendingVictoryNode = null;
+      this.battleEnded = true;
+      this.paused = true;
+      sound.setMusicMood('title');
+      sound.playVictory();
+      this.callbacks.onNodeVictory(node);
+    }
   }
 
   /**
@@ -294,7 +347,16 @@ export class GameEngine {
     this.shieldActiveTimer = 0;
     this.shieldHp = 0;
     this.shieldCooldown = 0;
+    this.teleportCooldown = 0;
+    this.teleportInvulnTimer = 0;
     this.explosionCooldown = 0;
+    this.cutsceneMode = 'none';
+    this.cutsceneTimer = 0;
+    this.pendingVictoryNode = null;
+    this.cutsceneBanner = { mode: 'none', speaker: '', role: '', quote: '', accentColor: '#f6d48a' };
+    this.arena.setSpotlight(false);
+    this.arena.setTargetZoom(25.5);
+    sound.setMusicMood('battle');
 
     // Spawn Necromancer
     this.player = this.spawnUnit('necromancer', 'player', 0, 0);
@@ -366,6 +428,9 @@ export class GameEngine {
     this.titleFireActive = false;
 
     this.arena.shieldGroup.visible = false;
+    this.arena.setSpotlight(false);
+    this.arena.setTargetZoom(25.5);
+    this.cutsceneMode = 'none';
     this.grid.clear();
   }
 
@@ -461,6 +526,117 @@ export class GameEngine {
     this.callbacks.onBanner(`WAVE ${this.waveIndex} / ${this.totalWaves}`);
   }
 
+  private getBossDialogue(kind: UnitKind, bossName: string): {
+    role: string;
+    quote: string;
+    colorHex: number;
+    colorCss: string;
+  } {
+    switch (kind) {
+      case 'dragon_fire':
+        return {
+          role: 'Fire Dragon Boss',
+          quote: `"Kneel before ${bossName}, little bone-mage — your legion shall be cinders before dawn!"`,
+          colorHex: 0xff6b24,
+          colorCss: '#ff8a47',
+        };
+      case 'dragon_ice':
+        return {
+          role: 'Ice Dragon Boss',
+          quote: `"Centuries of frost sleep beneath my wings. Let your dead bones shatter in eternal winter!"`,
+          colorHex: 0x6ec9f0,
+          colorCss: '#7ce8ff',
+        };
+      case 'dragon_lightning':
+        return {
+          role: 'Storm Dragon Boss',
+          quote: `"The sky obeys my voice, necromancer! Come taste the wrath of a thousand storms!"`,
+          colorHex: 0xc094ff,
+          colorCss: '#cfa6ff',
+        };
+      case 'king_fire':
+        return {
+          role: 'Fire Sovereign',
+          quote: `"My crown was forged in hellfire! I shall burn every last skeleton back into ash!"`,
+          colorHex: 0xff5a24,
+          colorCss: '#ff7b47',
+        };
+      case 'king_ice':
+        return {
+          role: 'Frost Sovereign',
+          quote: `"No grave-born rabble breaches my frozen citadel. Witness the stillness of absolute cold!"`,
+          colorHex: 0x6ec9f0,
+          colorCss: '#7ce8ff',
+        };
+      case 'king_lightning':
+        return {
+          role: 'Storm Sovereign',
+          quote: `"You dare challenge the Storm Throne? My thunder will unmake your dark craft!"`,
+          colorHex: 0xb78cff,
+          colorCss: '#cfa6ff',
+        };
+      case 'omniking':
+        return {
+          role: 'Final Boss · Level 20',
+          quote: `"Twenty realms have burned, yet Fire, Ice, and Storm all bow to ME. Face the Omniking!"`,
+          colorHex: 0xffe07a,
+          colorCss: '#ffe07a',
+        };
+      default:
+        return {
+          role: 'Town Champion',
+          quote: `"This town will not fall to the dead! By steel and oath, ${bossName} ends your march here!"`,
+          colorHex: 0xf2c14e,
+          colorCss: '#f2c14e',
+        };
+    }
+  }
+
+  private startBossIntroCutscene(boss: Unit): void {
+    const info = this.getBossDialogue(boss.kind, boss.bossName ?? 'Champion');
+    this.cutsceneMode = 'boss_intro';
+    this.cutsceneDuration = 3.8;
+    this.cutsceneTimer = this.cutsceneDuration;
+    this.cutsceneBanner = {
+      mode: 'boss_intro',
+      speaker: boss.bossName ?? 'Champion',
+      role: info.role,
+      quote: info.quote,
+      accentColor: info.colorCss,
+    };
+    this.input.resetAll();
+    this.arena.setTargetZoom(13.5);
+    this.arena.setSpotlight(true, boss.x, boss.z, info.colorHex);
+    sound.setMusicMood('boss');
+  }
+
+  private startAscensionCutscene(node: CampaignNode | null): void {
+    this.cutsceneMode = 'ascension';
+    this.cutsceneDuration = 3.4;
+    this.cutsceneTimer = this.cutsceneDuration;
+    this.ascensionFlameTimer = 0;
+    this.pendingVictoryNode = node;
+    this.cutsceneBanner = {
+      mode: 'ascension',
+      speaker: 'Necromancer Ascension',
+      role: node?.kingElement === 'omni' ? 'Eternal Dominion' : 'Sovereign Slain',
+      quote:
+        node?.kingElement === 'omni'
+          ? `"The Omniking's tri-elemental crown ignites within me. All twenty realms belong to the dead!"`
+          : `"The fallen monarch's essence burns within me. Rise, flames of undeath — another realm awaits!"`,
+      accentColor: '#ff9642',
+    };
+    this.input.resetAll();
+    this.arena.addShake(0.55);
+    this.arena.setTargetZoom(14.0);
+    if (this.player) {
+      this.arena.setSpotlight(true, this.player.x, this.player.z, 0xff6b24);
+      this.spawnFirePillarVfx(this.player.x, this.player.z, 2.2, 0xff5a1f, 7.5);
+      this.spawnRingVfx(this.player.x, this.player.z, 6.5, 0xffb830, 0.9);
+    }
+    sound.playAscension();
+  }
+
   private spawnNodeBoss(): void {
     if (!this.activeNode) return;
     this.bossSpawned = true;
@@ -505,15 +681,7 @@ export class GameEngine {
 
     sound.playBossHorn();
     this.arena.addShake(bossKind === 'omniking' ? 0.85 : isDragon ? 0.65 : 0.45);
-    this.callbacks.onBanner(
-      bossKind === 'omniking'
-        ? `FINAL BOSS — ${boss.bossName.toUpperCase()}!`
-        : isKing
-          ? `SIEGE CLIMAX: ${boss.bossName.toUpperCase()}!`
-          : isDragon
-            ? `ANCIENT DRAGON DESCENDS: ${boss.bossName.toUpperCase()}!`
-            : `CHAMPION ARRIVES: ${boss.bossName.toUpperCase()}!`
-    );
+    this.startBossIntroCutscene(boss);
   }
 
   public update(dt: number): void {
@@ -560,6 +728,81 @@ export class GameEngine {
       const pz = Math.sin(this.battleElapsed * 0.22) * 3;
       this.arena.updateCamera(px, pz, clampedDt);
       this.arena.render();
+      return;
+    }
+
+    // Active Cutscene Mode (pauses combat time while zooming camera & playing boss intro or flame ascension!)
+    if (this.cutsceneMode !== 'none') {
+      this.cutsceneTimer -= clampedDt;
+      const elapsed = this.cutsceneDuration - this.cutsceneTimer;
+      const pRef = this.player;
+      const snap = this.input.poll(pRef?.x ?? 0, pRef?.z ?? 0);
+      this.lastGamepadConnected = snap.gamepadConnected;
+
+      if (snap.skipCutscenePressed && elapsed >= 0.55) {
+        this.finishCutscene();
+        this.arena.render();
+        return;
+      }
+
+      if (this.cutsceneMode === 'boss_intro' && this.activeBoss) {
+        const b = this.activeBoss;
+        // Face boss toward player and play subtle menacing idle / wing flap
+        if (pRef) {
+          b.facing = Math.atan2(pRef.x - b.x, pRef.z - b.z);
+          b.rig.body.rotation.y = b.facing;
+        }
+        if (b.rig.leftWing && b.rig.rightWing) {
+          const flap = Math.sin(elapsed * 6.5) * 0.48;
+          b.rig.leftWing.rotation.z = flap;
+          b.rig.rightWing.rotation.z = -flap;
+        }
+        this.arena.setSpotlight(true, b.x, b.z, this.getBossDialogue(b.kind, b.bossName ?? '').colorHex);
+        this.arena.updateCamera(b.x, b.z, clampedDt, 1.1);
+      } else if (this.cutsceneMode === 'ascension' && pRef) {
+        // Necromancer rises up in spiraling flames!
+        const progress = Math.min(1, elapsed / this.cutsceneDuration);
+        const riseY = Math.sin(progress * Math.PI * 0.5) * 3.6;
+        pRef.rig.root.position.set(pRef.x, riseY, pRef.z);
+        pRef.rig.body.rotation.y += clampedDt * 2.4;
+        pRef.rig.weaponPivot.rotation.x = -0.85;
+
+        this.ascensionFlameTimer -= clampedDt;
+        if (this.ascensionFlameTimer <= 0) {
+          this.ascensionFlameTimer = 0.08;
+          const a = elapsed * 6.5;
+          const sr = 1.45;
+          this.spawnBurstParticles(
+            pRef.x + Math.cos(a) * sr,
+            riseY + 0.4,
+            pRef.z + Math.sin(a) * sr,
+            Math.random() > 0.35 ? 0xff6b24 : 0xffe27a,
+            4,
+            3.8
+          );
+          if (Math.random() < 0.28) {
+            this.spawnFirePillarVfx(
+              pRef.x + (Math.random() - 0.5) * 2.2,
+              pRef.z + (Math.random() - 0.5) * 2.2,
+              0.75,
+              Math.random() > 0.5 ? 0xff4d14 : 0xffb830,
+              4.2 + riseY
+            );
+          }
+          if (Math.random() < 0.16) {
+            this.spawnRingVfx(pRef.x, pRef.z, 3.8 + progress * 4.5, 0xff9436, 0.55);
+          }
+        }
+        this.arena.updateCamera(pRef.x, pRef.z, clampedDt, riseY * 0.65);
+      }
+
+      this.updateParticles(clampedDt);
+      this.updateTransients(clampedDt);
+      this.arena.render();
+
+      if (this.cutsceneTimer <= 0) {
+        this.finishCutscene();
+      }
       return;
     }
 
@@ -690,6 +933,8 @@ export class GameEngine {
       for (const id of SPELL_ORDER) {
         if (this.spellCooldowns[id] > 0) this.spellCooldowns[id] = Math.max(0, this.spellCooldowns[id] - clampedDt);
       }
+      if (this.teleportCooldown > 0) this.teleportCooldown = Math.max(0, this.teleportCooldown - clampedDt);
+      if (this.teleportInvulnTimer > 0) this.teleportInvulnTimer = Math.max(0, this.teleportInvulnTimer - clampedDt);
       if (this.shieldCooldown > 0) this.shieldCooldown = Math.max(0, this.shieldCooldown - clampedDt);
       if (this.explosionCooldown > 0) this.explosionCooldown = Math.max(0, this.explosionCooldown - clampedDt);
       if (this.recallTimer > 0) this.recallTimer = Math.max(0, this.recallTimer - clampedDt);
@@ -704,7 +949,17 @@ export class GameEngine {
         this.arena.shieldGroup.visible = false;
       }
 
-      // Cast Bone Shield (LT / RMB / Shift)
+      // Shadow Teleport (RMB / RB)
+      if (snap.teleportPressed && this.teleportCooldown <= 0) {
+        if (this.mana >= 14) {
+          this.performTeleport(player, clampedAimX, clampedAimZ);
+        } else if (this.lowManaToastTimer <= 0) {
+          this.lowManaToastTimer = 0.85;
+          this.spawnFloatText(player.x, 2.2, player.z, 'LOW MANA', '#5aa8ff');
+        }
+      }
+
+      // Cast Bone Shield (MMB / Shift / LT)
       if (snap.boneShieldPressed && this.shieldCooldown <= 0 && this.mana >= 20) {
         this.mana -= 20;
         this.shieldActiveTimer = 4.2;
@@ -819,12 +1074,18 @@ export class GameEngine {
       }
     } else if (this.activeBoss && this.activeBoss.dead && livingEnemies <= 2) {
       // Node conquered!
-      this.battleEnded = true;
-      this.paused = true;
-      this.input.resetAll();
       this.syncPersistentGolems();
-      sound.playVictory();
-      this.callbacks.onNodeVictory(this.activeNode);
+      if (this.activeNode?.type === 'castle') {
+        // Trigger dramatic Necromancer Flame Ascension animation after beating a King!
+        this.startAscensionCutscene(this.activeNode);
+      } else {
+        this.battleEnded = true;
+        this.paused = true;
+        this.input.resetAll();
+        sound.setMusicMood('title');
+        sound.playVictory();
+        this.callbacks.onNodeVictory(this.activeNode);
+      }
     }
   }
 
@@ -847,6 +1108,33 @@ export class GameEngine {
       maxHp: g.maxHp,
       infusion: g.golemInfusion,
     }));
+  }
+
+  private performTeleport(player: Unit, targetX: number, targetZ: number): void {
+    this.mana -= 14;
+    this.teleportCooldown = 2.4;
+    this.teleportInvulnTimer = 0.35;
+
+    // Departure VFX
+    this.spawnRingVfx(player.x, player.z, 1.9, 0x8d5cff, 0.38);
+    this.spawnBurstParticles(player.x, 0.9, player.z, 0x78e08f, 12, 4.5);
+
+    const dx = targetX - player.x;
+    const dz = targetZ - player.z;
+    const dist = Math.hypot(dx, dz);
+    const maxBlink = 11.5;
+    if (dist > 0.25) {
+      const step = Math.min(maxBlink, dist);
+      player.x += (dx / dist) * step;
+      player.z += (dz / dist) * step;
+      this.clampToArena(player);
+    }
+
+    // Arrival VFX
+    this.spawnRingVfx(player.x, player.z, 2.3, 0x78e08f, 0.42);
+    this.spawnBurstParticles(player.x, 0.9, player.z, 0xb084ff, 14, 5.2);
+    this.spawnFloatText(player.x, 2.1, player.z, 'BLINK', '#b994ff');
+    sound.playTeleport();
   }
 
   private tryCastActiveSpell(player: Unit, aimX: number, aimZ: number): void {
@@ -874,7 +1162,7 @@ export class GameEngine {
       const dx = aimX - player.x;
       const dz = aimZ - player.z;
       const baseAngle = Math.atan2(dz, dx);
-      const speed = 24 + (tier - 1) * 2.5;
+      const speed = 18.5 + (tier - 1) * 1.5;
       const bolts = spec.bolts ?? 1;
       const spreadStep = tier === 2 ? 0.13 : 0.11;
       const pierce = tier >= 3 ? 1 : 0;
@@ -1511,6 +1799,7 @@ export class GameEngine {
 
   private damageUnit(target: Unit, rawDamage: number, colorOverride?: string): void {
     if (target.dead || this.battleEnded) return;
+    if (target.kind === 'necromancer' && this.teleportInvulnTimer > 0) return;
 
     // Bone shield absorbs damage for Necromancer
     if (target.kind === 'necromancer' && this.shieldActiveTimer > 0 && this.shieldHp > 0) {
@@ -2285,6 +2574,7 @@ export class GameEngine {
       spellPower: this.campaignState?.spellPower ?? 1,
       activeSpell: this.activeSpell,
       spellCooldowns: { ...this.spellCooldowns },
+      teleportCooldown: this.teleportCooldown,
       shieldCooldown: this.shieldCooldown,
       shieldActiveTimer: this.shieldActiveTimer,
       explosionCooldown: this.explosionCooldown,
@@ -2295,8 +2585,10 @@ export class GameEngine {
       gamepadConnected: this.lastGamepadConnected,
       debugEnabled: this.arena.debugEnabled,
       muted: sound.muted,
+      musicMuted: sound.musicMuted,
       hpRegen: this.campaignState?.hpRegen ?? 0,
       soulSiphonHeal: this.campaignState?.soulSiphonHeal ?? 3,
+      cutscene: this.cutsceneBanner,
     };
   }
 }

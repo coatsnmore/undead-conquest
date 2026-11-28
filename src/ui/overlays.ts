@@ -22,6 +22,9 @@ export interface OverlayCallbacks {
   onSelectNode: (node: CampaignNode) => void;
   onSelectRegion: (region: RegionNode) => void;
   onPickReward: (option: RewardOption, isKingReward: boolean) => void;
+  onResumePause: () => void;
+  onToggleMusic: () => boolean;
+  onToggleMute: () => boolean;
   onReturnTitle: () => void;
 }
 
@@ -40,6 +43,7 @@ function formatNumber(n: number): string {
 
 export class OverlayManager {
   public isOpen = false;
+  public isPauseOpen = false;
   private openedAt = 0;
   private focusIndex = 0;
   private padStatusEl: HTMLElement | null = null;
@@ -53,8 +57,9 @@ export class OverlayManager {
     return performance.now() - this.openedAt >= 350;
   }
 
-  private markOpened(): void {
+  private markOpened(isPause = false): void {
     this.isOpen = true;
+    this.isPauseOpen = isPause;
     this.openedAt = performance.now();
     this.focusIndex = 0;
     this.root.classList.add('active');
@@ -62,6 +67,7 @@ export class OverlayManager {
 
   public hide(): void {
     this.isOpen = false;
+    this.isPauseOpen = false;
     this.padStatusEl = null;
     this.root.innerHTML = '';
     this.root.classList.remove('active');
@@ -99,6 +105,11 @@ export class OverlayManager {
 
     if (this.focusIndex >= btns.length) this.focusIndex = 0;
 
+    if (ev.pauseToggle && this.isPauseOpen && this.canInteract()) {
+      this.callbacks.onResumePause();
+      return;
+    }
+
     if (ev.navDelta !== 0) {
       this.focusIndex = (this.focusIndex + ev.navDelta + btns.length) % btns.length;
       this.applyGamepadHighlight(true);
@@ -108,6 +119,167 @@ export class OverlayManager {
     } else {
       this.applyGamepadHighlight(true);
     }
+  }
+
+  /**
+   * Escape Pause Menu showing the live Run Progress Map (current Region towns + 20-Realm progress).
+   */
+  public showPauseMenu(
+    state: CampaignState,
+    activeNode: CampaignNode | null,
+    musicMuted: boolean,
+    audioMuted: boolean
+  ): void {
+    this.markOpened(true);
+    this.padStatusEl = null;
+
+    const isSevenTier = state.totalTiers === 7;
+    const progressPct = Math.min(100, Math.round((state.realmLevel / state.maxRealmLevels) * 100));
+    const spellSummary = SPELL_ORDER.map(
+      (s) => `${SPELL_DEFS[s].icon}${ROMAN_TIER[state.spellLevels[s] ?? 1]}`
+    ).join(' · ');
+    const kingMeta = KING_ELEMENT_META[state.activeKingElement];
+
+    let mapSectionHtml = '';
+    if (state.mode === 'campaign' && state.nodes.length > 0) {
+      const getPos = (n: CampaignNode): { x: number; y: number } => {
+        const startX = isSevenTier ? 8 : 11;
+        const spanX = isSevenTier ? 84 : 78;
+        const denom = Math.max(1, state.totalTiers - 1);
+        const x = startX + (n.tier / denom) * spanX;
+        const laneYs = [21, 50, 79];
+        return { x, y: laneYs[n.lane] ?? 50 };
+      };
+      const nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
+      const linesSvg: string[] = [];
+      for (const node of state.nodes) {
+        const p1 = getPos(node);
+        for (const nextId of node.nextIds) {
+          const next = nodeMap.get(nextId);
+          if (!next) continue;
+          const p2 = getPos(next);
+          const stroke = node.cleared ? '#4fa866' : '#4a413b';
+          linesSvg.push(
+            `<line x1="${p1.x}%" y1="${p1.y}%" x2="${p2.x}%" y2="${p2.y}%" stroke="${stroke}" stroke-width="2" stroke-dasharray="5,5" />`
+          );
+        }
+      }
+
+      mapSectionHtml = `
+        <div class="realm-progress-wrap" style="margin:0">
+          <div class="realm-progress-head">
+            <span>Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName} (${kingMeta.icon} ${state.activeKingName})</span>
+            <span>${progressPct}% to Omniking</span>
+          </div>
+          <div class="realm-progress-track">
+            <div class="realm-progress-fill" style="width:${progressPct}%"></div>
+          </div>
+        </div>
+        <div class="map-canvas-wrap" id="pause-map-stage" style="height:290px">
+          <svg class="map-svg">${linesSvg.join('')}</svg>
+        </div>
+      `;
+    } else {
+      mapSectionHtml = `
+        <div class="run-build-strip" style="margin:6px 0">
+          <div>Mode: <strong>Endless Skirmish (Milestone 1)</strong></div>
+          <div>Defenders Slain: <strong>${formatNumber(state.totalKills)}</strong></div>
+          <div>Skeletons Raised: <strong>${formatNumber(state.corpsesRaised)}</strong></div>
+          <div>Time: <strong>${formatRunTime(state.runTimeSeconds)}</strong></div>
+        </div>
+      `;
+    }
+
+    this.root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="gothic-panel pause-modal">
+          <div class="map-header">
+            <div>
+              <h2 class="map-title">Game Paused · Run Progress</h2>
+              <div style="font-size:12px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
+                Press <strong>Escape</strong> to resume battle.
+              </div>
+            </div>
+            <div class="map-stats">
+              <div>Kings Slain: <strong style="color:#ffd166">${state.kingsSlain}</strong></div>
+              <div>Dragons: <strong>${state.dragonsSlain}</strong></div>
+              <div>Kills: <strong>${formatNumber(state.totalKills)}</strong></div>
+              <div>Spells: <strong>${spellSummary}</strong></div>
+              <div>Time: <strong>${formatRunTime(state.runTimeSeconds)}</strong></div>
+            </div>
+          </div>
+
+          ${mapSectionHtml}
+
+          <div class="pause-actions">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="gothic-btn primary" id="btn-pause-resume">Resume Battle [Esc]</button>
+              <button class="gothic-btn" id="btn-pause-music">Music: ${musicMuted ? 'Off' : 'On'}</button>
+              <button class="gothic-btn" id="btn-pause-mute">All Audio: ${audioMuted ? 'Off' : 'On'}</button>
+            </div>
+            <button class="gothic-btn" id="btn-pause-title">Abandon Run (Title)</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Populate embedded read-only progress map nodes
+    const stage = this.root.querySelector('#pause-map-stage');
+    if (stage && state.mode === 'campaign') {
+      const getPos = (n: CampaignNode): { x: number; y: number } => {
+        const startX = isSevenTier ? 8 : 11;
+        const spanX = isSevenTier ? 84 : 78;
+        const denom = Math.max(1, state.totalTiers - 1);
+        const x = startX + (n.tier / denom) * spanX;
+        const laneYs = [21, 50, 79];
+        return { x, y: laneYs[n.lane] ?? 50 };
+      };
+      for (const node of state.nodes) {
+        const pos = getPos(node);
+        const meta = NODE_META[node.type];
+        const dragonMeta =
+          node.type === 'dragon_lair' && node.dragonElement
+            ? DRAGON_ELEMENT_META[node.dragonElement]
+            : null;
+        const castleMeta =
+          node.type === 'castle' && node.kingElement ? KING_ELEMENT_META[node.kingElement] : null;
+        const isCurrent = activeNode?.id === node.id;
+        const card = document.createElement('div');
+        card.className = `map-node-btn compact ${
+          isCurrent ? 'current-battle' : node.cleared ? 'cleared' : 'locked'
+        }`;
+        card.style.left = `${pos.x}%`;
+        card.style.top = `${pos.y}%`;
+        card.style.cursor = 'default';
+        card.innerHTML = `
+          <div class="node-icon">${
+            dragonMeta ? `${dragonMeta.icon}🐉` : castleMeta ? `${castleMeta.icon}👑` : meta.icon
+          }</div>
+          <div class="node-name">${node.name}</div>
+          <div class="node-reward-tag">${
+            isCurrent ? '⚔ IN BATTLE' : node.cleared ? '✓ Cleared' : dragonMeta ? dragonMeta.label : meta.label
+          }</div>
+        `;
+        stage.appendChild(card);
+      }
+    }
+
+    this.root.querySelector('#btn-pause-resume')!.addEventListener('click', () => {
+      this.callbacks.onResumePause();
+    });
+    const musicBtn = this.root.querySelector('#btn-pause-music') as HTMLButtonElement;
+    musicBtn.addEventListener('click', () => {
+      const nowMuted = this.callbacks.onToggleMusic();
+      musicBtn.textContent = `Music: ${nowMuted ? 'Off' : 'On'}`;
+    });
+    const muteBtn = this.root.querySelector('#btn-pause-mute') as HTMLButtonElement;
+    muteBtn.addEventListener('click', () => {
+      const nowMuted = this.callbacks.onToggleMute();
+      muteBtn.textContent = `All Audio: ${nowMuted ? 'Off' : 'On'}`;
+    });
+    this.root.querySelector('#btn-pause-title')!.addEventListener('click', () => {
+      this.callbacks.onReturnTitle();
+    });
   }
 
   private buildTitleEmbersHtml(): string {

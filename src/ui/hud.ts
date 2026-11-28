@@ -8,6 +8,14 @@ import {
   type SpellId,
 } from '../types';
 
+export interface CutsceneBannerState {
+  mode: 'none' | 'boss_intro' | 'ascension';
+  speaker: string;
+  role: string;
+  quote: string;
+  accentColor: string;
+}
+
 export interface HudSnapshot {
   visible: boolean;
   mode: 'campaign' | 'skirmish';
@@ -28,6 +36,7 @@ export interface HudSnapshot {
   spellPower: number;
   activeSpell: SpellId;
   spellCooldowns: Record<SpellId, number>;
+  teleportCooldown: number;
   shieldCooldown: number;
   shieldActiveTimer: number;
   explosionCooldown: number;
@@ -38,16 +47,20 @@ export interface HudSnapshot {
   gamepadConnected: boolean;
   debugEnabled: boolean;
   muted: boolean;
+  musicMuted: boolean;
   hpRegen: number;
   soulSiphonHeal: number;
+  cutscene: CutsceneBannerState;
 }
 
 export interface HudCallbacks {
   onSelectSpell: (spell: SpellId) => void;
   onToggleDebug: () => void;
   onToggleMute: () => void;
-  onOpenMenu: () => void;
+  onToggleMusic: () => void;
+  onPause: () => void;
   onScanGamepad: () => void;
+  onSkipCutscene: () => void;
 }
 
 export class HudView {
@@ -75,15 +88,22 @@ export class HudView {
   private stanceEl!: HTMLElement;
   private gamepadPillEl!: HTMLElement;
   private debugPillEl!: HTMLElement;
+  private musicPillEl!: HTMLElement;
   private mutePillEl!: HTMLElement;
   private golemRosterEl!: HTMLElement;
   private controlsHintEl!: HTMLElement;
   private spellDetailEl!: HTMLElement;
+  private cutsceneEl!: HTMLElement;
+  private cutsceneSpeakerEl!: HTMLElement;
+  private cutsceneRoleEl!: HTMLElement;
+  private cutsceneQuoteEl!: HTMLElement;
 
   private spellSlots = new Map<
     SpellId,
     { el: HTMLElement; cdEl: HTMLElement; powerEl: HTMLElement; tierEl: HTMLElement; costEl: HTMLElement }
   >();
+  private teleportCdEl!: HTMLElement;
+  private teleportKeyEl!: HTMLElement;
   private shieldCdEl!: HTMLElement;
   private shieldSlotEl!: HTMLElement;
   private shieldKeyEl!: HTMLElement;
@@ -113,8 +133,9 @@ export class HudView {
           <div class="hud-badges">
             <button class="hud-pill" id="hud-gamepad-pill" tabindex="-1" title="Click to scan for Gamepad">KB + Mouse</button>
             <button class="hud-pill" id="hud-debug-pill" tabindex="-1" title="Toggle Spatial Hash & AI Target Overlay (H)">AI Grid [H]</button>
-            <button class="hud-pill" id="hud-mute-pill" tabindex="-1" title="Toggle Sound">Audio: On</button>
-            <button class="hud-pill" id="hud-menu-pill" tabindex="-1" title="Return to Title">Title</button>
+            <button class="hud-pill" id="hud-music-pill" tabindex="-1" title="Toggle Background Music">Music: On</button>
+            <button class="hud-pill" id="hud-mute-pill" tabindex="-1" title="Toggle All Audio">Audio: On</button>
+            <button class="hud-pill" id="hud-pause-pill" tabindex="-1" title="Pause & View Progress Map (Esc)">Pause [Esc]</button>
           </div>
         </div>
       </div>
@@ -128,10 +149,19 @@ export class HudView {
 
       <div class="gothic-panel banner-toast" id="hud-banner-toast"></div>
 
+      <div class="gothic-panel cutscene-bar" id="hud-cutscene-bar">
+        <div class="cutscene-head">
+          <div class="cutscene-speaker" id="hud-cutscene-speaker">Boss</div>
+          <div class="cutscene-role" id="hud-cutscene-role">Champion</div>
+        </div>
+        <div class="cutscene-quote" id="hud-cutscene-quote">"..."</div>
+        <div class="cutscene-skip">Press Space / Click / A to continue</div>
+      </div>
+
       <div class="gothic-panel controls-hint" id="hud-controls-hint">
-        <b>WASD</b> Move • <b>Mouse</b> Aim • <b>LMB</b> Cast<br/>
-        <b>RMB / Shift</b> Bone Shield • <b>Space</b> Corpse Explode<br/>
-        <b>Q/E / 1-4</b> Spells • <b>R</b> Recall • <b>Tab</b> Stance
+        <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
+        <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
+        <b>1-4 / Q-E</b> Spells • <b>R</b> Recall • <b>Esc</b> Pause
       </div>
 
       <div class="hud-bottom">
@@ -204,11 +234,18 @@ export class HudView {
     this.stanceEl = root.querySelector('#hud-stance')!;
     this.gamepadPillEl = root.querySelector('#hud-gamepad-pill')!;
     this.debugPillEl = root.querySelector('#hud-debug-pill')!;
+    this.musicPillEl = root.querySelector('#hud-music-pill')!;
     this.mutePillEl = root.querySelector('#hud-mute-pill')!;
     this.golemRosterEl = root.querySelector('#hud-golem-roster')!;
     this.controlsHintEl = root.querySelector('#hud-controls-hint')!;
     this.spellDetailEl = root.querySelector('#hud-spell-detail')!;
+    this.cutsceneEl = root.querySelector('#hud-cutscene-bar')!;
+    this.cutsceneSpeakerEl = root.querySelector('#hud-cutscene-speaker')!;
+    this.cutsceneRoleEl = root.querySelector('#hud-cutscene-role')!;
+    this.cutsceneQuoteEl = root.querySelector('#hud-cutscene-quote')!;
     this.toastEl = root.querySelector('#hud-banner-toast')!;
+
+    this.cutsceneEl.addEventListener('click', () => this.callbacks.onSkipCutscene());
 
     this.gamepadPillEl.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
@@ -218,13 +255,17 @@ export class HudView {
       (e.currentTarget as HTMLElement).blur();
       this.callbacks.onToggleDebug();
     });
+    this.musicPillEl.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      this.callbacks.onToggleMusic();
+    });
     this.mutePillEl.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
       this.callbacks.onToggleMute();
     });
-    root.querySelector('#hud-menu-pill')!.addEventListener('click', (e) => {
+    root.querySelector('#hud-pause-pill')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
-      this.callbacks.onOpenMenu();
+      this.callbacks.onPause();
     });
 
     const bar = root.querySelector('#hud-spell-bar')!;
@@ -254,12 +295,26 @@ export class HudView {
       });
     });
 
-    // Utility slots: Bone Shield & Corpse Explosion
+    // Utility slots: Teleport, Bone Shield & Corpse Explosion
+    const tpSlot = document.createElement('div');
+    tpSlot.className = 'spell-slot utility';
+    tpSlot.title = 'Shadow Teleport (RMB / RB) — Blink toward your reticle';
+    tpSlot.innerHTML = `
+      <span class="spell-key" id="hud-tp-key">RMB</span>
+      <span class="spell-cost">14</span>
+      <span class="spell-icon">🌀</span>
+      <span class="spell-name">Blink</span>
+      <div class="spell-cd-overlay" style="display: none"></div>
+    `;
+    bar.appendChild(tpSlot);
+    this.teleportKeyEl = tpSlot.querySelector('#hud-tp-key')!;
+    this.teleportCdEl = tpSlot.querySelector('.spell-cd-overlay')!;
+
     const shieldSlot = document.createElement('div');
     shieldSlot.className = 'spell-slot utility';
-    shieldSlot.title = 'Bone Shield (LT / RMB / Shift) — Absorbs incoming hits for 4s';
+    shieldSlot.title = 'Bone Shield (MMB / Shift / LT) — Absorbs incoming hits for 4s';
     shieldSlot.innerHTML = `
-      <span class="spell-key" id="hud-shield-key">RMB</span>
+      <span class="spell-key" id="hud-shield-key">MMB</span>
       <span class="spell-cost">20</span>
       <span class="spell-icon">🦴</span>
       <span class="spell-name">Shield</span>
@@ -369,6 +424,13 @@ export class HudView {
     const activeDmg = getSpellDisplayDamage(s.activeSpell, activeTier, s.spellPower);
     this.spellDetailEl.innerHTML = `<strong>${activeSpec.tierName}</strong> · Base Power: <strong>${activeDmg}</strong> · ${activeSpec.summary}`;
 
+    if (s.teleportCooldown > 0.05) {
+      this.teleportCdEl.style.display = 'flex';
+      this.teleportCdEl.textContent = s.teleportCooldown.toFixed(1);
+    } else {
+      this.teleportCdEl.style.display = 'none';
+    }
+
     this.shieldSlotEl.classList.toggle('selected', s.shieldActiveTimer > 0);
     if (s.shieldCooldown > 0.05) {
       this.shieldCdEl.style.display = 'flex';
@@ -383,6 +445,21 @@ export class HudView {
     } else {
       this.explosionCdEl.style.display = 'none';
     }
+
+    // Cutscene Dialogue Box (Boss Intro & King Ascension)
+    const inCutscene = s.cutscene.mode !== 'none';
+    this.cutsceneEl.classList.toggle('visible', inCutscene);
+    if (inCutscene) {
+      this.cutsceneEl.style.borderColor = s.cutscene.accentColor;
+      this.cutsceneSpeakerEl.textContent = s.cutscene.speaker;
+      this.cutsceneSpeakerEl.style.color = s.cutscene.accentColor;
+      this.cutsceneRoleEl.textContent = s.cutscene.role;
+      this.cutsceneQuoteEl.textContent = s.cutscene.quote;
+    }
+
+    // Hide bottom deck cleanly during cutscene dialogue so the screen looks cinematic
+    const bottomDeck = this.root.querySelector('.hud-bottom') as HTMLElement | null;
+    if (bottomDeck) bottomDeck.style.opacity = inCutscene ? '0.08' : '1';
 
     // Golems
     if (s.golems.length > 0) {
@@ -414,23 +491,26 @@ export class HudView {
     this.gamepadPillEl.textContent = s.gamepadConnected ? 'Gamepad Ready' : 'KB + Mouse';
     this.gamepadPillEl.classList.toggle('gamepad-on', s.gamepadConnected);
     this.debugPillEl.classList.toggle('active', s.debugEnabled);
+    this.musicPillEl.textContent = s.musicMuted ? 'Music: Off' : 'Music: On';
     this.mutePillEl.textContent = s.muted ? 'Audio: Off' : 'Audio: On';
 
     if (s.gamepadConnected) {
+      this.teleportKeyEl.textContent = 'RB';
       this.shieldKeyEl.textContent = 'LT';
       this.explosionKeyEl.textContent = 'A';
       this.controlsHintEl.innerHTML = `
         <b>L-Stick</b> Move • <b>R-Stick</b> Aim • <b>RT</b> Cast<br/>
-        <b>LT</b> Bone Shield • <b>LB/RB</b> Spells • <b>A</b> Explode<br/>
-        <b>B</b> Recall • <b>D-Pad</b> Stance • <b>[H]</b> AI Grid
+        <b>RB</b> Teleport • <b>LT</b> Shield • <b>LB/Y</b> Spells<br/>
+        <b>A</b> Explode • <b>B</b> Recall • <b>Start</b> Pause
       `;
     } else {
-      this.shieldKeyEl.textContent = 'RMB';
+      this.teleportKeyEl.textContent = 'RMB';
+      this.shieldKeyEl.textContent = 'MMB';
       this.explosionKeyEl.textContent = 'SPC';
       this.controlsHintEl.innerHTML = `
-        <b>WASD</b> Move • <b>Mouse</b> Aim • <b>LMB</b> Cast<br/>
-        <b>RMB / Shift</b> Bone Shield • <b>Space</b> Corpse Explode<br/>
-        <b>Q/E / 1-4</b> Spells • <b>R</b> Recall • <b>Tab</b> Stance
+        <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
+        <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
+        <b>1-4 / Q-E</b> Spells • <b>R</b> Recall • <b>Esc</b> Pause
       `;
     }
   }

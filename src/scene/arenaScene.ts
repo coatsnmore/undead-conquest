@@ -15,7 +15,14 @@ export class ArenaScene {
   private readonly camOffset = new THREE.Vector3(26, 31, 26);
   private readonly camTarget = new THREE.Vector3(0, 0, 0);
   private frustumSize = 25.5;
+  private targetFrustumSize = 25.5;
   private shakeIntensity = 0;
+
+  // Boss cutscene highlight beacon
+  public readonly spotlightGroup: THREE.Group;
+  private readonly spotlightBeam: THREE.Mesh;
+  private readonly spotlightRing: THREE.Mesh;
+  private readonly spotlightLight: THREE.PointLight;
 
   // Ground aim reticle
   public readonly reticleGroup: THREE.Group;
@@ -212,6 +219,41 @@ export class ArenaScene {
     this.debugGroup = new THREE.Group();
     this.scene.add(this.debugGroup);
 
+    // Cutscene highlight beacon (used for Boss Intro spotlight & Necromancer Flame Ascension)
+    this.spotlightGroup = new THREE.Group();
+    this.spotlightGroup.visible = false;
+    this.spotlightBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.4, 2.2, 16, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd166,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.spotlightBeam.position.y = 8;
+    this.spotlightGroup.add(this.spotlightBeam);
+
+    this.spotlightRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.75, 2.35, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd166,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.spotlightRing.rotation.x = -Math.PI / 2;
+    this.spotlightRing.position.y = 0.08;
+    this.spotlightGroup.add(this.spotlightRing);
+
+    this.spotlightLight = new THREE.PointLight(0xffd166, 36, 22, 1.5);
+    this.spotlightLight.position.set(0, 4.5, 0);
+    this.spotlightGroup.add(this.spotlightLight);
+    this.scene.add(this.spotlightGroup);
+
     window.addEventListener('resize', this.handleResize);
   }
 
@@ -269,13 +311,43 @@ export class ArenaScene {
     }
   }
 
-  public updateCamera(targetX: number, targetZ: number, dt: number): void {
+  public setTargetZoom(frustumSize: number): void {
+    this.targetFrustumSize = frustumSize;
+  }
+
+  public setSpotlight(visible: boolean, x = 0, z = 0, color = 0xffd166): void {
+    this.spotlightGroup.visible = visible;
+    if (!visible) return;
+    this.spotlightGroup.position.set(x, 0, z);
+    (this.spotlightBeam.material as THREE.MeshBasicMaterial).color.setHex(color);
+    (this.spotlightRing.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.spotlightLight.color.setHex(color);
+  }
+
+  public updateCamera(targetX: number, targetZ: number, dt: number, targetY = 0): void {
     this.elapsed += dt;
 
     // Smooth camera follow
     const lerpFactor = 1 - Math.exp(-7.5 * dt);
     this.camTarget.x += (targetX - this.camTarget.x) * lerpFactor;
+    this.camTarget.y += (targetY - this.camTarget.y) * lerpFactor;
     this.camTarget.z += (targetZ - this.camTarget.z) * lerpFactor;
+
+    // Smooth orthographic zoom for boss intro & ascension cutscenes
+    if (Math.abs(this.frustumSize - this.targetFrustumSize) > 0.02) {
+      this.frustumSize += (this.targetFrustumSize - this.frustumSize) * (1 - Math.exp(-6.0 * dt));
+      const aspect = window.innerWidth / window.innerHeight;
+      this.camera.left = (-this.frustumSize * aspect) / 2;
+      this.camera.right = (this.frustumSize * aspect) / 2;
+      this.camera.top = this.frustumSize / 2;
+      this.camera.bottom = -this.frustumSize / 2;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (this.spotlightGroup.visible) {
+      this.spotlightRing.rotation.z = this.elapsed * 2.2;
+      this.spotlightBeam.rotation.y = this.elapsed * 1.1;
+    }
 
     let sx = 0;
     let sy = 0;
@@ -289,10 +361,10 @@ export class ArenaScene {
 
     this.camera.position.set(
       this.camTarget.x + this.camOffset.x + sx,
-      this.camOffset.y + sy,
+      this.camTarget.y + this.camOffset.y + sy,
       this.camTarget.z + this.camOffset.z
     );
-    this.camera.lookAt(this.camTarget.x, 0, this.camTarget.z);
+    this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
 
     // Subtle torch flicker on arena perimeter braziers
     for (let i = 0; i < this.braziers.length; i++) {

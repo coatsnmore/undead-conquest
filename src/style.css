@@ -863,6 +863,102 @@ body {
   box-shadow: 0 0 26px rgba(255, 200, 90, 0.65);
 }
 
+.map-node-btn.current-battle {
+  border-color: #ffd166;
+  background: linear-gradient(180deg, #3c2a1b 0%, #1c1310 100%);
+  box-shadow: 0 0 20px rgba(255, 209, 102, 0.55);
+  animation: pulseBattleNode 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes pulseBattleNode {
+  from { box-shadow: 0 0 12px rgba(255, 209, 102, 0.35); }
+  to { box-shadow: 0 0 24px rgba(255, 209, 102, 0.78); }
+}
+
+/* Boss Intro & Ascension Cutscene Dialogue Bar */
+.cutscene-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  width: min(720px, 90vw);
+  padding: 18px 26px;
+  z-index: 18;
+  display: none;
+  pointer-events: auto;
+  border: 2px solid var(--border-bright);
+  box-shadow:
+    inset 0 0 24px rgba(0, 0, 0, 0.65),
+    0 12px 36px rgba(0, 0, 0, 0.88);
+}
+
+.cutscene-bar.visible {
+  display: block;
+  animation: slideUpCutscene 0.28s ease-out;
+}
+
+@keyframes slideUpCutscene {
+  from { transform: translate(-50%, 18px); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+
+.cutscene-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.cutscene-speaker {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f6d48a;
+}
+
+.cutscene-role {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: #ff9f66;
+}
+
+.cutscene-quote {
+  font-size: 16px;
+  font-style: italic;
+  line-height: 1.5;
+  color: #eee5d2;
+}
+
+.cutscene-skip {
+  margin-top: 10px;
+  text-align: right;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+}
+
+/* Pause Modal with Embedded Progress Map */
+.pause-modal {
+  width: min(980px, 95vw);
+  max-height: 92vh;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pause-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .title-eyebrow {
   font-size: 12px;
   letter-spacing: 0.25em;
