@@ -38,6 +38,7 @@ function telemetrySinkPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [telemetrySinkPlugin()],
   build: {
     rollupOptions: {

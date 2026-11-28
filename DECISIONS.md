@@ -8,6 +8,9 @@ This document records the technical, gameplay, visual, balance, and UX decisions
 * **Core Stack:** Vite 6 + TypeScript (`strict: true`) + Three.js.
 * **Zero External Assets:** All 3D models, ground textures, particles, UI styling, and audio/music are generated procedurally in code (Canvas textures, flat-shaded Three.js primitives, CSS serif typography, Web Audio API). Do not introduce raster sprite sheets or external audio/font files unless explicitly requested.
 * **Inline Favicon:** Served as an inline SVG data URI in `index.html` to eliminate `/favicon.ico` 404 console noise.
+* **Licensing:** Open-for-Consumption, No-Extension license ([LICENSE.md](./LICENSE.md), `package.json`: `"SEE LICENSE IN LICENSE.md"`); anyone may play the hosted build or clone/build/run the unmodified game locally for personal play and study, while extensions, modifications, derivative works, redistribution, AI training, and commercial use are prohibited without written authorization.
+* **Licensing:** Open-for-Consumption, No-Extension license ([LICENSE.md](./LICENSE.md), `package.json`: `"SEE LICENSE IN LICENSE.md"`); anyone may play the hosted build or clone/build/run the unmodified game locally for personal play and study, while extensions, modifications, derivative works, redistribution, AI training, and commercial use are prohibited without written authorization.
+* **GitHub Pages (`dist/`) Hosting:** `vite.config.ts` uses `base: './'` for relative asset paths so the compiled playable game in `dist/` deploys cleanly under any GitHub Pages subpath (`https://<user>.github.io/<repo>/`) via `.github/workflows/deploy-pages.yml` (`actions/upload-pages-artifact` on `dist/` + `dist/.nojekyll`, disabling Jekyll); dev-only `/__telemetry` POSTs are gated behind `import.meta.env.DEV` so production Pages builds produce zero 404 console noise while keeping manual `.jsonl` export functional.
 
 ---
 

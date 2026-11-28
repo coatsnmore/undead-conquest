@@ -48,7 +48,14 @@ class TelemetryLogger {
   }
 
   private scheduleFlush(): void {
-    if (!this.devSinkAvailable || typeof window === 'undefined' || typeof fetch === 'undefined') return;
+    if (
+      !import.meta.env?.DEV ||
+      !this.devSinkAvailable ||
+      typeof window === 'undefined' ||
+      typeof fetch === 'undefined'
+    ) {
+      return;
+    }
     if (this.flushTimer !== null) return;
     this.flushTimer = window.setTimeout(() => {
       this.flushTimer = null;
@@ -57,7 +64,7 @@ class TelemetryLogger {
   }
 
   public async flush(): Promise<void> {
-    if (!this.devSinkAvailable || this.pendingBatch.length === 0) return;
+    if (!import.meta.env?.DEV || !this.devSinkAvailable || this.pendingBatch.length === 0) return;
     if (typeof fetch === 'undefined') return;
     const batch = this.pendingBatch.splice(0, this.pendingBatch.length);
     const body = batch.map((e) => JSON.stringify(e)).join('\n') + '\n';

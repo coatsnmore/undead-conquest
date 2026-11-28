@@ -16,7 +16,9 @@ if (!html.includes('Undead Conquest') || !html.includes('id="game-canvas"')) {
   console.error('SMOKE FAIL: dist/index.html is missing expected title or #game-canvas mount.');
   process.exit(1);
 }
-const assetMatches = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+const assetMatches = [...html.matchAll(/(?:src|href)="(\.?\/assets\/[^"]+)"/g)].map((m) =>
+  m[1].replace(/^\./, '')
+);
 if (assetMatches.length < 2) {
   console.error('SMOKE FAIL: expected bundled JS and CSS assets in dist/index.html.');
   process.exit(1);
