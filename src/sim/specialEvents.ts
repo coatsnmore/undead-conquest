@@ -30,7 +30,7 @@ export const SPECIAL_EVENT_META: Record<SpecialEventId, SpecialEventMeta> = {
     icon: '👁',
     accentColor: '#df78ff',
     description:
-      'A rare Archmage Boss commands this temple and casts "Uprising", temporarily turning your own skeletons against you!',
+      'A rare Archmage Boss commands this temple and casts "Uprising", corrupting your skeletons and lieutenants (Golems & Cultists — Dragons are immune) against you for 11s!',
     rewardHint: 'Archmage Grimoire · +Spell Power',
     eligibleThemes: ['temple'],
   },
@@ -134,7 +134,12 @@ export interface SpecialEventCutsceneInfo {
  */
 export function getSpecialEventCutscene(
   event: SpecialEventId,
-  opts?: { dragonElement?: DragonElement; bossName?: string; turnedCount?: number }
+  opts?: {
+    dragonElement?: DragonElement;
+    bossName?: string;
+    turnedCount?: number;
+    turnedLieutenants?: number;
+  }
 ): SpecialEventCutsceneInfo {
   if (event === 'dragon_intrusion') {
     const el = opts?.dragonElement ?? 'fire';
@@ -153,11 +158,17 @@ export function getSpecialEventCutscene(
   }
 
   if (event === 'arcane_uprising') {
-    const turned = opts?.turnedCount ?? 0;
-    const turnedClause =
-      turned > 0
-        ? ` (${turned} skeletons succumb to the curse!)`
-        : '';
+    const turnedSkels = opts?.turnedCount ?? 0;
+    const turnedLts = opts?.turnedLieutenants ?? 0;
+    const ltLabel = turnedLts === 1 ? 'lieutenant' : 'lieutenants';
+    let turnedClause = '';
+    if (turnedSkels > 0 && turnedLts > 0) {
+      turnedClause = ` (${turnedSkels} skeletons & ${turnedLts} ${ltLabel} succumb to the curse!)`;
+    } else if (turnedSkels > 0) {
+      turnedClause = ` (${turnedSkels} skeletons succumb to the curse!)`;
+    } else if (turnedLts > 0) {
+      turnedClause = ` (${turnedLts} ${ltLabel} succumb to the curse!)`;
+    }
     return {
       speaker: opts?.bossName ?? 'Rare Temple Archmage',
       role: '👁 Special Event · Arcane Uprising',
@@ -268,23 +279,86 @@ export function pickSpecialEventForNode(params: {
 }
 
 /**
- * Pure helper to determine which skeletons get temporarily corrupted by "Uprising".
- * Selects up to ~45% of living skeletons (at least 2 if available, never turning lieutenants/player).
+ * Tuning constants for the Rare Temple Archmage's "Uprising" corruption curse.
+ * Lasts significantly longer (11s) and corrupts both skeletons and non-dragon Lieutenants
+ * (Bone Golems & Cultist Apprentices), while Undead Dragons remain immune.
+ */
+export const ARCANE_UPRISING_TUNING = {
+  durationSec: 11.0,
+  skeletonRatio: 0.45,
+  lieutenantRatio: 0.5,
+  castCooldownSec: 9.0,
+} as const;
+
+export function isUprisingEligibleSkeleton(kind: string): boolean {
+  return (
+    kind === 'skeleton' ||
+    kind === 'skeleton_archer' ||
+    kind === 'skeleton_healer' ||
+    kind === 'skeleton_brute' ||
+    kind === 'skeleton_mage'
+  );
+}
+
+/**
+ * Non-dragon Lieutenants susceptible to Arcane Uprising (Bone Golems & Cultist Apprentices).
+ * Undead Dragons (`ally_dragon_*`) are explicitly immune to mind-control curses.
+ */
+export function isUprisingEligibleLieutenant(kind: string): boolean {
+  return (
+    kind === 'golem_clay' ||
+    kind === 'golem_stone' ||
+    kind === 'golem_blood' ||
+    kind === 'apprentice_fire' ||
+    kind === 'apprentice_ice' ||
+    kind === 'apprentice_lightning'
+  );
+}
+
+/**
+ * Pure helper to determine which player forces get temporarily corrupted by "Uprising".
+ * - Turns up to `maxRatio` (default 45%, at least 2 if available) of living skeletons.
+ * - Turns up to `lieutenantRatio` (default 50%, at least 1 if available) of living non-dragon
+ *   lieutenants (Bone Golems & Cultist Apprentices).
+ * - NEVER turns the Necromancer or Undead Dragon Lieutenants (`ally_dragon_*`).
  */
 export function selectUprisingTargets<T extends { id: number; kind: string; faction: string; dead: boolean }>(
   units: T[],
-  maxRatio = 0.45
+  maxRatio: number = ARCANE_UPRISING_TUNING.skeletonRatio,
+  lieutenantRatio: number = ARCANE_UPRISING_TUNING.lieutenantRatio
 ): number[] {
-  const eligible = units.filter(
-    (u) =>
-      !u.dead &&
-      u.faction === 'player' &&
-      (u.kind === 'skeleton' ||
-        u.kind === 'skeleton_archer' ||
-        u.kind === 'skeleton_healer' ||
-        u.kind === 'skeleton_brute')
-  );
-  if (eligible.length === 0) return [];
-  const count = Math.min(eligible.length, Math.max(2, Math.ceil(eligible.length * maxRatio)));
-  return eligible.slice(0, count).map((u) => u.id);
+  const eligibleSkeletons: T[] = [];
+  const eligibleLieutenants: T[] = [];
+
+  for (const u of units) {
+    if (u.dead || u.faction !== 'player') continue;
+    if (isUprisingEligibleSkeleton(u.kind)) {
+      eligibleSkeletons.push(u);
+    } else if (isUprisingEligibleLieutenant(u.kind)) {
+      eligibleLieutenants.push(u);
+    }
+  }
+
+  const picked: number[] = [];
+  if (eligibleSkeletons.length > 0) {
+    const skelCount = Math.min(
+      eligibleSkeletons.length,
+      Math.max(2, Math.ceil(eligibleSkeletons.length * maxRatio))
+    );
+    for (let i = 0; i < skelCount; i++) {
+      picked.push(eligibleSkeletons[i].id);
+    }
+  }
+
+  if (eligibleLieutenants.length > 0) {
+    const ltCount = Math.min(
+      eligibleLieutenants.length,
+      Math.max(1, Math.ceil(eligibleLieutenants.length * lieutenantRatio))
+    );
+    for (let i = 0; i < ltCount; i++) {
+      picked.push(eligibleLieutenants[i].id);
+    }
+  }
+
+  return picked;
 }

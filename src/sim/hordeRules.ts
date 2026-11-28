@@ -54,7 +54,7 @@ export function pickNextSkeletonKind(b: SkeletonBreakdown, commandRank = 0): Ske
  * Combat target validity including:
  * - 3-way Wild Dire Bear Lone-Bear Rule (lone Bear fights both player & enemy)
  * - 3-way Rogue Dragon Intrusion Rule (Rogue Dragon fights both player & enemy, and both fight it!)
- * - Arcane Archmage "Uprising" Betrayal Rule (temporarily corrupted skeletons attack loyal player forces)
+ * - Arcane Archmage "Uprising" Betrayal Rule (corrupted skeletons & non-dragon lieutenants attack loyal player forces)
  */
 export function isValidCombatTarget(
   attacker: {
@@ -74,7 +74,7 @@ export function isValidCombatTarget(
 ): boolean {
   if (candidate.dead || candidate.id === attacker.id) return false;
 
-  // Arcane Uprising: corrupted player skeletons temporarily turn against loyal player forces!
+  // Arcane Uprising: corrupted player skeletons & lieutenants temporarily turn against loyal player forces!
   if ((attacker.betrayedTimer ?? 0) > 0) {
     return candidate.faction === 'player' && (candidate.betrayedTimer ?? 0) <= 0;
   }

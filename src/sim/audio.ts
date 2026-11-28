@@ -886,6 +886,50 @@ class SoundEngine {
     });
   }
 
+  /**
+   * Procedural SFX for paying the Donkey Supply Cart to reroll & restock all 5 Dark Market shops:
+   * bright coin jingle + warm wooden wheel rattle + subtle playful two-note donkey bray.
+   */
+  public playDonkeyReroll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getSfxOutput(ctx);
+
+    // 1. Crisp 3-coin caravan payment chime
+    [880, 1174.66, 1567.98].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + idx * 0.055);
+      gain.gain.setValueAtTime(0.065, now + idx * 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.24);
+      osc.connect(gain).connect(out);
+      osc.start(now + idx * 0.055);
+      osc.stop(now + idx * 0.055 + 0.26);
+    });
+
+    // 2. Gentle two-tone stylized "hee-haw" nasal reed sweep
+    const brayOsc = ctx.createOscillator();
+    const brayFilter = ctx.createBiquadFilter();
+    const brayGain = ctx.createGain();
+    brayOsc.type = 'sawtooth';
+    brayFilter.type = 'bandpass';
+    brayFilter.frequency.setValueAtTime(680, now + 0.1);
+    brayFilter.Q.setValueAtTime(3.2, now + 0.1);
+    brayOsc.frequency.setValueAtTime(310, now + 0.1);
+    brayOsc.frequency.exponentialRampToValueAtTime(490, now + 0.22);
+    brayOsc.frequency.setValueAtTime(240, now + 0.26);
+    brayOsc.frequency.exponentialRampToValueAtTime(165, now + 0.44);
+    brayGain.gain.setValueAtTime(0.0001, now + 0.1);
+    brayGain.gain.linearRampToValueAtTime(0.042, now + 0.14);
+    brayGain.gain.linearRampToValueAtTime(0.036, now + 0.28);
+    brayGain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    brayOsc.connect(brayFilter).connect(brayGain).connect(out);
+    brayOsc.start(now + 0.1);
+    brayOsc.stop(now + 0.48);
+  }
+
   public playMissile(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

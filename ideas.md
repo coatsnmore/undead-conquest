@@ -2,8 +2,7 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-
-
+- 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
 - Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
@@ -27,6 +26,8 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- add a donkey cart that can reroll all the shops for 100G each time
+- Uprising events should last longer and also affect the luitenants, but not dragons
 - change it to 5 merchants in the dark market, but each sells 1 item.
 - stores in the shop should only sell 1 item each per town
 - put a limit on shop items. only 3 items per shop.

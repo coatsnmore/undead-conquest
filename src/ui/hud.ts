@@ -49,7 +49,14 @@ export interface HudSnapshot {
   bossName: string | null;
   bossHp: number;
   bossMaxHp: number;
-  lieutenants: Array<{ name: string; hp: number; maxHp: number; color: string; badge: string }>;
+  lieutenants: Array<{
+    name: string;
+    hp: number;
+    maxHp: number;
+    color: string;
+    badge: string;
+    betrayedSec?: number;
+  }>;
   gamepadConnected: boolean;
   debugEnabled: boolean;
   muted: boolean;
@@ -522,14 +529,19 @@ export class HudView {
         s.lieutenants
           .map((g) => {
             const pct = Math.max(0, (g.hp / Math.max(1, g.maxHp)) * 100);
+            const isBetrayed = (g.betrayedSec ?? 0) > 0;
+            const barColor = isBetrayed ? '#ff2e68' : g.color;
+            const statusTag = isBetrayed
+              ? ` <span class="golem-betrayed-tag">👁 ${g.betrayedSec}s</span>`
+              : '';
             return `
-              <div class="golem-item">
+              <div class="golem-item${isBetrayed ? ' betrayed' : ''}">
                 <div class="golem-item-head">
-                  <span>${g.badge} ${g.name}</span>
+                  <span>${g.badge} ${g.name}${statusTag}</span>
                   <span>${Math.ceil(g.hp)}/${g.maxHp}</span>
                 </div>
                 <div class="golem-hp-bar">
-                  <div class="golem-hp-fill" style="width:${pct.toFixed(0)}%;background:${g.color}"></div>
+                  <div class="golem-hp-fill" style="width:${pct.toFixed(0)}%;background:${barColor}"></div>
                 </div>
               </div>
             `;

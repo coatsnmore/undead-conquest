@@ -8,6 +8,8 @@ import {
   enterRegion,
   KING_ELEMENT_META,
   recordShopPurchase,
+  rerollShop,
+  SHOP_REROLL_COST,
   type ShopItem,
 } from './campaign/mapGen';
 import { InputManager } from './core/input';
@@ -348,6 +350,28 @@ const overlays = new OverlayManager(overlayRoot, {
     const townCtx = engine.enterShopScene(campaignState, nextItems, activeShopBoothIdx);
     engine.celebrateShopPurchase(activeShopBoothIdx);
     overlays.showShop(campaignState, nextItems, returnTo, townCtx, activeShopBoothIdx, item.title);
+  },
+  onRerollShop: (selectedIndex: number, returnTo: 'world' | 'region') => {
+    if (!rerollShop(campaignState)) return;
+    sound.playDonkeyReroll();
+    telemetry.log('shop_reroll', {
+      cost: SHOP_REROLL_COST,
+      goldLeft: Math.round(campaignState.stolenGold),
+    });
+    saveCampaignSnapshot(store, campaignState);
+    const nextItems = buildShopItems(campaignState);
+    activeShopBoothIdx = Math.min(selectedIndex, nextItems.length);
+    const townCtx = engine.enterShopScene(campaignState, nextItems, activeShopBoothIdx);
+    engine.celebrateShopReroll();
+    overlays.showShop(
+      campaignState,
+      nextItems,
+      returnTo,
+      townCtx,
+      activeShopBoothIdx,
+      undefined,
+      `🫏 Donkey Cart arrived! All ${nextItems.length} shops rerolled & restocked (-${SHOP_REROLL_COST}g)!`
+    );
   },
   onCloseShop: (returnTo: 'world' | 'region') => {
     inputManager.resetAll();

@@ -997,8 +997,10 @@ export interface CampaignState {
   totalDamageDealt: number;
   runTimeSeconds: number;
   conqueredRegions: string[];
-  /** Tracks purchased Dark Market item IDs per town shop key so each shop stocks 3 limited items. */
+  /** Tracks purchased Dark Market store IDs per town shop key so each of the 5 merchants sells 1 item per town. */
   shopPurchasesByLocation?: Record<string, string[]>;
+  /** Tracks how many times the Donkey Supply Cart has rerolled all 5 shops at each town key. */
+  shopRerollCountByLocation?: Record<string, number>;
 }
 
 export interface RewardOption {

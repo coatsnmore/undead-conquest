@@ -7,9 +7,12 @@ import {
   createInitialCampaignState,
   generateKingdomMap,
   generateRegionAtlas,
+  getShopRerollCount,
   getShopStoreId,
   recordShopPurchase,
+  rerollShop,
   SHOP_ITEMS_PER_VISIT,
+  SHOP_REROLL_COST,
 } from '../src/campaign/mapGen';
 import {
   buildLocationTerrainSvg,
@@ -54,6 +57,8 @@ import {
   getShopMarketCrowdPlan,
   resolveShopTownContext,
   SHOP_BOOTH_SLOTS,
+  SHOP_DONKEY_CART_SLOT,
+  SHOP_PLAZA_CENTER,
 } from '../src/scene/shopSceneLayout';
 import { computeDifficultyScorecard, computeWaveThreatMetrics } from '../src/sim/balanceMetrics';
 import {
@@ -87,8 +92,10 @@ import {
 } from '../src/sim/hordeRules';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
+  ARCANE_UPRISING_TUNING,
   computeSquirrelEventWaveCount,
   getSpecialEventCutscene,
+  isUprisingEligibleLieutenant,
   pickRivalNecroSpell,
   pickSpecialEventForNode,
   selectUprisingTargets,
@@ -611,22 +618,67 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(isValidCombatTarget(skel, { ...rogue, dead: false }, 0), true);
     assert.equal(isValidCombatTarget(militia, { ...rogue, dead: false }, 0), true);
 
-    // Arcane Uprising turns up to 45% of living skeletons (never lieutenants/player)
+    // Arcane Uprising lasts significantly longer (>= 10s) and turns skeletons AND non-dragon lieutenants, NEVER dragons or player
+    assert.ok(ARCANE_UPRISING_TUNING.durationSec >= 10, 'Uprising curse must last at least 10s');
     const turned = selectUprisingTargets([
       necro,
       skel,
       { id: 4, kind: 'skeleton_archer', faction: 'player', dead: false },
       { id: 5, kind: 'skeleton_brute', faction: 'player', dead: false },
       { id: 6, kind: 'golem_clay', faction: 'player', dead: false },
+      { id: 7, kind: 'apprentice_fire', faction: 'player', dead: false },
+      { id: 8, kind: 'ally_dragon_fire', faction: 'player', dead: false },
+      { id: 9, kind: 'ally_dragon_ice', faction: 'player', dead: false },
+      { id: 10, kind: 'ally_dragon_lightning', faction: 'player', dead: false },
       militia,
     ]);
-    assert.equal(turned.length, 2);
-    assert.ok(!turned.includes(necro.id) && !turned.includes(6));
+    // 3 skeletons -> ceil(3 * 0.45) = 2 skeletons; 2 non-dragon lieutenants -> ceil(2 * 0.5) = 1 lieutenant
+    assert.equal(turned.length, 3);
+    assert.ok(!turned.includes(necro.id), 'Necromancer must never be turned');
+    assert.ok(turned.includes(6), 'Non-dragon lieutenant (Bone Golem / Cultist) must be susceptible to Uprising');
+    assert.ok(
+      !turned.includes(8) && !turned.includes(9) && !turned.includes(10),
+      'Friendly Undead Dragons must be immune to Arcane Uprising'
+    );
 
-    // A betrayed skeleton targets loyal player units (like the Necromancer), NOT townsfolk
-    const betrayedSkel = { ...skel, betrayedTimer: 5.0 };
+    // If ONLY friendly dragons & Necromancer exist, Uprising turns zero targets
+    const dragonOnlyTurned = selectUprisingTargets([
+      necro,
+      { id: 21, kind: 'ally_dragon_fire', faction: 'player', dead: false },
+      { id: 22, kind: 'ally_dragon_ice', faction: 'player', dead: false },
+      { id: 23, kind: 'ally_dragon_lightning', faction: 'player', dead: false },
+    ]);
+    assert.deepEqual(dragonOnlyTurned, []);
+
+    // All 6 non-dragon lieutenant kinds are eligible, while all 3 dragon kinds are excluded
+    for (const lt of [
+      'golem_clay',
+      'golem_stone',
+      'golem_blood',
+      'apprentice_fire',
+      'apprentice_ice',
+      'apprentice_lightning',
+    ]) {
+      assert.equal(isUprisingEligibleLieutenant(lt), true, `${lt} should be susceptible to Uprising`);
+    }
+    for (const dr of ['ally_dragon_fire', 'ally_dragon_ice', 'ally_dragon_lightning', 'necromancer']) {
+      assert.equal(isUprisingEligibleLieutenant(dr), false, `${dr} must NOT be susceptible to Uprising`);
+    }
+
+    // A betrayed skeleton or lieutenant targets loyal player units (like the Necromancer), NOT townsfolk
+    const betrayedSkel = { ...skel, betrayedTimer: ARCANE_UPRISING_TUNING.durationSec };
+    const betrayedGolem = {
+      id: 6,
+      kind: 'golem_stone' as const,
+      faction: 'player' as const,
+      dead: false,
+      betrayedTimer: ARCANE_UPRISING_TUNING.durationSec,
+    };
     assert.equal(isValidCombatTarget(betrayedSkel, necro, 0), true);
     assert.equal(isValidCombatTarget(betrayedSkel, militia, 0), false);
+    assert.equal(isValidCombatTarget(betrayedGolem, necro, 0), true);
+    assert.equal(isValidCombatTarget(betrayedGolem, militia, 0), false);
+    assert.equal(isValidCombatTarget(betrayedGolem, betrayedSkel, 0), false);
   });
 
   it('Every Special Event defines a dramatic cutscene with longer readable dialogue duration', () => {
@@ -639,8 +691,10 @@ describe('Mountain Town & Special Events Invariants', () => {
     const uprising = getSpecialEventCutscene('arcane_uprising', {
       bossName: 'Archmage Malvezar',
       turnedCount: 4,
+      turnedLieutenants: 2,
     });
     assert.ok(uprising.quote.includes('4 skeletons'));
+    assert.ok(uprising.quote.includes('2 lieutenants'));
     assert.equal(uprising.speaker, 'Archmage Malvezar');
     assert.ok(uprising.durationSec >= 5.0);
 
@@ -1036,5 +1090,74 @@ describe('Mountain Town & Special Events Invariants', () => {
       assert.ok(distFromPlayer >= 18.0, `Boss must spawn far away from player (dist=${distFromPlayer.toFixed(1)})`);
       assert.ok(sp.x + sp.z < 12, 'Boss spawn must stay clear of (+x,+z) foreground structures blocking the isometric camera');
     }
+
+    // 18. Donkey Supply Cart 100G shop reroll mechanics & 3D plaza placement invariants
+    assert.equal(SHOP_REROLL_COST, 100, 'Donkey Cart reroll must cost exactly 100G each time');
+    for (const slot of fiveSlots) {
+      const distToCart = Math.hypot(
+        slot.x - SHOP_DONKEY_CART_SLOT.x,
+        slot.z - SHOP_DONKEY_CART_SLOT.z
+      );
+      assert.ok(
+        distToCart >= 4.0,
+        `Donkey Cart must sit well clear of merchant booth ${slot.index} (dist=${distToCart.toFixed(2)})`
+      );
+    }
+    const cartToPlaza = Math.hypot(
+      SHOP_DONKEY_CART_SLOT.x - SHOP_PLAZA_CENTER.x,
+      SHOP_DONKEY_CART_SLOT.z - SHOP_PLAZA_CENTER.z
+    );
+    assert.ok(cartToPlaza >= 4.0, 'Donkey Cart must leave the central plaza open for the Necromancer');
+
+    const rerollState = createInitialCampaignState('campaign', 'standard');
+    rerollState.stolenGold = 99;
+    const initialOffer = buildShopItems(rerollState);
+    assert.equal(rerollShop(rerollState), false, 'Reroll must fail when player has < 100G');
+    assert.equal(rerollState.stolenGold, 99, 'Failed reroll must not deduct gold');
+    assert.equal(getShopRerollCount(rerollState), 0);
+
+    // Buy all 5 merchants so every single booth is Sold Out
+    for (const it of initialOffer) {
+      recordShopPurchase(rerollState, it.id);
+    }
+    const allSoldOut = buildShopItems(rerollState);
+    assert.equal(
+      allSoldOut.filter((it) => it.disabledReason?.startsWith('Sold Out')).length,
+      5,
+      'All 5 booths must be Sold Out after purchasing 1 item from each'
+    );
+
+    // Pay 100G at the Donkey Cart -> restocks all 5 booths and advances reroll seed!
+    rerollState.stolenGold = 250;
+    assert.equal(rerollShop(rerollState), true, 'Reroll must succeed with >= 100G');
+    assert.equal(rerollState.stolenGold, 150, 'Reroll must deduct exactly 100G');
+    assert.equal(getShopRerollCount(rerollState), 1);
+
+    const rerolledOffer = buildShopItems(rerollState);
+    assert.equal(rerolledOffer.length, SHOP_ITEMS_PER_VISIT);
+    assert.equal(
+      rerolledOffer.filter((it) => it.disabledReason?.startsWith('Sold Out')).length,
+      0,
+      'Donkey Cart reroll must restock all 5 booths cleanly'
+    );
+    // Closing and reopening without another reroll stays deterministic!
+    assert.deepEqual(
+      buildShopItems(rerollState).map((it) => it.id),
+      rerolledOffer.map((it) => it.id),
+      'Rerolled shop stock must remain deterministic on reopen until rerolled again'
+    );
+
+    // Second reroll costs another 100G each time
+    recordShopPurchase(rerollState, rerolledOffer[0].id);
+    assert.equal(rerollShop(rerollState), true);
+    assert.equal(rerollState.stolenGold, 50);
+    assert.equal(getShopRerollCount(rerollState), 2);
+    assert.equal(
+      buildShopItems(rerollState).filter((it) => it.disabledReason?.startsWith('Sold Out')).length,
+      0
+    );
+    // Third reroll with 50G left must fail
+    assert.equal(rerollShop(rerollState), false);
+    assert.equal(rerollState.stolenGold, 50);
   });
 });

@@ -30,8 +30,11 @@ import {
 } from './hordeRules';
 import { SpatialHashGrid } from './spatialHash';
 import {
+  ARCANE_UPRISING_TUNING,
   computeSquirrelEventWaveCount,
   getSpecialEventCutscene,
+  isUprisingEligibleLieutenant,
+  isUprisingEligibleSkeleton,
   pickRivalNecroSpell,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
@@ -106,6 +109,7 @@ interface LingeringZone {
   damagePerTick: number;
   slowDuration: number;
   color: number;
+  hostile?: boolean;
   mesh: THREE.Group;
 }
 
@@ -498,14 +502,38 @@ export class GameEngine {
     this.spawnFloatText(pos.x, 3.4, pos.z, 'PURCHASED!', '#ffe07a');
   }
 
+  public celebrateShopReroll(): void {
+    if (!this.shopScene) return;
+    this.shopScene.triggerDonkeyCartCelebration();
+    const cartIdx = this.shopScene.getDonkeyCartIndex();
+    const cartPos = this.shopScene.getBoothPosition(cartIdx);
+    this.arena.addShake(0.32);
+    if (cartPos) {
+      this.spawnRingVfx(cartPos.x, cartPos.z, 4.6, 0xffd166, 0.8);
+      this.spawnRingVfx(cartPos.x, cartPos.z, 3.2, 0xffe89e, 0.6);
+      this.spawnBurstParticles(cartPos.x, 1.9, cartPos.z, 0xffd166, 22, 6.2);
+      this.spawnFloatText(cartPos.x, 3.3, cartPos.z, 'SHOPS REROLLED!', '#ffe07a');
+    }
+    // Restock shimmer bursts across all 5 newly rolled merchant booths!
+    for (let i = 0; i < cartIdx; i++) {
+      const pos = this.shopScene.getBoothPosition(i);
+      if (!pos) continue;
+      this.spawnRingVfx(pos.x, pos.z, 2.8, pos.accentHex, 0.65);
+      this.spawnBurstParticles(pos.x, 1.6, pos.z, pos.accentHex, 10, 4.4);
+      this.spawnBurstParticles(pos.x, 1.7, pos.z, 0xffd166, 6, 3.8);
+    }
+  }
+
   public getShopBoothScreenAnchors(): Array<{ index: number; sx: number; sy: number }> {
     if (!this.shopScene) return [];
     const out: Array<{ index: number; sx: number; sy: number }> = [];
     const count = this.shopScene.getBoothCount();
+    const cartIdx = this.shopScene.getDonkeyCartIndex();
     for (let i = 0; i < count; i++) {
       const pos = this.shopScene.getBoothPosition(i);
       if (!pos) continue;
-      const { sx, sy } = this.arena.worldToScreen(pos.x, 3.55, pos.z);
+      const anchorY = i === cartIdx ? 3.05 : 3.55;
+      const { sx, sy } = this.arena.worldToScreen(pos.x, anchorY, pos.z);
       out.push({ index: i, sx, sy });
     }
     return out;
@@ -1248,7 +1276,12 @@ export class GameEngine {
     focusUnit: Unit | null,
     focusX: number,
     focusZ: number,
-    opts?: { dragonElement?: DragonElement; bossName?: string; turnedCount?: number }
+    opts?: {
+      dragonElement?: DragonElement;
+      bossName?: string;
+      turnedCount?: number;
+      turnedLieutenants?: number;
+    }
   ): void {
     const info = getSpecialEventCutscene(event, opts);
     this.cutsceneMode = 'special_event';
@@ -3200,28 +3233,47 @@ export class GameEngine {
       }
 
       if (u.kind === 'golem_clay' && u.specialTimer <= 0) {
-        // Clay Golem taunt pulse draws nearby enemies onto itself
+        const betrayed = u.betrayedTimer > 0;
         u.specialTimer = 5.5;
-        this.spawnRingVfx(u.x, u.z, 5.5, PALETTE.clayGlow, 0.55);
+        this.spawnRingVfx(u.x, u.z, 5.5, betrayed ? 0xff2e68 : PALETTE.clayGlow, 0.55);
         const nearby = this.grid.queryRadius(u.x, u.z, 5.5, this.targetScratch);
-        for (const e of nearby) {
-          if (e.faction === 'enemy') e.targetId = u.id;
+        if (betrayed) {
+          // Corrupted Clay Golem unleashes a cursed shockwave that slows & damages loyal forces
+          const pulseDmg = Math.max(8, Math.round(u.damage * 0.65));
+          for (const e of nearby) {
+            if (e.faction === 'player' && e.betrayedTimer <= 0 && !e.dead && e.id !== u.id) {
+              e.slowTimer = Math.max(e.slowTimer, 1.8);
+              this.damageUnit(e, pulseDmg, '#ff5ca8');
+            }
+          }
+          this.spawnFloatText(u.x, 2.3, u.z, 'CURSED TAUNT!', '#ff4d88');
+        } else {
+          // Clay Golem taunt pulse draws nearby enemies onto itself
+          for (const e of nearby) {
+            if (e.faction === 'enemy') e.targetId = u.id;
+          }
+          this.spawnFloatText(u.x, 2.3, u.z, 'TAUNT', '#e6b25e');
         }
-        this.spawnFloatText(u.x, 2.3, u.z, 'TAUNT', '#e6b25e');
       }
 
       if (u.kind === 'golem_stone' && u.specialTimer <= 0) {
+        const betrayed = u.betrayedTimer > 0;
         const nearby = this.grid.queryRadius(u.x, u.z, 3.6, this.targetScratch);
-        const foes = nearby.filter((e) => e.faction === 'enemy');
-        if (foes.length >= 2) {
+        const foes = nearby.filter((e) =>
+          betrayed
+            ? e.faction === 'player' && e.betrayedTimer <= 0 && !e.dead && e.id !== u.id
+            : e.faction === 'enemy' && !e.dead
+        );
+        if (foes.length >= 2 || (betrayed && foes.some((e) => e.kind === 'necromancer'))) {
           u.specialTimer = 5.0;
           u.swingAnim = 1.0;
-          this.spawnRingVfx(u.x, u.z, 3.6, PALETTE.stoneGlow, 0.5);
+          this.spawnRingVfx(u.x, u.z, 3.6, betrayed ? 0xff2e68 : PALETTE.stoneGlow, 0.5);
           this.arena.addShake(0.25);
           sound.playHit(true, true);
           for (const e of foes) {
-            e.stunTimer = Math.max(e.stunTimer, 1.4);
-            this.damageUnit(e, 26, '#87e5f5');
+            const stunDur = betrayed && e.kind === 'necromancer' ? 0.7 : 1.4;
+            e.stunTimer = Math.max(e.stunTimer, stunDur);
+            this.damageUnit(e, betrayed ? 22 : 26, betrayed ? '#ff5ca8' : '#87e5f5');
           }
         }
       }
@@ -3591,46 +3643,81 @@ export class GameEngine {
         }
       }
 
-      // Rare Temple Archmage Boss: casts "UPRISING" to temporarily turn player skeletons against you!
+      // Rare Temple Archmage Boss: casts "UPRISING" to corrupt player skeletons & non-dragon lieutenants!
       if (u.kind === 'arcane_archmage' && u.specialTimer <= 0) {
         const targetPos = player && !player.dead ? player : u;
         u.swingAnim = 1.0;
         const archMove = this.omniCycleIdx++ % 2;
         if (archMove === 0) {
-          u.specialTimer = 8.2;
-          const victimIds = selectUprisingTargets(this.units, 0.45);
+          u.specialTimer = ARCANE_UPRISING_TUNING.castCooldownSec;
+          const victimIds = selectUprisingTargets(
+            this.units,
+            ARCANE_UPRISING_TUNING.skeletonRatio,
+            ARCANE_UPRISING_TUNING.lieutenantRatio
+          );
           sound.playUprising();
           this.arena.addShake(0.42);
           this.spawnRingVfx(u.x, u.z, 9.5, 0xff2e68, 0.8);
           this.spawnRingVfx(u.x, u.z, 6.0, 0xdf58ff, 0.65);
           this.spawnFloatText(u.x, 3.3, u.z, 'UPRISING!', '#ff5ca8');
+          // Friendly Undead Dragons visibly shrug off the Archmage's mind-control curse!
+          for (const ally of this.units) {
+            if (!ally.dead && ally.faction === 'player' && isAllyDragonKind(ally.kind)) {
+              this.spawnRingVfx(ally.x, ally.z, 2.8, 0xffd166, 0.55);
+              this.spawnFloatText(ally.x, 2.7, ally.z, 'DRACONIC WILL!', '#ffe07a');
+            }
+          }
           if (victimIds.length > 0) {
             const victimSet = new Set(victimIds);
+            let turnedSkeletons = 0;
+            let turnedLieutenants = 0;
             for (const ally of this.units) {
               if (victimSet.has(ally.id)) {
-                ally.betrayedTimer = 5.5;
+                ally.betrayedTimer = ARCANE_UPRISING_TUNING.durationSec;
                 ally.targetId = player?.id ?? null;
-                this.spawnRingVfx(ally.x, ally.z, 1.6, 0xff2e68, 0.45);
-                this.spawnFloatText(ally.x, 1.9, ally.z, 'BETRAYED!', '#ff4d88');
+                const isLt = isUprisingEligibleLieutenant(ally.kind);
+                if (isLt) {
+                  turnedLieutenants++;
+                  this.spawnRingVfx(ally.x, ally.z, 2.4, 0xff2e68, 0.65);
+                  this.spawnFloatText(ally.x, 2.4, ally.z, 'LIEUTENANT BETRAYED!', '#ff3864');
+                } else {
+                  if (isUprisingEligibleSkeleton(ally.kind)) turnedSkeletons++;
+                  this.spawnRingVfx(ally.x, ally.z, 1.6, 0xff2e68, 0.45);
+                  this.spawnFloatText(ally.x, 1.9, ally.z, 'BETRAYED!', '#ff4d88');
+                }
               }
             }
+            const durLabel = `${Math.round(ARCANE_UPRISING_TUNING.durationSec)}s`;
+            const ltLabel = turnedLieutenants === 1 ? 'LIEUTENANT' : 'LIEUTENANTS';
+            let bannerBody = '';
+            if (turnedSkeletons > 0 && turnedLieutenants > 0) {
+              bannerBody = `${turnedSkeletons} SKELETONS & ${turnedLieutenants} ${ltLabel}`;
+            } else if (turnedLieutenants > 0) {
+              bannerBody = `${turnedLieutenants} ${ltLabel}`;
+            } else {
+              bannerBody = `${turnedSkeletons} SKELETONS`;
+            }
             this.callbacks.onBanner(
-              `👁 UPRISING! ${victimIds.length} SKELETONS TURNED AGAINST YOU (5.5s)!`
+              `👁 UPRISING! ${bannerBody} TURNED AGAINST YOU (${durLabel})!`
             );
             if (!this.uprisingCutsceneShown) {
               this.uprisingCutsceneShown = true;
               this.startSpecialEventCutscene('arcane_uprising', u, u.x, u.z, {
                 bossName: u.bossName,
-                turnedCount: victimIds.length,
+                turnedCount: turnedSkeletons,
+                turnedLieutenants,
               });
             }
             telemetry.log('special_event_trigger', {
               event: 'arcane_uprising',
               nodeId: this.activeNode?.id ?? null,
               turnedCount: victimIds.length,
+              turnedSkeletons,
+              turnedLieutenants,
+              durationSec: ARCANE_UPRISING_TUNING.durationSec,
             });
           } else {
-            // Fallback arcane shockwave if player currently has no skeletons
+            // Fallback arcane shockwave if player currently has no susceptible forces
             this.spawnTelegraphAoE(targetPos.x, targetPos.z, 4.4, 1.15, Math.round(u.damage * 1.1), 'enemy', 0xdf58ff);
           }
         } else {
@@ -3826,7 +3913,7 @@ export class GameEngine {
       // Sticky preference if already locked onto a taunting Clay Golem
       if (u.faction === 'enemy' && u.targetId !== null) {
         const locked = this.unitMap.get(u.targetId);
-        if (locked && !locked.dead && locked.kind === 'golem_clay') {
+        if (locked && !locked.dead && locked.kind === 'golem_clay' && locked.betrayedTimer <= 0) {
           const d = Math.hypot(locked.x - u.x, locked.z - u.z);
           if (d < 6.5) bestTarget = locked;
         }
@@ -3847,9 +3934,9 @@ export class GameEngine {
           if (u.isFlying && cand.kind === 'necromancer') {
             score *= 8.5;
           }
-          // Hostile / rival skeleton warriors love charging the player!
+          // Hostile / rival skeleton warriors & betrayed lieutenants love hunting the player!
           if (
-            (u.kind === 'skeleton' || u.kind === 'skeleton_brute') &&
+            (u.kind === 'skeleton' || u.kind === 'skeleton_brute' || isUprisingEligibleLieutenant(u.kind)) &&
             (u.faction === 'enemy' || u.betrayedTimer > 0) &&
             cand.kind === 'necromancer'
           ) {
@@ -3867,7 +3954,7 @@ export class GameEngine {
       }
 
       // Fallback global scan only if nothing within local spatial radius
-      if (!bestTarget && (u.faction !== 'player' || this.stance === 'aggressive')) {
+      if (!bestTarget && (u.faction !== 'player' || u.betrayedTimer > 0 || this.stance === 'aggressive')) {
         for (let k = 0; k < this.units.length; k++) {
           const cand = this.units[k];
           if (!isValidTarget(cand)) continue;
@@ -3967,7 +4054,7 @@ export class GameEngine {
         u.kind === 'flying_demon' ||
         u.kind === 'rival_necromancer';
 
-      if (bestTarget && !(u.faction === 'player' && this.recallTimer > 0)) {
+      if (bestTarget && !(u.faction === 'player' && u.betrayedTimer <= 0 && this.recallTimer > 0)) {
         const dx = bestTarget.x - u.x;
         const dz = bestTarget.z - u.z;
         const dist = Math.hypot(dx, dz);
@@ -4372,56 +4459,89 @@ export class GameEngine {
     }
 
     // Cultist Mage Apprentices: cast basic versions of the PC's Fire, Ice, and Lightning spells!
+    // When betrayed by Arcane Uprising, their spells turn crimson and target loyal player forces!
     if (attacker.kind === 'apprentice_fire') {
+      const betrayed = attacker.betrayedTimer > 0;
       const radius = 2.7;
-      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
-      this.spawnRingVfx(target.x, target.z, radius, 0xe8612c, 0.45);
-      this.spawnFirePillarVfx(target.x, target.z, radius * 0.42, 0xff6b24, 3.2);
-      this.spawnBurstParticles(target.x, 0.45, target.z, 0xff7b29, 12, 4.8);
+      const spellDmg = Math.round(
+        attacker.damage * (betrayed ? 0.65 : (this.campaignState?.spellPower ?? 1))
+      );
+      this.spawnRingVfx(target.x, target.z, radius, betrayed ? 0xff2e68 : 0xe8612c, 0.45);
+      this.spawnFirePillarVfx(target.x, target.z, radius * 0.42, betrayed ? 0xff3864 : 0xff6b24, 3.2);
+      this.spawnBurstParticles(target.x, 0.45, target.z, betrayed ? 0xff4d88 : 0xff7b29, 12, 4.8);
       sound.playHordeSpell('fire', true);
       const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
       for (const foe of hits) {
-        if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
+        const validFoe = betrayed
+          ? foe.faction === 'player' && foe.betrayedTimer <= 0
+          : foe.faction !== 'player';
+        if (validFoe && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
           foe.burnTimer = Math.max(foe.burnTimer, 3.0);
-          this.damageUnit(foe, spellDmg, '#ff8647');
+          this.damageUnit(foe, spellDmg, betrayed ? '#ff5ca8' : '#ff8647');
         }
       }
       return;
     }
 
     if (attacker.kind === 'apprentice_ice') {
+      const betrayed = attacker.betrayedTimer > 0;
       const radius = 3.0;
-      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
-      this.spawnRingVfx(target.x, target.z, radius, 0x6ec9f0, 0.48);
-      this.spawnBurstParticles(target.x, 0.45, target.z, 0x8ce8ff, 12, 4.0);
-      this.spawnLingeringBlizzard(target.x, target.z, radius * 0.9, 2.2, Math.max(8, Math.round(spellDmg * 0.28)), 3.2, 0x6ec9f0);
+      const spellDmg = Math.round(
+        attacker.damage * (betrayed ? 0.65 : (this.campaignState?.spellPower ?? 1))
+      );
+      const fxCol = betrayed ? 0xff4d88 : 0x6ec9f0;
+      this.spawnRingVfx(target.x, target.z, radius, fxCol, 0.48);
+      this.spawnBurstParticles(target.x, 0.45, target.z, betrayed ? 0xff7aa8 : 0x8ce8ff, 12, 4.0);
+      this.spawnLingeringBlizzard(
+        target.x,
+        target.z,
+        radius * 0.9,
+        2.2,
+        Math.max(8, Math.round(spellDmg * 0.28)),
+        betrayed ? 2.2 : 3.2,
+        fxCol,
+        betrayed
+      );
       sound.playHordeSpell('ice', true);
       const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
       for (const foe of hits) {
-        if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
-          foe.slowTimer = Math.max(foe.slowTimer, 3.5);
-          this.damageUnit(foe, spellDmg, '#80dcff');
+        const validFoe = betrayed
+          ? foe.faction === 'player' && foe.betrayedTimer <= 0
+          : foe.faction !== 'player';
+        if (validFoe && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
+          foe.slowTimer = Math.max(foe.slowTimer, betrayed ? 2.2 : 3.5);
+          this.damageUnit(foe, spellDmg, betrayed ? '#ff6ba6' : '#80dcff');
         }
       }
       return;
     }
 
     if (attacker.kind === 'apprentice_lightning') {
-      const spellDmg = Math.round(attacker.damage * (this.campaignState?.spellPower ?? 1));
+      const betrayed = attacker.betrayedTimer > 0;
+      const spellDmg = Math.round(
+        attacker.damage * (betrayed ? 0.65 : (this.campaignState?.spellPower ?? 1))
+      );
+      const arcHex = betrayed ? 0xff4d88 : 0x8af0ff;
+      const arcCss = betrayed ? '#ff5ca8' : '#8af0ff';
       const visited = new Set<number>([target.id]);
       let fromX = attacker.x;
       let fromZ = attacker.z;
       let cur: Unit | null = target;
       sound.playHordeSpell('lightning', true);
       for (let hop = 0; hop < 4 && cur && !cur.dead; hop++) {
-        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0x8af0ff, false);
-        this.spawnBurstParticles(cur.x, 0.85, cur.z, 0x8af0ff, 5, 3.2);
-        this.damageUnit(cur, Math.round(spellDmg * (1 - hop * 0.08)), '#8af0ff');
+        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, arcHex, false);
+        this.spawnBurstParticles(cur.x, 0.85, cur.z, arcHex, 5, 3.2);
+        this.damageUnit(cur, Math.round(spellDmg * (1 - hop * 0.08)), arcCss);
         fromX = cur.x;
         fromZ = cur.z;
         const nxt: Unit | undefined = this.grid
           .queryRadius(cur.x, cur.z, 5.6, [])
-          .filter((n) => n.faction !== 'player' && !n.dead && !visited.has(n.id))
+          .filter((n) => {
+            const validHop = betrayed
+              ? n.faction === 'player' && n.betrayedTimer <= 0
+              : n.faction !== 'player';
+            return validHop && !n.dead && !visited.has(n.id);
+          })
           .sort((a, b) => Math.hypot(a.x - fromX, a.z - fromZ) - Math.hypot(b.x - fromX, b.z - fromZ))[0];
         if (nxt) {
           visited.add(nxt.id);
@@ -4710,11 +4830,18 @@ export class GameEngine {
       }
 
       if (u.kind === 'arcane_archmage') {
-        // Slaying the Rare Archmage instantly frees any betrayed skeletons!
+        // Slaying the Rare Archmage instantly frees any betrayed skeletons & lieutenants!
         for (const ally of this.units) {
           if (ally.betrayedTimer > 0) {
             ally.betrayedTimer = 0;
             ally.targetId = null;
+          }
+        }
+        // Also disperse any cursed hostile blizzard zones left by betrayed apprentices
+        for (let zi = this.lingeringZones.length - 1; zi >= 0; zi--) {
+          if (this.lingeringZones[zi].hostile) {
+            this.arena.scene.remove(this.lingeringZones[zi].mesh);
+            this.lingeringZones.splice(zi, 1);
           }
         }
         this.callbacks.onBanner('👁 ARCHMAGE SLAIN — UPRISING BROKEN!');
@@ -5013,7 +5140,8 @@ export class GameEngine {
     duration: number,
     damagePerTick: number,
     slowDuration: number,
-    color: number
+    color: number,
+    hostile = false
   ): void {
     const group = new THREE.Group();
     group.position.set(x, 0.05, z);
@@ -5034,7 +5162,7 @@ export class GameEngine {
     const rim = new THREE.Mesh(
       new THREE.RingGeometry(radius - 0.2, radius, 32),
       new THREE.MeshBasicMaterial({
-        color: 0xd8f8ff,
+        color: hostile ? 0xff7aa8 : 0xd8f8ff,
         transparent: true,
         opacity: 0.65,
         side: THREE.DoubleSide,
@@ -5056,6 +5184,7 @@ export class GameEngine {
       damagePerTick,
       slowDuration,
       color,
+      hostile,
       mesh: group,
     });
   }
@@ -5079,10 +5208,13 @@ export class GameEngine {
         );
         const hits = this.grid.queryRadius(z.x, z.z, z.radius + 1.2, []);
         for (const u of hits) {
-          if (u.faction !== 'player' && !u.dead && Math.hypot(u.x - z.x, u.z - z.z) <= z.radius + u.radius) {
+          const validZoneHit = z.hostile
+            ? u.faction === 'player' && u.betrayedTimer <= 0
+            : u.faction !== 'player';
+          if (validZoneHit && !u.dead && Math.hypot(u.x - z.x, u.z - z.z) <= z.radius + u.radius) {
             if (z.slowDuration > 0) {
               u.slowTimer = Math.max(u.slowTimer, z.slowDuration * 0.6);
-              this.damageUnit(u, z.damagePerTick, '#9ee8ff');
+              this.damageUnit(u, z.damagePerTick, z.hostile ? '#ff6ba6' : '#9ee8ff');
             } else {
               u.burnTimer = Math.max(u.burnTimer, 2.8);
               this.damageUnit(u, z.damagePerTick, '#ff9947');
@@ -5419,7 +5551,14 @@ export class GameEngine {
 
   public getHudSnapshot(): HudSnapshot {
     const player = this.player;
-    const lieutenants: Array<{ name: string; hp: number; maxHp: number; color: string; badge: string }> = [];
+    const lieutenants: Array<{
+      name: string;
+      hp: number;
+      maxHp: number;
+      color: string;
+      badge: string;
+      betrayedSec?: number;
+    }> = [];
 
     for (const u of this.units) {
       if (u.dead || u.faction !== 'player') continue;
@@ -5431,6 +5570,7 @@ export class GameEngine {
           maxHp: u.maxHp,
           color: el === 'fire' ? '#ff6f24' : el === 'ice' ? '#6ec9f0' : '#b78cff',
           badge: el === 'fire' ? '🔥🐉' : el === 'ice' ? '❄🐉' : '⚡🐉',
+          betrayedSec: 0,
         });
       } else if (u.golemVariant) {
         const v = u.golemVariant;
@@ -5440,6 +5580,7 @@ export class GameEngine {
           maxHp: u.maxHp,
           color: v === 'clay' ? '#b37a42' : v === 'stone' ? '#67b7cc' : '#c93338',
           badge: '🗿',
+          betrayedSec: u.betrayedTimer > 0 ? Math.ceil(u.betrayedTimer) : 0,
         });
       } else if (u.apprenticeElement) {
         const el = u.apprenticeElement;
@@ -5449,6 +5590,7 @@ export class GameEngine {
           maxHp: u.maxHp,
           color: el === 'fire' ? '#ff7b29' : el === 'ice' ? '#70e4ff' : '#c08aff',
           badge: el === 'fire' ? '🔥🧙' : el === 'ice' ? '❄🧙' : '⚡🧙',
+          betrayedSec: u.betrayedTimer > 0 ? Math.ceil(u.betrayedTimer) : 0,
         });
       }
     }

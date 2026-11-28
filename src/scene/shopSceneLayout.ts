@@ -110,6 +110,18 @@ export function getShopBoothSlotsForCount(count: number): readonly ShopBoothSlot
 
 export const SHOP_PLAZA_CENTER = { x: 1.55, z: 1.55 } as const;
 
+/**
+ * Foreground-right plaza station for the wandering Donkey Supply Cart (rerolls all 5 shops for 100g).
+ * Placed at screen coords (s = +6.8, u = -2.5) so it sits cleanly clear of Booth 4 and the bottom dock.
+ */
+export const SHOP_DONKEY_CART_SLOT = {
+  x: +((6.8 - -2.5) * INV_SQRT2).toFixed(2),
+  z: +((-6.8 - -2.5) * INV_SQRT2).toFixed(2),
+  screenOrderX: 6.8,
+  accentHex: 0xffd166,
+  accentCss: '#ffd166',
+} as const;
+
 const THEME_CONFIGS: Record<TownTheme, Omit<ShopTownThemeConfig, 'townName' | 'isCastle'>> = {
   neutral: {
     theme: 'neutral',

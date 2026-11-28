@@ -5,6 +5,7 @@ import type { CampaignState, UnitVisualRig } from '../types';
 import {
   getShopBoothArchetype,
   getShopBoothSlotsForCount,
+  SHOP_DONKEY_CART_SLOT,
   SHOP_PLAZA_CENTER,
   type ShopBoothPropKind,
   type ShopTownThemeConfig,
@@ -55,6 +56,25 @@ interface BuiltBooth {
   selectRing: THREE.Mesh;
 }
 
+interface BuiltDonkeyCart {
+  index: number;
+  x: number;
+  z: number;
+  accentHex: number;
+  group: THREE.Group;
+  donkeyBody: THREE.Group;
+  donkeyHead: THREE.Group;
+  leftEar: THREE.Group;
+  rightEar: THREE.Group;
+  tailPivot: THREE.Group;
+  donkeyLegs: THREE.Object3D[];
+  wheels: THREE.Group[];
+  lantern: THREE.Group;
+  lanternLight: THREE.PointLight;
+  selectRing: THREE.Mesh;
+  floatingDice: THREE.Object3D;
+}
+
 /**
  * Full 3D Town-Themed Dark Market Scene built directly inside the live ArenaScene,
  * reusing existing town environment props, voxel character rigs, and themed materials.
@@ -62,6 +82,7 @@ interface BuiltBooth {
 export class ShopScene3D {
   public readonly root = new THREE.Group();
   private readonly booths: BuiltBooth[] = [];
+  private readonly donkeyCart: BuiltDonkeyCart;
   private readonly crowd: ShopMarketCrowd;
   private readonly playerRig: UnitVisualRig;
   private playerX: number = SHOP_PLAZA_CENTER.x;
@@ -69,6 +90,7 @@ export class ShopScene3D {
   private playerFacing = Math.PI * 1.25;
   private selectedIndex = 0;
   private elapsed = 0;
+  private cartCelebrationTimer = 0;
   private readonly campFlames: THREE.Object3D[] = [];
 
   constructor(
@@ -91,16 +113,21 @@ export class ShopScene3D {
       this.root.add(built.group);
     }
 
+    // Build the wandering Donkey Supply Cart (rerolls & restocks all 5 shops for 100g)
+    this.donkeyCart = this.buildDonkeyCart(this.booths.length, townContext);
+    this.root.add(this.donkeyCart.group);
+
     // Place the player's own Necromancer in the plaza (or right beside initialIndex on refresh)
     this.playerRig = buildUnitRig('necromancer', 1.22, 'player');
     this.setSelectedIndex(initialIndex);
-    const active = this.booths[this.selectedIndex];
+    const active = this.getStationPos(this.selectedIndex);
     if (active && initialIndex > 0) {
       const dxC = SHOP_PLAZA_CENTER.x - active.x;
       const dzC = SHOP_PLAZA_CENTER.z - active.z;
       const len = Math.max(0.01, Math.hypot(dxC, dzC));
-      this.playerX = active.x + (dxC / len) * 3.1;
-      this.playerZ = active.z + (dzC / len) * 3.1;
+      const standDist = this.selectedIndex === this.donkeyCart.index ? 3.25 : 3.1;
+      this.playerX = active.x + (dxC / len) * standDist;
+      this.playerZ = active.z + (dzC / len) * standDist;
       this.playerFacing = Math.atan2(active.x - this.playerX, active.z - this.playerZ);
     }
     this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
@@ -412,9 +439,231 @@ export class ShopScene3D {
     return { display, baseY };
   }
 
+  /**
+   * Builds the procedural 3D wandering Donkey Supply Cart (donkey with long animated ears,
+   * wooden flatbed cart with spoked wheels, overflowing contraband cargo, hooded driver,
+   * hanging lantern & golden floating reroll die) for restocking & rerolling all 5 shops!
+   */
+  private buildDonkeyCart(index: number, ctx: ShopTownThemeConfig): BuiltDonkeyCart {
+    const { x, z, accentHex } = SHOP_DONKEY_CART_SLOT;
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    group.lookAt(SHOP_PLAZA_CENTER.x, 0, SHOP_PLAZA_CENTER.z);
+    // Slight 3/4 turn so both the donkey in front and loaded cargo cart behind shine clearly
+    group.rotation.y -= 0.34;
+
+    // 1. Hitched Voxel Donkey (local z = +1.35, facing +z)
+    const donkeyBody = new THREE.Group();
+    donkeyBody.position.set(0, 0, 1.32);
+    // Torso, cream belly, dark dorsal stripe & leather collar harness
+    addBox(donkeyBody, 0.7, 0.58, 1.18, 0, 0.86, 0, 0x7d7670);
+    addBox(donkeyBody, 0.56, 0.16, 1.0, 0, 0.56, 0, 0xb5aa9e);
+    addBox(donkeyBody, 0.14, 0.08, 1.14, 0, 1.16, -0.02, 0x453f3b);
+    addBox(donkeyBody, 0.76, 0.5, 0.18, 0, 0.88, 0.44, 0x593a22);
+    addBox(donkeyBody, 0.18, 0.18, 0.22, 0, 0.88, 0.46, 0xd4a644, 0xd4a644, 0.5);
+
+    // 4 Donkey Legs with dark hooves
+    const donkeyLegs: THREE.Object3D[] = [];
+    const legOffsets: Array<[number, number]> = [
+      [-0.24, 0.38],
+      [0.24, 0.38],
+      [-0.24, -0.38],
+      [0.24, -0.38],
+    ];
+    for (const [lx, lz] of legOffsets) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(lx, 0.6, lz);
+      addBox(legPivot, 0.17, 0.46, 0.17, 0, -0.23, 0, 0x6f6862);
+      addBox(legPivot, 0.19, 0.14, 0.19, 0, -0.52, 0, 0x2b2624);
+      donkeyBody.add(legPivot);
+      donkeyLegs.push(legPivot);
+    }
+
+    // Neck, Head, Cream Muzzle & Iconic Long Animated Ears!
+    const donkeyHead = new THREE.Group();
+    donkeyHead.position.set(0, 1.06, 0.52);
+    // Neck & tufted dark mane
+    const neck = addBox(donkeyHead, 0.38, 0.52, 0.36, 0, 0.16, 0.14, 0x7a736d);
+    neck.rotation.x = 0.36;
+    addBox(donkeyHead, 0.12, 0.48, 0.14, 0, 0.24, 0.02, 0x3b3531);
+    // Cranium & muzzle
+    addBox(donkeyHead, 0.44, 0.38, 0.5, 0, 0.44, 0.34, 0x7d7670);
+    addBox(donkeyHead, 0.36, 0.28, 0.36, 0, 0.36, 0.64, 0xc9bfb2);
+    // Nostrils & bright expressive eyes
+    addBox(donkeyHead, 0.07, 0.06, 0.06, -0.09, 0.39, 0.82, 0x2a2422);
+    addBox(donkeyHead, 0.07, 0.06, 0.06, 0.09, 0.39, 0.82, 0x2a2422);
+    addBox(donkeyHead, 0.07, 0.08, 0.07, -0.22, 0.48, 0.44, 0x1e1a18);
+    addBox(donkeyHead, 0.07, 0.08, 0.07, 0.22, 0.48, 0.44, 0x1e1a18);
+    // Leather bridle straps
+    addBox(donkeyHead, 0.46, 0.07, 0.08, 0, 0.38, 0.5, 0x593a22);
+
+    const buildEar = (side: -1 | 1): THREE.Group => {
+      const earPivot = new THREE.Group();
+      earPivot.position.set(side * 0.15, 0.62, 0.24);
+      earPivot.rotation.z = side * -0.22;
+      earPivot.rotation.x = -0.15;
+      addBox(earPivot, 0.11, 0.56, 0.12, 0, 0.26, 0, 0x6f6862);
+      addBox(earPivot, 0.06, 0.42, 0.06, 0, 0.25, 0.05, 0xa88479);
+      return earPivot;
+    };
+    const leftEar = buildEar(-1);
+    const rightEar = buildEar(1);
+    donkeyHead.add(leftEar, rightEar);
+    donkeyBody.add(donkeyHead);
+
+    // Swishing tufted tail
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.94, -0.58);
+    addBox(tailPivot, 0.09, 0.42, 0.09, 0, -0.2, -0.04, 0x6f6862);
+    addBox(tailPivot, 0.14, 0.18, 0.14, 0, -0.44, -0.06, 0x35302c);
+    donkeyBody.add(tailPivot);
+
+    group.add(donkeyBody);
+
+    // 2. Twin Wooden Hitch Shafts connecting Donkey to Cart
+    for (const sx of [-0.52, 0.52]) {
+      addBox(group, 0.1, 0.1, 1.75, sx, 0.8, 0.72, 0x5c3e24);
+    }
+
+    // 3. Wooden Supply Cart Body (local z = -0.78)
+    const cartZ = -0.78;
+    // Flatbed & iron underside axle
+    addBox(group, 1.88, 0.16, 2.2, 0, 0.66, cartZ, 0x6e4b2c);
+    addBox(group, 2.28, 0.14, 0.16, 0, 0.56, cartZ, 0x2e2a28);
+    // Slatted wooden side walls & tailgate
+    for (const sx of [-0.9, 0.9]) {
+      addBox(group, 0.12, 0.62, 2.18, sx, 1.04, cartZ, 0x5b3d24);
+      addBox(group, 0.14, 0.1, 2.22, sx, 1.38, cartZ, ctx.awningTrim);
+    }
+    addBox(group, 1.88, 0.62, 0.12, 0, 1.04, cartZ - 1.06, 0x5b3d24);
+    addBox(group, 1.88, 0.42, 0.12, 0, 0.94, cartZ + 1.04, 0x5b3d24);
+    // Driver bench & hooded caravan peddler holding reins
+    addBox(group, 1.65, 0.14, 0.42, 0, 1.14, cartZ + 0.8, 0x7c5532);
+    addBox(group, 0.54, 0.56, 0.44, -0.25, 1.48, cartZ + 0.78, ctx.awningPrimary);
+    addBox(group, 0.4, 0.38, 0.4, -0.25, 1.94, cartZ + 0.78, 0x3b2a22);
+    addBox(group, 0.58, 0.1, 0.58, -0.25, 2.12, cartZ + 0.78, 0x593e24);
+
+    // 4. Two Large Spoked Wooden Wheels
+    const wheels: THREE.Group[] = [];
+    for (const wx of [-1.08, 1.08]) {
+      const wheel = new THREE.Group();
+      wheel.position.set(wx, 0.58, cartZ);
+      addBox(wheel, 0.18, 0.24, 0.24, 0, 0, 0, 0x2e2a28);
+      // 4 spokes (vertical, horizontal & 2 diagonals)
+      for (let sp = 0; sp < 4; sp++) {
+        const spoke = addBox(wheel, 0.1, 1.08, 0.1, 0, 0, 0, 0x6f4c2b);
+        spoke.rotation.x = (sp * Math.PI) / 4;
+      }
+      // Octagonal iron-rimmed tire segments
+      for (let seg = 0; seg < 8; seg++) {
+        const ang = (seg / 8) * Math.PI * 2;
+        const rim = addBox(
+          wheel,
+          0.14,
+          0.14,
+          0.44,
+          0,
+          Math.sin(ang) * 0.54,
+          Math.cos(ang) * 0.54,
+          0x3c2c1e
+        );
+        rim.rotation.x = -ang;
+      }
+      group.add(wheel);
+      wheels.push(wheel);
+    }
+
+    // 5. Overflowing Dark-Market Contraband Cargo inside the cart!
+    // Banded barrel
+    addBox(group, 0.62, 0.72, 0.62, -0.42, 1.12, cartZ - 0.48, PALETTE.woodMuted);
+    addBox(group, 0.66, 0.09, 0.66, -0.42, 1.28, cartZ - 0.48, 0x2b2726);
+    // Gold-bound treasure chest
+    addBox(group, 0.72, 0.48, 0.54, 0.36, 1.0, cartZ - 0.52, 0x4f3018);
+    addBox(group, 0.66, 0.12, 0.46, 0.36, 1.28, cartZ - 0.52, 0xffd166, 0xffb830, 1.6);
+    // Tied burlap supply sacks & glowing arcane scrolls
+    addBox(group, 0.58, 0.48, 0.56, 0.32, 0.98, cartZ + 0.12, 0xa89268);
+    addBox(group, 0.24, 0.52, 0.24, -0.35, 1.02, cartZ + 0.18, ctx.lanternHex, ctx.lanternHex, 1.5);
+
+    // 6. Hanging Brass Lantern Pole on Cart Corner
+    addBox(group, 0.12, 1.55, 0.12, 0.88, 1.78, cartZ + 0.96, 0x3b2c1e);
+    addBox(group, 0.1, 0.1, 0.48, 0.88, 2.52, cartZ + 1.18, 0x3b2c1e);
+    const lantern = new THREE.Group();
+    lantern.position.set(0.88, 2.48, cartZ + 1.38);
+    addBox(lantern, 0.06, 0.24, 0.06, 0, -0.12, 0, 0x222026);
+    addBox(lantern, 0.28, 0.34, 0.28, 0, -0.38, 0, 0xffd166, 0xffb830, 2.4);
+    group.add(lantern);
+
+    const lanternLight = new THREE.PointLight(0xffc95c, 16, 12, 1.5);
+    lanternLight.position.set(0.4, 2.4, cartZ + 1.2);
+    group.add(lanternLight);
+
+    // 7. Hovering Spinning Golden Reroll Relic above the Cargo
+    const floatingDice = new THREE.Group();
+    floatingDice.position.set(0, 2.25, cartZ - 0.2);
+    addBox(floatingDice, 0.44, 0.44, 0.44, 0, 0, 0, 0xffd166, 0xffb830, 1.45);
+    addBox(floatingDice, 0.5, 0.12, 0.12, 0, 0, 0, 0xfff5c8, 0xffe07a, 2.2);
+    addBox(floatingDice, 0.12, 0.5, 0.12, 0, 0, 0, 0xfff5c8, 0xffe07a, 2.2);
+    group.add(floatingDice);
+
+    // 8. Golden Ground Selection Ring under the Donkey Cart
+    const selectRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.55, 32),
+      new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    selectRing.rotation.x = -Math.PI / 2;
+    selectRing.position.set(0, 0.06, 0.2);
+    group.add(selectRing);
+
+    return {
+      index,
+      x,
+      z,
+      accentHex,
+      group,
+      donkeyBody,
+      donkeyHead,
+      leftEar,
+      rightEar,
+      tailPivot,
+      donkeyLegs,
+      wheels,
+      lantern,
+      lanternLight,
+      selectRing,
+      floatingDice,
+    };
+  }
+
+  private getStationPos(index: number): { x: number; z: number; accentHex: number } | null {
+    if (index === this.donkeyCart.index) {
+      return {
+        x: this.donkeyCart.x,
+        z: this.donkeyCart.z,
+        accentHex: this.donkeyCart.accentHex,
+      };
+    }
+    const b = this.booths[index];
+    return b ? { x: b.x, z: b.z, accentHex: b.accentHex } : null;
+  }
+
+  public getDonkeyCartIndex(): number {
+    return this.donkeyCart.index;
+  }
+
+  public triggerDonkeyCartCelebration(): void {
+    this.cartCelebrationTimer = 1.35;
+  }
+
   public setSelectedIndex(index: number): void {
-    if (this.booths.length === 0) return;
-    this.selectedIndex = ((index % this.booths.length) + this.booths.length) % this.booths.length;
+    const total = this.booths.length + 1;
+    if (total === 0) return;
+    this.selectedIndex = ((index % total) + total) % total;
   }
 
   public getSelectedBooth(): BuiltBooth | null {
@@ -422,12 +671,11 @@ export class ShopScene3D {
   }
 
   public getBoothPosition(index: number): { x: number; z: number; accentHex: number } | null {
-    const b = this.booths[index];
-    return b ? { x: b.x, z: b.z, accentHex: b.accentHex } : null;
+    return this.getStationPos(index);
   }
 
   public getBoothCount(): number {
-    return this.booths.length;
+    return this.booths.length + 1;
   }
 
   public pickBoothAtGround(gx: number, gz: number): number | null {
@@ -439,6 +687,10 @@ export class ShopScene3D {
         bestDist = d;
         bestIdx = b.index;
       }
+    }
+    const cartDist = Math.hypot(this.donkeyCart.x - gx, this.donkeyCart.z - gz);
+    if (cartDist < Math.min(bestDist, 3.45)) {
+      bestIdx = this.donkeyCart.index;
     }
     return bestIdx;
   }
@@ -481,14 +733,54 @@ export class ShopScene3D {
 
     this.crowd.update(dt);
 
-    // Move the player's Necromancer smoothly toward the front of the selected booth!
-    const active = this.booths[this.selectedIndex];
+    // Animate the wandering Donkey Supply Cart (ears, head nod, tail swish, lantern & reroll celebration!)
+    const dc = this.donkeyCart;
+    const cartSelected = this.selectedIndex === dc.index;
+    if (this.cartCelebrationTimer > 0) {
+      this.cartCelebrationTimer = Math.max(0, this.cartCelebrationTimer - dt);
+    }
+    const celebrating = this.cartCelebrationTimer > 0;
+    const earTwitch = celebrating ? Math.sin(this.elapsed * 20) * 0.35 : Math.sin(this.elapsed * 3.4) * 0.14;
+    dc.leftEar.rotation.x = -0.15 + earTwitch;
+    dc.rightEar.rotation.x = -0.15 - earTwitch * 0.85;
+    dc.donkeyHead.rotation.x = celebrating
+      ? -0.22 + Math.sin(this.elapsed * 16) * 0.18
+      : Math.sin(this.elapsed * 1.9) * 0.08;
+    dc.tailPivot.rotation.z = Math.sin(this.elapsed * (celebrating ? 14 : 4.2)) * 0.34;
+    dc.donkeyBody.position.y = celebrating ? Math.abs(Math.sin(this.elapsed * 15)) * 0.22 : 0;
+    for (let li = 0; li < dc.donkeyLegs.length; li++) {
+      dc.donkeyLegs[li].rotation.x = celebrating
+        ? Math.sin(this.elapsed * 16 + li * Math.PI * 0.5) * 0.45
+        : 0;
+    }
+    if (celebrating) {
+      for (const w of dc.wheels) {
+        w.rotation.x += dt * 7.5;
+      }
+    }
+    dc.lantern.rotation.z = Math.sin(this.elapsed * 2.8) * (celebrating ? 0.26 : 0.09);
+    dc.lanternLight.intensity =
+      (cartSelected || celebrating ? 28 : 14) + Math.sin(this.elapsed * 7.2) * 3.0;
+    dc.floatingDice.position.y =
+      2.28 + Math.sin(this.elapsed * 3.2) * (cartSelected || celebrating ? 0.22 : 0.11);
+    dc.floatingDice.rotation.y = this.elapsed * (celebrating ? 6.5 : cartSelected ? 2.4 : 1.1);
+    dc.floatingDice.rotation.x = this.elapsed * (celebrating ? 4.2 : 0.7);
+    const dcRingMat = dc.selectRing.material as THREE.MeshBasicMaterial;
+    dcRingMat.opacity =
+      cartSelected || celebrating ? 0.84 + Math.sin(this.elapsed * 5.2) * 0.14 : 0.22;
+    const dcRingScale =
+      cartSelected || celebrating ? 1.08 + Math.sin(this.elapsed * 4.8) * 0.05 : 0.9;
+    dc.selectRing.scale.set(dcRingScale, dcRingScale, 1);
+
+    // Move the player's Necromancer smoothly toward the front of the selected booth or Donkey Cart!
+    const active = this.getStationPos(this.selectedIndex);
     if (active) {
       const dxC = SHOP_PLAZA_CENTER.x - active.x;
       const dzC = SHOP_PLAZA_CENTER.z - active.z;
       const len = Math.max(0.01, Math.hypot(dxC, dzC));
-      const destX = active.x + (dxC / len) * 3.1;
-      const destZ = active.z + (dzC / len) * 3.1;
+      const standDist = cartSelected ? 3.25 : 3.1;
+      const destX = active.x + (dxC / len) * standDist;
+      const destZ = active.z + (dzC / len) * standDist;
 
       const moveDx = destX - this.playerX;
       const moveDz = destZ - this.playerZ;

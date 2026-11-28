@@ -1466,6 +1466,7 @@ export interface ShopItem {
 }
 
 export const SHOP_ITEMS_PER_VISIT = 5;
+export const SHOP_REROLL_COST = 100;
 
 export type ShopStoreId =
   | 'store_ossuary'
@@ -1507,6 +1508,31 @@ export function recordShopPurchase(state: CampaignState, itemId: string): void {
   }
 }
 
+export function getShopRerollCount(state: CampaignState): number {
+  const key = getShopLocationKey(state);
+  return state.shopRerollCountByLocation?.[key] ?? 0;
+}
+
+/**
+ * Pays the wandering Donkey Supply Cart 100g to reroll & restock ALL 5 Dark Market booths
+ * at the current town (clearing all Sold Out flags and advancing the deterministic reroll seed).
+ * Returns true if the reroll succeeded, false if the player lacks 100g.
+ */
+export function rerollShop(state: CampaignState): boolean {
+  if (state.stolenGold < SHOP_REROLL_COST) return false;
+  const key = getShopLocationKey(state);
+  state.stolenGold -= SHOP_REROLL_COST;
+  if (!state.shopRerollCountByLocation) {
+    state.shopRerollCountByLocation = {};
+  }
+  state.shopRerollCountByLocation[key] = (state.shopRerollCountByLocation[key] ?? 0) + 1;
+  if (!state.shopPurchasesByLocation) {
+    state.shopPurchasesByLocation = {};
+  }
+  state.shopPurchasesByLocation[key] = [];
+  return true;
+}
+
 function hashShopKey(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -1522,10 +1548,12 @@ function hashShopKey(str: string): number {
  * (deterministic per town so closing and reopening never rerolls stock; conquering a new town refreshes stock).
  */
 export function buildShopItems(state: CampaignState): ShopItem[] {
+  const rerollCount = getShopRerollCount(state);
   const upgradeable = SPELL_ORDER.filter((id) => (state.spellLevels[id] ?? 1) < 3).sort(
     (a, b) => (state.spellLevels[a] ?? 1) - (state.spellLevels[b] ?? 1)
   );
-  const targetSpell = upgradeable[0];
+  const targetSpell =
+    upgradeable.length > 0 ? upgradeable[rerollCount % upgradeable.length] : undefined;
   const spellItem: ShopItem = targetSpell
     ? (() => {
         const def = SPELL_DEFS[targetSpell];
@@ -1658,9 +1686,10 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
     },
   ];
 
-  // Deterministically curate exactly 3 stores per town shop visit — each store sells strictly 1 item per town!
+  // Deterministically curate exactly 5 stores per town shop visit — each store sells strictly 1 item per town!
+  // Paying the Donkey Supply Cart 100g increments rerollCount, clears sold-out flags, and shuffles a fresh lineup.
   const shopKey = getShopLocationKey(state);
-  const seed = hashShopKey(shopKey);
+  const seed = hashShopKey(rerollCount > 0 ? `${shopKey}:reroll:${rerollCount}` : shopKey);
   const rawBought = state.shopPurchasesByLocation?.[shopKey] ?? [];
   const boughtStores = new Set<ShopStoreId>(
     rawBought.map((entry) =>
@@ -1668,8 +1697,10 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
     )
   );
 
-  // Deterministic seeded Fisher-Yates shuffle over the FULL catalog so store order never shifts mid-visit!
-  const shuffled = [...fullCatalog];
+  // Rotate catalog start by rerollCount then run seeded Fisher-Yates over the FULL catalog so store order
+  // never shifts mid-visit when buying, yet visibly changes when rerolled at the Donkey Cart!
+  const rot = rerollCount % fullCatalog.length;
+  const shuffled = [...fullCatalog.slice(rot), ...fullCatalog.slice(0, rot)];
   let rng = seed || 1337;
   for (let i = shuffled.length - 1; i > 0; i--) {
     rng = Math.imul(rng ^ (rng >>> 15), 2246822519) >>> 0;

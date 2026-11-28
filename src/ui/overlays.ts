@@ -2,8 +2,10 @@ import {
   DRAGON_ELEMENT_META,
   getAvailableNodeIds,
   getAvailableRegionIds,
+  getShopRerollCount,
   KING_ELEMENT_META,
   NODE_META,
+  SHOP_REROLL_COST,
   TOWN_THEME_META,
   type ShopItem,
 } from '../campaign/mapGen';
@@ -87,6 +89,7 @@ export interface OverlayCallbacks {
   onSelectShopBooth: (index: number) => void;
   onClickShopCanvas: (clientX: number, clientY: number) => number | null;
   onBuyShopItem: (item: ShopItem, boothIndex: number, returnTo: 'world' | 'region') => void;
+  onRerollShop: (selectedIndex: number, returnTo: 'world' | 'region') => void;
   onCloseShop: (returnTo: 'world' | 'region') => void;
   onSaveGame: () => void;
   onLoadGame: () => void;
@@ -1841,13 +1844,22 @@ export class OverlayManager {
     returnTo: 'world' | 'region',
     townCtx: ShopTownThemeConfig,
     initialSelectedIndex = 0,
-    justBoughtTitle?: string
+    justBoughtTitle?: string,
+    customToast?: string
   ): void {
     this.markOpened();
     this.padStatusEl = null;
 
+    const donkeyCartIdx = items.length;
+    const totalStations = items.length + 1;
+    const canAffordReroll = state.stolenGold >= SHOP_REROLL_COST;
+    const rerollCount = getShopRerollCount(state);
+
     let selectedIndex =
-      items.length > 0 ? ((initialSelectedIndex % items.length) + items.length) % items.length : 0;
+      totalStations > 0 ? ((initialSelectedIndex % totalStations) + totalStations) % totalStations : 0;
+
+    const toastMessage =
+      customToast ?? (justBoughtTitle ? `✓ Purchased: ${justBoughtTitle}!` : undefined);
 
     this.root.innerHTML = `
       <div class="shop-scene-overlay" id="shop-scene-viewport">
@@ -1865,6 +1877,14 @@ export class OverlayManager {
             <div>Stolen Gold: <strong style="color:#ffd166;font-size:15px">🪙 ${Math.floor(state.stolenGold)}g</strong></div>
             <div>Royal Pool: <strong style="color:${state.royalGold >= 75 ? '#e05246' : state.royalGold >= 50 ? '#ff9f43' : '#d4a644'}">${Math.floor(state.royalGold)}%</strong></div>
             <div>Skeletons: <strong>${state.startingSkeletons} / ${state.skeletonCap}</strong></div>
+            <button
+              class="gothic-btn shop-reroll-top-btn ${canAffordReroll ? '' : 'cant-afford'}"
+              id="btn-shop-reroll-top"
+              ${canAffordReroll ? '' : 'disabled'}
+              title="Pay the Donkey Cart ${SHOP_REROLL_COST}g to restock & reroll all ${items.length} shops (Hotkey: R)"
+            >
+              🫏 Reroll · 🪙 ${SHOP_REROLL_COST}g
+            </button>
             <button class="gothic-btn primary" id="btn-shop-back">
               Return to ${returnTo === 'region' ? 'Atlas' : 'Region Map'}
             </button>
@@ -1874,17 +1894,13 @@ export class OverlayManager {
         <div class="shop-booth-anchors" id="shop-booth-anchors"></div>
 
         <div class="shop-scene-dock-wrap">
-          ${
-            justBoughtTitle
-              ? `<div class="shop-purchase-toast">✓ Purchased: ${justBoughtTitle}!</div>`
-              : ''
-          }
+          ${toastMessage ? `<div class="shop-purchase-toast">${toastMessage}</div>` : ''}
           <div class="gothic-panel shop-scene-dock" id="shop-inspector-dock" style="border-color:${townCtx.accentCss}">
             <button class="gothic-btn shop-nav-arrow" id="btn-shop-prev" title="Previous Booth">◀</button>
             <div class="shop-dock-main" id="shop-dock-main"></div>
             <div class="shop-dock-actions">
               <button class="gothic-btn primary shop-buy-btn" id="btn-shop-buy">Purchase</button>
-              <div class="shop-controls-hint">Click Booth · ←/→ or D-Pad · Enter/A Buy · Esc/B Leave</div>
+              <div class="shop-controls-hint">Click Booth or Donkey Cart · ←/→ or D-Pad · Enter/A Buy · R Reroll (100g) · Esc/B Leave</div>
             </div>
             <button class="gothic-btn shop-nav-arrow" id="btn-shop-next" title="Next Booth">▶</button>
           </div>
@@ -1898,19 +1914,41 @@ export class OverlayManager {
     const buyBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-buy')!;
     const prevBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-prev')!;
     const nextBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-next')!;
+    const rerollTopBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-reroll-top')!;
     const backBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-back')!;
 
     const tags: HTMLButtonElement[] = [];
 
     const renderSelectedBooth = (): void => {
+      tags.forEach((tag, idx) => {
+        tag.classList.toggle('selected', idx === selectedIndex);
+      });
+
+      if (selectedIndex === donkeyCartIdx) {
+        const rerollSuffix = rerollCount > 0 ? ` · Rerolled ×${rerollCount}` : '';
+        dockMain.innerHTML = `
+          <div class="shop-dock-icon" style="border-color:#ffd166">🫏</div>
+          <div class="shop-dock-copy">
+            <div class="shop-dock-meta">
+              <span class="shop-dock-booth-badge" style="color:#ffd166">Donkey Supply Cart</span>
+              <span class="reward-card-tag" style="margin-top:0;padding-top:0">Restock All ${items.length} Shops${rerollSuffix}</span>
+            </div>
+            <div class="shop-dock-title">Caravan Reroll — Fresh Market Stock</div>
+            <div class="shop-dock-desc">Pay the wandering peddler ${SHOP_REROLL_COST}g to haul in a brand-new caravan of goods, clearing every Sold Out booth and rerolling all ${items.length} Dark Market shops!</div>
+          </div>
+        `;
+        buyBtn.disabled = !canAffordReroll;
+        buyBtn.classList.toggle('cant-afford', !canAffordReroll);
+        buyBtn.innerHTML = canAffordReroll
+          ? `🫏 Reroll Shops · 🪙 ${SHOP_REROLL_COST}g`
+          : `Need 🪙 ${SHOP_REROLL_COST}g`;
+        return;
+      }
+
       const item = items[selectedIndex];
       if (!item) return;
       const arch = getShopBoothArchetype(item.id);
       const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
-
-      tags.forEach((tag, idx) => {
-        tag.classList.toggle('selected', idx === selectedIndex);
-      });
 
       dockMain.innerHTML = `
         <div class="shop-dock-icon" style="border-color:${arch.accentCss}">${item.icon}</div>
@@ -1934,14 +1972,23 @@ export class OverlayManager {
     };
 
     const selectBooth = (idx: number): void => {
-      if (items.length === 0) return;
-      selectedIndex = ((idx % items.length) + items.length) % items.length;
+      if (totalStations === 0) return;
+      selectedIndex = ((idx % totalStations) + totalStations) % totalStations;
       if (this.shopNav) this.shopNav.selectedIndex = selectedIndex;
       this.callbacks.onSelectShopBooth(selectedIndex);
       renderSelectedBooth();
     };
 
+    const triggerReroll = (): void => {
+      if (!canAffordReroll) return;
+      this.callbacks.onRerollShop(selectedIndex, returnTo);
+    };
+
     const buySelected = (): void => {
+      if (selectedIndex === donkeyCartIdx) {
+        triggerReroll();
+        return;
+      }
       const item = items[selectedIndex];
       if (!item) return;
       const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
@@ -1984,7 +2031,34 @@ export class OverlayManager {
       tags.push(tag);
     });
 
-    // Clicking directly on a 3D booth in the scene focuses it!
+    // Floating world-projected signpost above the 3D Donkey Supply Cart!
+    const donkeyTag = document.createElement('button');
+    donkeyTag.type = 'button';
+    donkeyTag.className = `shop-booth-tag shop-donkey-tag ${canAffordReroll ? '' : 'unaffordable'}`;
+    donkeyTag.style.setProperty('--booth-accent', '#ffd166');
+    donkeyTag.innerHTML = `
+      <span class="shop-booth-tag-icon">🫏</span>
+      <span class="shop-booth-tag-name">Donkey Cart · Reroll</span>
+      <span class="shop-booth-tag-price ${canAffordReroll ? '' : 'unaffordable'}">🪙 ${SHOP_REROLL_COST}g</span>
+    `;
+    donkeyTag.addEventListener('mouseenter', () => {
+      if (selectedIndex !== donkeyCartIdx) {
+        selectBooth(donkeyCartIdx);
+      }
+    });
+    donkeyTag.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.canInteract()) return;
+      if (selectedIndex === donkeyCartIdx && canAffordReroll) {
+        triggerReroll();
+      } else {
+        selectBooth(donkeyCartIdx);
+      }
+    });
+    anchorsLayer.appendChild(donkeyTag);
+    tags.push(donkeyTag);
+
+    // Clicking directly on a 3D booth or the Donkey Cart in the scene focuses it!
     viewport.addEventListener('click', (e) => {
       if (e.target !== viewport && e.target !== anchorsLayer) return;
       if (!this.canInteract()) return;
@@ -2008,12 +2082,16 @@ export class OverlayManager {
       if (!this.canInteract()) return;
       buySelected();
     });
+    rerollTopBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      triggerReroll();
+    });
     backBtn.addEventListener('click', () => {
       if (!this.canInteract()) return;
       leaveShop();
     });
 
-    // Keyboard shortcuts for browsing & buying at booths
+    // Keyboard shortcuts for browsing, buying & rerolling at the Donkey Cart
     const keyHandler = (e: KeyboardEvent): void => {
       if (!this.shopNav || !this.canInteract()) return;
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
@@ -2022,6 +2100,9 @@ export class OverlayManager {
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
         e.preventDefault();
         selectBooth(selectedIndex + 1);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        triggerReroll();
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         buySelected();
@@ -2034,7 +2115,7 @@ export class OverlayManager {
     this.rewardKeyHandler = keyHandler;
 
     this.shopNav = {
-      count: items.length,
+      count: totalStations,
       selectedIndex,
       selectBooth,
       buySelected,
