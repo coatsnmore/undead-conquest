@@ -126,6 +126,93 @@ export class VfxSystem {
     this.transients.push({ mesh: pillar, life: 0.4, maxLife: 0.4 });
   }
 
+  /**
+   * Volumetric 3D elemental breath stream from a dragon's jaws onto a target point,
+   * paired with directional embers/crystals/sparks along the cone.
+   */
+  public spawnDragonBreathStream(
+    fromX: number,
+    fromY: number,
+    fromZ: number,
+    toX: number,
+    toY: number,
+    toZ: number,
+    element: 'fire' | 'ice' | 'lightning'
+  ): void {
+    const start = new THREE.Vector3(fromX, fromY, fromZ);
+    const end = new THREE.Vector3(toX, toY, toZ);
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = Math.max(0.8, dir.length());
+    const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+
+    const outerColor =
+      element === 'ice' ? 0x6ec9f0 : element === 'lightning' ? 0xb78cff : 0xff5a18;
+    const coreColor =
+      element === 'ice' ? 0xe0fbff : element === 'lightning' ? 0xf5e8ff : 0xffe066;
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir.clone().normalize());
+
+    // Outer breath cone (narrow at jaws, wide engulfing target)
+    const outerCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 0.24, len, 9, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: outerColor,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    outerCone.position.copy(mid);
+    outerCone.quaternion.copy(quat);
+    this.scene.add(outerCone);
+    this.transients.push({ mesh: outerCone, life: 0.22, maxLife: 0.22 });
+
+    // Bright hot inner beam
+    const innerCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.12, len * 0.96, 7, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: coreColor,
+        transparent: true,
+        opacity: 0.84,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    innerCone.position.copy(mid);
+    innerCone.quaternion.copy(quat);
+    this.scene.add(innerCone);
+    this.transients.push({ mesh: innerCone, life: 0.18, maxLife: 0.18 });
+
+    // Directional roasting particles blasted from jaws onto victim
+    const normDir = dir.clone().normalize();
+    const matA = new THREE.MeshBasicMaterial({ color: outerColor });
+    const matB = new THREE.MeshBasicMaterial({ color: coreColor });
+    for (let i = 0; i < 8; i++) {
+      const frac = 0.15 + Math.random() * 0.85;
+      const px = fromX + (toX - fromX) * frac + (Math.random() - 0.5) * 0.75 * frac;
+      const py = Math.max(0.2, fromY + (toY - fromY) * frac + (Math.random() - 0.5) * 0.55);
+      const pz = fromZ + (toZ - fromZ) * frac + (Math.random() - 0.5) * 0.75 * frac;
+      const mesh = new THREE.Mesh(particleBoxGeo, i % 2 === 0 ? matA : matB);
+      mesh.position.set(px, py, pz);
+      this.scene.add(mesh);
+      const speed = 5.5 + Math.random() * 5.5;
+      const maxLife = 0.24 + Math.random() * 0.24;
+      this.particles.push({
+        x: px,
+        y: py,
+        z: pz,
+        vx: normDir.x * speed + (Math.random() - 0.5) * 2.4,
+        vy: 1.4 + Math.random() * 3.4,
+        vz: normDir.z * speed + (Math.random() - 0.5) * 2.4,
+        life: maxLife,
+        maxLife,
+        mesh,
+      });
+    }
+  }
+
   public spawnIceSpiresVfx(x: number, z: number, ringRadius: number, count: number): void {
     const spireGeo = new THREE.ConeGeometry(0.45, 2.6, 5);
     for (let i = 0; i < count; i++) {

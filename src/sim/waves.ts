@@ -1,4 +1,4 @@
-import type { Difficulty } from '../types';
+import type { Difficulty, TownTheme } from '../types';
 
 export interface WaveCounts {
   militia: number;
@@ -8,6 +8,15 @@ export interface WaveCounts {
   archers: number;
   crossbowmen: number;
   giants: number;
+}
+
+export interface ThemedWaveExtras {
+  bats: number;
+  flyingDemons: number;
+  imps: number;
+  wolves: number;
+  chickens: number;
+  rivalAcolytes: number;
 }
 
 /**
@@ -86,4 +95,66 @@ export function computeSkirmishWaveCounts(waveNum: number): WaveCounts {
     crossbowmen: waveNum >= 2 ? 1 + Math.min(3, Math.floor(waveNum / 2)) : 0,
     giants: waveNum >= 2 ? 1 + (waveNum >= 5 ? 1 : 0) : 0,
   };
+}
+
+/**
+ * Computes theme-specific ambient/flying/pack creatures for campaign town waves:
+ * - Arcane Temples: Bats (flying, off-screen toward player)
+ * - Mountains: Flying Demons (flying, off-screen toward player)
+ * - Forests: Imps & Wolves
+ * - Neutral Villages (towns): Chickens!
+ * - Late tiers / higher realms: occasional Rival Necromancer acolyte enemy with their own mini-horde!
+ */
+export function computeThemedWaveExtras(params: {
+  theme: TownTheme;
+  tier: number;
+  waveIndex: number;
+  realmLevel: number;
+  difficulty: Difficulty;
+  isRivalEvent?: boolean;
+}): ThemedWaveExtras {
+  const { theme, tier, waveIndex, realmLevel, difficulty, isRivalEvent } = params;
+  const isEasy = difficulty === 'easy';
+  const isHard = difficulty === 'hard';
+  const diffDelta = isHard ? 1 : isEasy ? -1 : 0;
+
+  const bats =
+    theme === 'temple'
+      ? Math.max(2, 3 + Math.floor((tier + waveIndex) / 2) + Math.min(3, Math.floor(realmLevel / 3)) + diffDelta)
+      : 0;
+
+  const flyingDemons =
+    theme === 'mountain'
+      ? Math.max(1, 1 + Math.floor((tier + waveIndex) / 2) + Math.min(2, Math.floor(realmLevel / 3)) + (isHard ? 1 : 0))
+      : 0;
+
+  const imps =
+    theme === 'forest'
+      ? Math.max(1, 2 + Math.floor(waveIndex / 2) + Math.min(2, Math.floor(tier / 2)) + diffDelta)
+      : 0;
+
+  const wolves =
+    theme === 'forest'
+      ? Math.max(2, 2 + Math.floor((tier + waveIndex) / 2) + (isHard ? 1 : 0))
+      : 0;
+
+  // Village chickens scurry out during neutral town battles (and occasionally in early non-wild towns)
+  const chickens =
+    theme === 'neutral'
+      ? waveIndex === 1
+        ? 5
+        : 3
+      : 0;
+
+  // Rival Necromancer also appears as an elite enemy in higher tiers/realms (wave 2+),
+  // separate from the full Rival Necromancer Special Boss Event!
+  const rivalAcolytes =
+    !isRivalEvent &&
+    waveIndex === 2 &&
+    (tier >= 2 || realmLevel >= 2) &&
+    (theme === 'neutral' || theme === 'temple' || theme === 'mountain' || isHard)
+      ? 1
+      : 0;
+
+  return { bats, flyingDemons, imps, wolves, chickens, rivalAcolytes };
 }

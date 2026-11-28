@@ -124,6 +124,8 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   },
 });
 
+let activeShopBoothIdx = 0;
+
 const overlays = new OverlayManager(overlayRoot, {
   onStartCampaign: (difficulty: Difficulty) => {
     inputManager.resetAll();
@@ -207,6 +209,78 @@ const overlays = new OverlayManager(overlayRoot, {
       overlays.showWorldMap(campaignState, slot.talentPoints);
     }
   },
+  onOpenMusic: () => {
+    inputManager.resetAll();
+    sound.previewTrack('fire', 'boss');
+    overlays.showMusicRoom(sound.getMusicTheme(), sound.getMusicMood(), sound.musicMuted, sound.muted);
+  },
+  onPreviewMusic: (theme, mood) => {
+    sound.previewTrack(theme, mood);
+    overlays.showMusicRoom(sound.getMusicTheme(), sound.getMusicMood(), sound.musicMuted, sound.muted);
+  },
+  onPreviewBossCue: (cue) => {
+    if (sound.muted) sound.toggleMute();
+    if (cue === 'horn') sound.playBossHorn();
+    else if (cue === 'dragon') sound.playDragonIntrusion();
+    else if (cue === 'uprising') sound.playUprising();
+    else if (cue === 'rival') sound.playRivalNecroArrival();
+    else if (cue === 'squirrel') sound.playSquirrelChitter();
+    else sound.playAscension();
+  },
+  onCloseMusic: () => {
+    inputManager.resetAll();
+    sound.setMusicTheme('default');
+    sound.setMusicMood('title');
+    overlays.showTitle(store);
+  },
+  onOpenAudioSettings: (returnTo) => {
+    inputManager.resetAll();
+    sound.unlockAndStartMusic();
+    overlays.showAudioSettings(sound.getAudioSettings(), returnTo);
+  },
+  onSetMusicVolume: (volume) => {
+    sound.unlockAndStartMusic();
+    sound.setMusicVolume(volume);
+  },
+  onSetSfxVolume: (volume) => {
+    sound.unlockAndStartMusic();
+    sound.setSfxVolume(volume);
+  },
+  onSetHordeSfxVolume: (volume) => {
+    sound.unlockAndStartMusic();
+    sound.setHordeSfxVolume(volume);
+  },
+  onResetAudioSettings: () => sound.resetAudioSettings(),
+  onTestAudioSfx: (kind) => {
+    sound.unlockAndStartMusic();
+    if (kind === 'horde') {
+      sound.playHordeSpell('fire', true);
+    } else {
+      sound.playFirestorm();
+    }
+  },
+  onCloseAudioSettings: (returnTo) => {
+    inputManager.resetAll();
+    if (returnTo === 'pause') {
+      const slot = getActiveSlot(store);
+      overlays.showPauseMenu(
+        campaignState,
+        engine.activeNode,
+        sound.musicMuted,
+        sound.muted,
+        Boolean(slot.savedRun)
+      );
+    } else if (returnTo === 'music') {
+      overlays.showMusicRoom(
+        sound.getMusicTheme(),
+        sound.getMusicMood(),
+        sound.musicMuted,
+        sound.muted
+      );
+    } else {
+      overlays.showTitle(store);
+    }
+  },
   onSelectNode: (node) => {
     inputManager.resetAll();
     sound.unlockAndStartMusic();
@@ -217,7 +291,7 @@ const overlays = new OverlayManager(overlayRoot, {
     }
     saveCampaignSnapshot(store, campaignState);
     overlays.hide();
-    engine.startBattle(campaignState, node);
+    engine.teleportToBattle(campaignState, node);
   },
   onSelectRegion: (region: RegionNode) => {
     inputManager.resetAll();
@@ -243,19 +317,39 @@ const overlays = new OverlayManager(overlayRoot, {
   },
   onOpenShop: (returnTo: 'world' | 'region') => {
     inputManager.resetAll();
-    overlays.showShop(campaignState, buildShopItems(campaignState), returnTo);
+    const items = buildShopItems(campaignState);
+    activeShopBoothIdx = 0;
+    const townCtx = engine.enterShopScene(campaignState, items, activeShopBoothIdx);
+    overlays.showShop(campaignState, items, returnTo, townCtx, activeShopBoothIdx);
   },
-  onBuyShopItem: (item: ShopItem, returnTo: 'world' | 'region') => {
+  onSelectShopBooth: (index: number) => {
+    activeShopBoothIdx = index;
+    engine.selectShopBooth(index);
+  },
+  onClickShopCanvas: (clientX: number, clientY: number) => {
+    const picked = engine.pickShopBoothAtScreen(clientX, clientY);
+    if (picked !== null) {
+      activeShopBoothIdx = picked;
+      engine.selectShopBooth(picked);
+    }
+    return picked;
+  },
+  onBuyShopItem: (item: ShopItem, boothIndex: number, returnTo: 'world' | 'region') => {
     if (campaignState.stolenGold < item.cost || item.disabledReason) return;
     campaignState.stolenGold -= item.cost;
     item.apply(campaignState);
     sound.playCoin();
     telemetry.log('shop_buy', { id: item.id, cost: item.cost, goldLeft: Math.round(campaignState.stolenGold) });
     saveCampaignSnapshot(store, campaignState);
-    overlays.showShop(campaignState, buildShopItems(campaignState), returnTo, item.title);
+    activeShopBoothIdx = boothIndex;
+    const nextItems = buildShopItems(campaignState);
+    const townCtx = engine.enterShopScene(campaignState, nextItems, activeShopBoothIdx);
+    engine.celebrateShopPurchase(activeShopBoothIdx);
+    overlays.showShop(campaignState, nextItems, returnTo, townCtx, activeShopBoothIdx, item.title);
   },
   onCloseShop: (returnTo: 'world' | 'region') => {
     inputManager.resetAll();
+    engine.exitShopScene();
     const pts = getActiveSlot(store).talentPoints;
     if (returnTo === 'region') {
       overlays.showRegionMap(campaignState, pts);
@@ -384,6 +478,9 @@ function loop(now: number): void {
   }
 
   engine.update(dt);
+  if (engine.isShopSceneActive()) {
+    overlays.syncShopBoothAnchors(engine.getShopBoothScreenAnchors());
+  }
   hud.update(engine.getHudSnapshot());
 
   requestAnimationFrame(loop);

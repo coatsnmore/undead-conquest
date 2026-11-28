@@ -197,6 +197,20 @@ export function getBossDialogue(kind: UnitKind, bossName: string): BossDialogueI
         colorHex: 0xdf58ff,
         colorCss: '#df78ff',
       };
+    case 'rival_necromancer':
+      return {
+        role: 'Rival Necromancer · Special Boss',
+        quote: `"There is room for only one Sovereign of Bones! My crimson legion and forbidden spells shall unmake you, ${bossName} commands it!"`,
+        colorHex: 0xff3864,
+        colorCss: '#ff4d6d',
+      };
+    case 'squirrel_king':
+      return {
+        role: 'Squirrel King · Canopy Sovereign',
+        quote: `"CHITTER! The canopy belongs to ${bossName}! As long as I draw breath, a thousand claws shall rain from the boughs!"`,
+        colorHex: 0xffb824,
+        colorCss: '#ffd166',
+      };
     default:
       return {
         role: 'Town Champion',
@@ -205,4 +219,156 @@ export function getBossDialogue(kind: UnitKind, bossName: string): BossDialogueI
         colorCss: '#f2c14e',
       };
   }
+}
+
+/**
+ * Computes an off-screen spawn radius outside the circular arena perimeter so
+ * enemies emerge from beyond the circle and run/fly inward into battle.
+ */
+export function computeOffscreenSpawnRadius(
+  arenaRadius: number,
+  extraOffset = 0,
+  isFlying = false
+): number {
+  const baseMargin = isFlying ? 11.5 : 6.0;
+  return arenaRadius + baseMargin + Math.max(0, extraOffset);
+}
+
+export const TOWN_TELEPORT_DEPART_SEC = 1.25;
+export const TOWN_TELEPORT_ARRIVE_SEC = 1.5;
+
+/**
+ * Pure deterministic phase calculator for the 2-phase Town-to-Town Horde Teleportation animation:
+ * - 'depart': Necromancer & horde spiral into an arcane portal in the previous arena
+ * - 'arrive': Arena swaps to the next town and the Necromancer + horde materialize from portal beams
+ */
+export function computeTownTeleportPhase(
+  elapsedSec: number,
+  hasDeparture: boolean
+): { phase: 'depart' | 'arrive' | 'done'; progress: number; totalDuration: number } {
+  const departDur = hasDeparture ? TOWN_TELEPORT_DEPART_SEC : 0;
+  const totalDuration = departDur + TOWN_TELEPORT_ARRIVE_SEC;
+  const t = Math.max(0, elapsedSec);
+
+  if (hasDeparture && t < departDur) {
+    return {
+      phase: 'depart',
+      progress: Math.min(1, t / departDur),
+      totalDuration,
+    };
+  }
+  if (t < totalDuration) {
+    return {
+      phase: 'arrive',
+      progress: Math.min(1, (t - departDur) / TOWN_TELEPORT_ARRIVE_SEC),
+      totalDuration,
+    };
+  }
+  return { phase: 'done', progress: 1, totalDuration };
+}
+
+export const DRAGON_ARRIVAL_PHASES = {
+  flyInSec: 1.85,
+  landSec: 0.9,
+  roastSec: 1.9,
+  roarSec: 1.55,
+} as const;
+
+export const DRAGON_ARRIVAL_TOTAL_SEC =
+  DRAGON_ARRIVAL_PHASES.flyInSec +
+  DRAGON_ARRIVAL_PHASES.landSec +
+  DRAGON_ARRIVAL_PHASES.roastSec +
+  DRAGON_ARRIVAL_PHASES.roarSec;
+
+export type DragonArrivalPhaseId = 'fly_in' | 'land' | 'roast' | 'roar' | 'done';
+
+export interface DragonArrivalPhaseState {
+  phase: DragonArrivalPhaseId;
+  progress: number;
+  totalDuration: number;
+  dragonY: number;
+  pitchRad: number;
+  wingFlapFreq: number;
+  roasting: boolean;
+}
+
+export function isDragonBossKind(kind: UnitKind): boolean {
+  return kind === 'dragon_fire' || kind === 'dragon_ice' || kind === 'dragon_lightning';
+}
+
+/**
+ * Pure deterministic phase calculator for the Dragon Fly-In, Landing & NPC Roasting Cutscene:
+ * 1. 'fly_in' — Dragon swoops in from high off-screen toward the arena landing zone
+ * 2. 'land'   — Heavy seismic touchdown shockwave; dragon locks onto a panicked NPC victim
+ * 3. 'roast'  — Dragon blasts a sustained elemental breath stream, roasting the NPC to ash
+ * 4. 'roar'   — Dragon rears up and turns toward the Necromancer before battle resumes
+ */
+export function computeDragonArrivalPhase(elapsedSec: number): DragonArrivalPhaseState {
+  const { flyInSec, landSec, roastSec, roarSec } = DRAGON_ARRIVAL_PHASES;
+  const totalDuration = DRAGON_ARRIVAL_TOTAL_SEC;
+  const t = Math.max(0, elapsedSec);
+
+  if (t < flyInSec) {
+    const progress = Math.min(1, t / flyInSec);
+    return {
+      phase: 'fly_in',
+      progress,
+      totalDuration,
+      dragonY: 14.5 * Math.pow(1 - progress, 1.65),
+      pitchRad: 0.42 * (1 - progress),
+      wingFlapFreq: 9.5,
+      roasting: false,
+    };
+  }
+
+  const landEnd = flyInSec + landSec;
+  if (t < landEnd) {
+    const progress = Math.min(1, (t - flyInSec) / landSec);
+    return {
+      phase: 'land',
+      progress,
+      totalDuration,
+      dragonY: 0,
+      pitchRad: -0.14 * Math.sin(progress * Math.PI),
+      wingFlapFreq: 5.2,
+      roasting: false,
+    };
+  }
+
+  const roastEnd = landEnd + roastSec;
+  if (t < roastEnd) {
+    const progress = Math.min(1, (t - landEnd) / roastSec);
+    return {
+      phase: 'roast',
+      progress,
+      totalDuration,
+      dragonY: 0,
+      pitchRad: 0.08,
+      wingFlapFreq: 6.4,
+      roasting: true,
+    };
+  }
+
+  if (t < totalDuration) {
+    const progress = Math.min(1, (t - roastEnd) / roarSec);
+    return {
+      phase: 'roar',
+      progress,
+      totalDuration,
+      dragonY: 0,
+      pitchRad: -0.18 * Math.sin(progress * Math.PI),
+      wingFlapFreq: 7.4,
+      roasting: false,
+    };
+  }
+
+  return {
+    phase: 'done',
+    progress: 1,
+    totalDuration,
+    dragonY: 0,
+    pitchRad: 0,
+    wingFlapFreq: 6.0,
+    roasting: false,
+  };
 }

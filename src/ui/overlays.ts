@@ -7,6 +7,13 @@ import {
   TOWN_THEME_META,
   type ShopItem,
 } from '../campaign/mapGen';
+import {
+  buildLocationTerrainSvg,
+  buildParchmentCartographySvg,
+  computeAtlasMapLayout,
+  computeRegionMapLayout,
+  getMapParchmentPalette,
+} from '../campaign/mapLayout';
 import type { MenuGamepadEvent } from '../core/input';
 import {
   getActiveSlot,
@@ -14,11 +21,30 @@ import {
   MAX_TALENT_RANK,
   MAX_TOTAL_TALENT_POINTS,
   TALENT_DEFS,
-  TALENT_ORDER,
   type SaveSlotData,
   type SaveStore,
 } from '../core/progression';
+import {
+  buildTalentTreeGraveyardGatesSvg,
+  buildTalentTreeLayout,
+  buildTalentTreeShovelSvg,
+  buildTalentTreeUndergroundArtSvg,
+  findNextTalentTreeNode,
+  pickZoneAnchorNode,
+  TALENT_TREE_CANVAS,
+  TALENT_TREE_ZONE_ORDER,
+  type TalentTreeNodeSpec,
+} from '../core/talentTreeLayout';
 import { KingPortraitRenderer } from './kingPortrait';
+import {
+  getShopBoothArchetype,
+  type ShopTownThemeConfig,
+} from '../scene/shopSceneLayout';
+import {
+  BOSS_MUSIC_TRACKS,
+  type AudioSettingsSnapshot,
+  type MusicMood,
+} from '../sim/audio';
 import { SPECIAL_EVENT_META } from '../sim/specialEvents';
 import {
   ROMAN_TIER,
@@ -30,6 +56,7 @@ import {
   type RegionNode,
   type RewardOption,
   type TalentId,
+  type TownTheme,
 } from '../types';
 
 export interface OverlayCallbacks {
@@ -41,11 +68,24 @@ export interface OverlayCallbacks {
   onOpenTalents: (returnTo: 'title' | 'world' | 'region') => void;
   onUnlockTalent: (talentId: TalentId, returnTo: 'title' | 'world' | 'region') => void;
   onCloseTalents: (returnTo: 'title' | 'world' | 'region') => void;
+  onOpenMusic: () => void;
+  onPreviewMusic: (theme: TownTheme | 'default', mood: MusicMood) => void;
+  onPreviewBossCue: (cue: 'horn' | 'dragon' | 'uprising' | 'rival' | 'ascension' | 'squirrel') => void;
+  onCloseMusic: () => void;
+  onOpenAudioSettings: (returnTo: 'title' | 'pause' | 'music') => void;
+  onSetMusicVolume: (volume: number) => void;
+  onSetSfxVolume: (volume: number) => void;
+  onSetHordeSfxVolume: (volume: number) => void;
+  onResetAudioSettings: () => AudioSettingsSnapshot;
+  onTestAudioSfx: (kind: 'player' | 'horde') => void;
+  onCloseAudioSettings: (returnTo: 'title' | 'pause' | 'music') => void;
   onSelectNode: (node: CampaignNode) => void;
   onSelectRegion: (region: RegionNode) => void;
   onPickReward: (option: RewardOption, isKingReward: boolean) => void;
   onOpenShop: (returnTo: 'world' | 'region') => void;
-  onBuyShopItem: (item: ShopItem, returnTo: 'world' | 'region') => void;
+  onSelectShopBooth: (index: number) => void;
+  onClickShopCanvas: (clientX: number, clientY: number) => number | null;
+  onBuyShopItem: (item: ShopItem, boothIndex: number, returnTo: 'world' | 'region') => void;
   onCloseShop: (returnTo: 'world' | 'region') => void;
   onSaveGame: () => void;
   onLoadGame: () => void;
@@ -77,6 +117,33 @@ export class OverlayManager {
   private padStatusEl: HTMLElement | null = null;
   private portraitRenderer: KingPortraitRenderer | null = null;
   private rewardKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private lastTalentScrollTop: number | null = null;
+  private lastTalentFocusedKey: string | null = null;
+  private talentTreeNav: {
+    nodes: TalentTreeNodeSpec[];
+    btnMap: Map<string, HTMLButtonElement>;
+    viewport: HTMLElement;
+    padHintEl: HTMLElement;
+    backBtn: HTMLButtonElement;
+    focusedKey: string;
+    selectNode: (key: string, scrollIntoView: boolean) => void;
+    activateFocused: () => void;
+    cancel: () => void;
+  } | null = null;
+  private shopNav: {
+    count: number;
+    selectedIndex: number;
+    selectBooth: (idx: number) => void;
+    buySelected: () => void;
+    cancel: () => void;
+    tags: HTMLButtonElement[];
+  } | null = null;
+  private audioSettingsNav: {
+    items: Array<HTMLInputElement | HTMLButtonElement>;
+    index: number;
+    cancel: () => void;
+    highlight: () => void;
+  } | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -156,6 +223,9 @@ export class OverlayManager {
   private markOpened(isPause = false): void {
     this.disposePortrait();
     this.clearRewardHotkeys();
+    this.talentTreeNav = null;
+    this.audioSettingsNav = null;
+    this.shopNav = null;
     this.isOpen = true;
     this.isPauseOpen = isPause;
     this.openedAt = performance.now();
@@ -166,6 +236,9 @@ export class OverlayManager {
   public hide(): void {
     this.disposePortrait();
     this.clearRewardHotkeys();
+    this.talentTreeNav = null;
+    this.audioSettingsNav = null;
+    this.shopNav = null;
     this.isOpen = false;
     this.isPauseOpen = false;
     this.padStatusEl = null;
@@ -199,6 +272,103 @@ export class OverlayManager {
     }
 
     if (!ev.connected) return;
+
+    // Dedicated 2D Spatial Gamepad Navigation for the World Tree of Necromancy!
+    if (this.talentTreeNav) {
+      const nav = this.talentTreeNav;
+      nav.padHintEl.textContent = `🎮 ${ev.gamepadName}: D-Pad / L-Stick Move · R-Stick Scroll · LB/RB Jump Zone · A Unlock · B Return`;
+      nav.padHintEl.classList.add('connected');
+
+      // Right Stick smoothly pans & scrolls the full tree viewport
+      if (ev.rightStickX !== 0 || ev.rightStickY !== 0) {
+        nav.viewport.scrollLeft += ev.rightStickX * 14;
+        nav.viewport.scrollTop += ev.rightStickY * 14;
+      }
+
+      // LB / RB jumps cleanly between Crown Branches <-> Ultimate Trunk <-> Horde Roots!
+      if (ev.bumperDelta !== 0) {
+        const curNode = nav.nodes.find((n) => n.key === nav.focusedKey) ?? nav.nodes[0];
+        const curIdx = TALENT_TREE_ZONE_ORDER.indexOf(curNode.zone);
+        const nextZone =
+          TALENT_TREE_ZONE_ORDER[
+            (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
+          ];
+        const anchor = pickZoneAnchorNode(nav.nodes, nextZone);
+        nav.selectNode(anchor.key, true);
+        return;
+      }
+
+      // 2D spatial movement across the 30 tree nodes
+      if (ev.navX !== 0 || ev.navY !== 0) {
+        const next = findNextTalentTreeNode(nav.nodes, nav.focusedKey, ev.navX, ev.navY);
+        if (next) {
+          nav.selectNode(next.key, true);
+        }
+        return;
+      }
+
+      if (ev.confirm && this.canInteract()) {
+        nav.activateFocused();
+        return;
+      }
+
+      if ((ev.cancel || ev.pauseToggle) && this.canInteract()) {
+        nav.cancel();
+        return;
+      }
+
+      // Ensure the currently focused node stays visibly highlighted
+      nav.selectNode(nav.focusedKey, false);
+      return;
+    }
+
+    // Dedicated Gamepad Navigation for Audio Settings sliders (Up/Down select, Left/Right adjust ±5%, B return)
+    if (this.audioSettingsNav) {
+      const aNav = this.audioSettingsNav;
+      if (ev.navY !== 0) {
+        aNav.index = (aNav.index + ev.navY + aNav.items.length) % aNav.items.length;
+        aNav.highlight();
+        return;
+      }
+      const active = aNav.items[aNav.index];
+      if (ev.navX !== 0 && active instanceof HTMLInputElement && active.type === 'range') {
+        const nextVal = Math.max(0, Math.min(100, Number(active.value) + ev.navX * 5));
+        active.value = String(nextVal);
+        active.dispatchEvent(new Event('input', { bubbles: true }));
+        aNav.highlight();
+        return;
+      }
+      if (ev.confirm && this.canInteract() && active instanceof HTMLButtonElement) {
+        active.click();
+        return;
+      }
+      if ((ev.cancel || ev.pauseToggle) && this.canInteract()) {
+        aNav.cancel();
+        return;
+      }
+      aNav.highlight();
+      return;
+    }
+
+    // Dedicated Gamepad Navigation for the 3D Town-Themed Dark Market Booths!
+    if (this.shopNav) {
+      const sNav = this.shopNav;
+      const moveDelta = ev.navX !== 0 ? ev.navX : ev.bumperDelta;
+      if (moveDelta !== 0 && sNav.count > 0) {
+        const nextIdx = (sNav.selectedIndex + moveDelta + sNav.count) % sNav.count;
+        sNav.selectBooth(nextIdx);
+        return;
+      }
+      if (ev.confirm && this.canInteract()) {
+        sNav.buySelected();
+        return;
+      }
+      if ((ev.cancel || ev.pauseToggle) && this.canInteract()) {
+        sNav.cancel();
+        return;
+      }
+      return;
+    }
 
     const btns = this.getFocusableButtons();
     if (btns.length === 0) return;
@@ -275,8 +445,9 @@ export class OverlayManager {
         : ''
       }
               <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-pause-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-pause-music">Music: ${musicMuted ? 'Off' : 'On'}</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-fire" id="btn-pause-mute">Audio: ${audioMuted ? 'Off' : 'On'}</button>
+              <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-pause-audio-settings">Audio Settings</button>
+              <button class="gothic-btn menu-item-btn elem-font el-font-fire" id="btn-pause-music">Music: ${musicMuted ? 'Off' : 'On'}</button>
+              <button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-pause-mute">Audio: ${audioMuted ? 'Off' : 'On'}</button>
               <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-telemetry">Export Telemetry</button>
               <button class="gothic-btn menu-item-btn elem-font el-font-blood" id="btn-pause-title">Main Menu</button>
             </div>
@@ -315,6 +486,10 @@ export class OverlayManager {
     });
     this.root.querySelector('#btn-pause-fullscreen')!.addEventListener('click', () => {
       void this.toggleFullscreen();
+    });
+    this.root.querySelector('#btn-pause-audio-settings')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenAudioSettings('pause');
     });
     const musicBtn = this.root.querySelector('#btn-pause-music') as HTMLButtonElement;
     musicBtn.addEventListener('click', () => {
@@ -409,6 +584,8 @@ export class OverlayManager {
               Talent Tree (${activeSlot.talentPoints > 0 ? `${activeSlot.talentPoints} Pt` : `${spent}/${MAX_TOTAL_TALENT_POINTS}`})
             </button>
             <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-start-skirmish">Endless Skirmish</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-open-music">Music</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-open-audio-settings">Audio Settings</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-title-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
             <button class="gothic-btn danger-reset menu-item-btn elem-font el-font-blood" id="btn-delete-save">Delete Progression</button>
           </div>
@@ -451,6 +628,14 @@ export class OverlayManager {
       if (!this.canInteract()) return;
       this.callbacks.onStartSkirmish();
     });
+    this.root.querySelector('#btn-open-music')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenMusic();
+    });
+    this.root.querySelector('#btn-open-audio-settings')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenAudioSettings('title');
+    });
     this.root.querySelector('#btn-title-fullscreen')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       void this.toggleFullscreen();
@@ -476,17 +661,45 @@ export class OverlayManager {
     this.markOpened();
     this.padStatusEl = null;
     const spent = getSpentTalentPoints(slot.talents);
+    const { nodes, edges } = buildTalentTreeLayout();
+    const { width: W, height: H, soilY } = TALENT_TREE_CANVAS;
+
+    // Build curved organic SVG veins connecting Roots, Branches & Heartwood Trunk Ultimates
+    const edgePathsSvg = edges
+      .map((e) => {
+        const curRank = slot.talents[e.talentId] ?? 0;
+        const unlocked = curRank >= e.requiredRank;
+        const nextReady =
+          !unlocked &&
+          curRank === e.requiredRank - 1 &&
+          slot.talentPoints > 0 &&
+          spent < MAX_TOTAL_TALENT_POINTS;
+        const col = TALENT_DEFS[e.talentId].color;
+        const midX = (e.fromX + e.toX) / 2;
+        const midY =
+          e.zone === 'trunk'
+            ? (e.fromY + e.toY) / 2
+            : e.zone === 'branches'
+              ? Math.min(e.fromY, e.toY) + Math.abs(e.fromY - e.toY) * 0.35
+              : Math.max(e.fromY, e.toY) - Math.abs(e.fromY - e.toY) * 0.35;
+        const stroke = unlocked ? col : nextReady ? '#d4a644' : '#4a3d35';
+        const strokeWidth = unlocked ? 4.5 : nextReady ? 3.2 : 2.2;
+        const opacity = unlocked ? 0.92 : nextReady ? 0.72 : 0.42;
+        const dash = e.zone === 'trunk' && !unlocked ? 'stroke-dasharray="7,6"' : '';
+        return `<path d="M ${e.fromX} ${e.fromY} Q ${midX} ${midY} ${e.toX} ${e.toY}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" opacity="${opacity}" ${dash} />`;
+      })
+      .join('');
 
     this.root.innerHTML = `
       <div class="overlay-backdrop">
-        <div class="gothic-panel talent-modal">
+        <div class="gothic-panel talent-modal talent-tree-modal">
           <div class="map-header">
             <div>
               <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">${isRunStart
         ? `Begin Conquest · Crypt Slot ${slot.slotIndex + 1}`
         : `Persistent Progression · Crypt Slot ${slot.slotIndex + 1}`
       }</div>
-              <h2 class="map-title elem-font el-font-lightning">Necromancer Talent Tree</h2>
+              <h2 class="map-title elem-font el-font-lightning">World Tree of Necromancy</h2>
             </div>
             <div class="map-stats">
               <div>Unspent Points: <strong style="color:#ffd166;font-size:15px">⭐ ${slot.talentPoints}</strong></div>
@@ -495,18 +708,106 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div style="font-size:12px;color:${justUnlockedName ? '#78e08f' : '#938a7a'};font-family:'Trebuchet MS',sans-serif;">
-            ${justUnlockedName
-        ? `✓ Unlocked rank in ${justUnlockedName}! Spend more points or continue with remaining points banked.`
+          <div class="talent-tree-toolbar">
+            <div style="font-size:12px;color:${justUnlockedName ? '#78e08f' : '#b8ad99'};font-family:'Trebuchet MS',sans-serif;">
+              ${justUnlockedName
+        ? `✓ Unlocked rank in ${justUnlockedName}! Scroll or click another glowing node to continue.`
         : isRunStart
-          ? 'Spend your starting Talent Point now — or bank unspent points for later — then click Begin Conquest!'
-          : 'Earn +1 Talent Point for every Town/Castle Boss slain and +1 bonus point on Omniking victory (max 3 ranks/branch, 30 total). Unspent points are saved.'
+          ? 'Scroll the full Tree — spend your starting point on Branches (Elemental/Curse), Roots (Horde), and ascend into the Trunk (Ultimates)!'
+          : 'Scroll or drag to explore the full Tree: Branches = Elemental/Curse · Trunk = Rank III Ultimates · Roots = Horde & Undeath.'
       }
+            </div>
+            <div class="talent-jump-pills">
+              <button class="talent-jump-btn" data-jump-y="0">🌿 Branches</button>
+              <button class="talent-jump-btn" data-jump-y="510">🪵 Ultimate Trunk</button>
+              <button class="talent-jump-btn" data-jump-y="1020">🌱 Horde Roots</button>
+            </div>
           </div>
 
-          <div class="talent-grid" id="talent-cards"></div>
+          <div class="talent-tree-viewport" id="talent-tree-viewport">
+            <div class="talent-tree-canvas" id="talent-tree-canvas" style="width:${W}px;height:${H}px;">
+              <svg class="talent-tree-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">
+                <defs>
+                  <radialGradient id="canopyGlow" cx="50%" cy="22%" r="48%">
+                    <stop offset="0%" stop-color="#2b1e3f" stop-opacity="0.65" />
+                    <stop offset="55%" stop-color="#172420" stop-opacity="0.45" />
+                    <stop offset="100%" stop-color="#0b090e" stop-opacity="0" />
+                  </radialGradient>
+                  <linearGradient id="trunkBark" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#1d1412" />
+                    <stop offset="28%" stop-color="#36261f" />
+                    <stop offset="50%" stop-color="#473227" />
+                    <stop offset="72%" stop-color="#33231d" />
+                    <stop offset="100%" stop-color="#1a1210" />
+                  </linearGradient>
+                  <linearGradient id="soilGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#1a1310" stop-opacity="0.92" />
+                    <stop offset="100%" stop-color="#0b080a" stop-opacity="0.98" />
+                  </linearGradient>
+                </defs>
 
-          <div style="display:flex;justify-content:flex-end;">
+                <!-- Starlit dark-fantasy canopy backdrop -->
+                <ellipse cx="520" cy="275" rx="485" ry="245" fill="url(#canopyGlow)" />
+                <ellipse cx="280" cy="235" rx="220" ry="145" fill="#18261d" opacity="0.34" />
+                <ellipse cx="760" cy="235" rx="220" ry="145" fill="#1d1833" opacity="0.34" />
+                <ellipse cx="520" cy="145" rx="260" ry="125" fill="#2a1a20" opacity="0.32" />
+
+                <!-- Distant Graveyard Fence & Gates all the way in the far background fog -->
+                ${buildTalentTreeGraveyardGatesSvg(soilY, W)}
+
+                <!-- Underground crypt soil layer for Horde Roots -->
+                <rect x="0" y="${soilY}" width="${W}" height="${H - soilY}" fill="url(#soilGrad)" />
+                <path d="M 0 ${soilY} Q 260 ${soilY - 18} 520 ${soilY - 6} T ${W} ${soilY}" fill="none" stroke="#5c4b39" stroke-width="3" opacity="0.7" />
+                <path d="M 0 ${soilY + 6} Q 260 ${soilY - 10} 520 ${soilY + 2} T ${W} ${soilY + 6}" fill="none" stroke="#2c4a34" stroke-width="2" opacity="0.45" />
+                ${buildTalentTreeUndergroundArtSvg(soilY)}
+
+                <!-- Major Tree Silhouette: Massive Gnarled Trunk -->
+                <path d="M 385 510 C 370 660, 365 860, 340 1070 L 700 1070 C 675 860, 670 660, 655 510 C 625 465, 590 445, 520 445 C 450 445, 415 465, 385 510 Z"
+                  fill="url(#trunkBark)" stroke="#5c4536" stroke-width="3" />
+                <!-- Heartwood golden ultimate core spine inside the trunk -->
+                <path d="M 520 520 L 520 1045" stroke="#d4a644" stroke-width="5" opacity="0.28" stroke-dasharray="10,8" />
+                <path d="M 412 560 C 402 720, 405 880, 392 1030" fill="none" stroke="#221814" stroke-width="4" opacity="0.55" />
+                <path d="M 628 560 C 638 720, 635 880, 648 1030" fill="none" stroke="#221814" stroke-width="4" opacity="0.55" />
+
+                <!-- Spreading Organic Canopy Boughs (Elemental & Curse Branches) -->
+                <path d="M 445 505 C 340 475, 260 440, 200 410 C 155 345, 132 280, 110 225" fill="none" stroke="#3b2b23" stroke-width="26" stroke-linecap="round" />
+                <path d="M 470 480 C 395 415, 355 360, 320 325 C 285 250, 265 190, 245 130" fill="none" stroke="#3f2e25" stroke-width="24" stroke-linecap="round" />
+                <path d="M 498 465 C 476 380, 460 305, 445 240 C 432 180, 424 132, 415 88" fill="none" stroke="#453228" stroke-width="22" stroke-linecap="round" />
+                <path d="M 542 465 C 564 380, 580 305, 595 240 C 608 180, 616 132, 625 88" fill="none" stroke="#453228" stroke-width="22" stroke-linecap="round" />
+                <path d="M 570 480 C 645 415, 685 360, 720 325 C 755 250, 775 190, 795 130" fill="none" stroke="#3f2e25" stroke-width="24" stroke-linecap="round" />
+                <path d="M 595 505 C 700 475, 780 440, 840 410 C 885 345, 908 280, 930 225" fill="none" stroke="#3b2b23" stroke-width="26" stroke-linecap="round" />
+
+                <!-- Twisting Underground Horde Roots -->
+                <path d="M 440 1065 C 380 1110, 335 1150, 295 1185 C 235 1255, 185 1310, 150 1355" fill="none" stroke="#382820" stroke-width="28" stroke-linecap="round" />
+                <path d="M 485 1070 C 465 1130, 450 1175, 435 1210 C 415 1285, 395 1340, 375 1385" fill="none" stroke="#3f2d23" stroke-width="24" stroke-linecap="round" />
+                <path d="M 555 1070 C 575 1130, 590 1175, 605 1210 C 625 1285, 645 1340, 665 1385" fill="none" stroke="#3f2d23" stroke-width="24" stroke-linecap="round" />
+                <path d="M 600 1065 C 660 1110, 705 1150, 745 1185 C 805 1255, 855 1310, 890 1355" fill="none" stroke="#382820" stroke-width="28" stroke-linecap="round" />
+                <!-- Secondary delicate rootlets -->
+                <path d="M 295 1185 Q 200 1210 110 1245" fill="none" stroke="#2c201a" stroke-width="10" stroke-linecap="round" />
+                <path d="M 745 1185 Q 840 1210 930 1245" fill="none" stroke="#2c201a" stroke-width="10" stroke-linecap="round" />
+                ${buildTalentTreeShovelSvg(soilY)}
+
+                <!-- Glowing Vein Connections -->
+                ${edgePathsSvg}
+              </svg>
+
+              <!-- Zone Watermark Banners -->
+              <div class="tree-zone-tag zone-branches" style="top:14px;left:50%">🌿 ELEMENTAL &amp; CURSE BRANCHES · RANKS I–II</div>
+              <div class="tree-zone-tag zone-trunk" style="top:526px;left:50%">🪵 HEARTWOOD TRUNK · RANK III ULTIMATES</div>
+              <div class="tree-zone-tag zone-roots" style="top:1084px;left:50%">🌱 HORDE &amp; UNDEAD ROOTS · RANKS I–II</div>
+            </div>
+          </div>
+
+          <div class="talent-inspector" id="talent-inspector">
+            <div class="talent-inspector-main">
+              <strong style="color:#ffd166">Hover or click any tree node</strong> — Unlock Rank I → Rank II on the Roots &amp; Branches to awaken its Rank III Ultimate carved in the Trunk!
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div id="talent-pad-hint" class="talent-pad-hint">
+              Earn +1 ⭐ per Town/Castle Boss kill &amp; +1 ⭐ on Omniking victory · Gamepad: D-Pad/Stick Move · R-Stick Scroll · LB/RB Zone · A Unlock · B Return
+            </div>
             <button class="gothic-btn primary elem-font el-font-gold" id="btn-talent-back">
               ${isRunStart
         ? 'Begin Conquest →'
@@ -518,42 +819,537 @@ export class OverlayManager {
       </div>
     `;
 
-    const grid = this.root.querySelector('#talent-cards')!;
-    for (const id of TALENT_ORDER) {
-      const def = TALENT_DEFS[id];
-      const rank = slot.talents[id] ?? 0;
-      const maxed = rank >= MAX_TALENT_RANK;
-      const canBuy = !maxed && slot.talentPoints > 0 && spent < MAX_TOTAL_TALENT_POINTS;
-      const pips = Array.from({ length: MAX_TALENT_RANK }, (_, i) => (i < rank ? '●' : '○')).join(' ');
+    const viewport = this.root.querySelector<HTMLElement>('#talent-tree-viewport')!;
+    const canvas = this.root.querySelector<HTMLElement>('#talent-tree-canvas')!;
+    const inspector = this.root.querySelector<HTMLElement>('#talent-inspector')!;
+    const padHintEl = this.root.querySelector<HTMLElement>('#talent-pad-hint')!;
+    const backBtn = this.root.querySelector<HTMLButtonElement>('#btn-talent-back')!;
 
-      const card = document.createElement('button');
-      card.className = `reward-card talent-card ${maxed ? 'maxed' : canBuy ? 'available' : 'cant-afford'}`;
-      card.disabled = !canBuy;
-      card.style.borderColor = maxed ? def.color : '';
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="reward-card-icon" style="color:${def.color}">${def.icon}</span>
-          <span class="talent-pips" style="color:${maxed ? '#ffd166' : def.color}">${pips} (${rank}/${MAX_TALENT_RANK})</span>
+    const nodeMeta = new Map<string, { node: TalentTreeNodeSpec; canBuy: boolean }>();
+    const btnMap = new Map<string, HTMLButtonElement>();
+
+    const renderInspector = (node: TalentTreeNodeSpec, pulseLocked = false): void => {
+      const def = TALENT_DEFS[node.talentId];
+      const curRank = slot.talents[node.talentId] ?? 0;
+      const unlocked = curRank >= node.rank;
+      const canBuy =
+        !unlocked &&
+        curRank === node.rank - 1 &&
+        slot.talentPoints > 0 &&
+        spent < MAX_TOTAL_TALENT_POINTS;
+      const zoneLabel =
+        node.zone === 'roots'
+          ? '🌱 Horde Root'
+          : node.zone === 'trunk'
+            ? '🪵 Trunk Ultimate'
+            : '🌿 Elemental/Curse Branch';
+      const statusText = unlocked
+        ? `<span style="color:#78e08f">✓ UNLOCKED (${curRank}/${MAX_TALENT_RANK})</span>`
+        : canBuy
+          ? `<span style="color:#ffd166">★ PRESS A / CLICK TO UNLOCK (1 ⭐)</span>`
+          : curRank < node.rank - 1
+            ? `<span style="color:#ff8a66">🔒 Requires ${def.branch} Rank ${node.rank === 2 ? 'I' : 'II'} first</span>`
+            : `<span style="color:#938a7a">No unspent Talent Points</span>`;
+      const detail = node.isUltimate
+        ? `<strong>${def.ultimateName}:</strong> ${def.ultimateDesc}`
+        : `${def.perRankSummary} · <em>Unlocks ${def.ultimateName} at Rank III on the Trunk.</em>`;
+      inspector.innerHTML = `
+        <div class="talent-inspector-head">
+          <span style="color:${def.color};font-size:16px">${def.icon} <strong>${def.name}</strong> (${node.subLabel})</span>
+          <span class="talent-inspector-zone">${zoneLabel}</span>
+          <span>${statusText}</span>
         </div>
-        <div class="reward-card-title">${def.name}</div>
-        <div class="reward-card-desc">${def.perRankSummary}</div>
-        <div class="talent-ult ${maxed ? 'unlocked' : ''}">
-          <strong>${def.ultimateName}:</strong> ${def.ultimateDesc}
+        <div class="talent-inspector-desc">${detail}</div>
+      `;
+      if (pulseLocked) {
+        inspector.classList.remove('inspector-pulse');
+        void inspector.offsetWidth;
+        inspector.classList.add('inspector-pulse');
+      }
+    };
+
+    const selectTreeNode = (key: string, scrollIntoView: boolean): void => {
+      const entry = nodeMeta.get(key);
+      if (!entry) return;
+      if (this.talentTreeNav) {
+        this.talentTreeNav.focusedKey = key;
+      }
+      this.lastTalentFocusedKey = key;
+      btnMap.forEach((b, k) => {
+        b.classList.toggle('gamepad-focus', k === key);
+      });
+      renderInspector(entry.node);
+      if (scrollIntoView) {
+        const targetTop = Math.max(0, entry.node.y - viewport.clientHeight * 0.48);
+        const targetLeft = Math.max(0, entry.node.x - viewport.clientWidth * 0.5);
+        viewport.scrollTo({ top: targetTop, left: targetLeft, behavior: 'smooth' });
+      }
+    };
+
+    for (const node of nodes) {
+      const def = TALENT_DEFS[node.talentId];
+      const curRank = slot.talents[node.talentId] ?? 0;
+      const unlocked = curRank >= node.rank;
+      const isNextRank = curRank === node.rank - 1;
+      const canBuy =
+        !unlocked &&
+        isNextRank &&
+        slot.talentPoints > 0 &&
+        spent < MAX_TOTAL_TALENT_POINTS;
+
+      nodeMeta.set(node.key, { node, canBuy });
+
+      const btn = document.createElement('button');
+      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${
+        unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
+      }`;
+      btn.style.left = `${node.x}px`;
+      btn.style.top = `${node.y}px`;
+      btn.style.setProperty('--node-accent', def.color);
+      btn.setAttribute('aria-disabled', String(!canBuy));
+      btn.title = `${def.name} (${node.subLabel}): ${node.isUltimate ? def.ultimateDesc : def.perRankSummary}`;
+      btn.innerHTML = `
+        <div class="tree-node-top">
+          <span class="tree-node-icon" style="color:${def.color}">${def.icon}</span>
+          <span class="tree-node-rank">${unlocked ? '✓ ' : ''}${node.subLabel}</span>
+        </div>
+        <div class="tree-node-label">${node.label}</div>
+      `;
+
+      btn.addEventListener('mouseenter', () => selectTreeNode(node.key, false));
+      btn.addEventListener('focus', () => selectTreeNode(node.key, false));
+      btn.addEventListener('click', () => {
+        if (!this.canInteract()) return;
+        selectTreeNode(node.key, false);
+        if (canBuy) {
+          this.lastTalentScrollTop = viewport.scrollTop;
+          // Advance focus cleanly to the next rank of this branch if available after unlock!
+          const nextRankKey = `${node.talentId}_r${Math.min(3, node.rank + 1)}`;
+          this.lastTalentFocusedKey = nodeMeta.has(nextRankKey) ? nextRankKey : node.key;
+          this.callbacks.onUnlockTalent(node.talentId, returnTo);
+        } else {
+          renderInspector(node, true);
+        }
+      });
+      btnMap.set(node.key, btn);
+      canvas.appendChild(btn);
+    }
+
+    const defaultFocusKey =
+      (this.lastTalentFocusedKey && nodeMeta.has(this.lastTalentFocusedKey)
+        ? this.lastTalentFocusedKey
+        : null) ??
+      Array.from(nodeMeta.values()).find((e) => e.canBuy)?.node.key ??
+      'talent_fire_r1';
+
+    this.talentTreeNav = {
+      nodes,
+      btnMap,
+      viewport,
+      padHintEl,
+      backBtn,
+      focusedKey: defaultFocusKey,
+      selectNode: selectTreeNode,
+      activateFocused: () => {
+        const curKey = this.talentTreeNav?.focusedKey ?? defaultFocusKey;
+        const entry = nodeMeta.get(curKey);
+        if (!entry) return;
+        if (entry.canBuy) {
+          this.lastTalentScrollTop = viewport.scrollTop;
+          const nextRankKey = `${entry.node.talentId}_r${Math.min(3, entry.node.rank + 1)}`;
+          this.lastTalentFocusedKey = nodeMeta.has(nextRankKey) ? nextRankKey : entry.node.key;
+          this.callbacks.onUnlockTalent(entry.node.talentId, returnTo);
+        } else {
+          renderInspector(entry.node, true);
+        }
+      },
+      cancel: () => {
+        this.lastTalentScrollTop = null;
+        this.lastTalentFocusedKey = null;
+        this.callbacks.onCloseTalents(returnTo);
+      },
+    };
+
+    // Quick-jump scroll buttons (Branches / Ultimate Trunk / Horde Roots)
+    this.root.querySelectorAll<HTMLButtonElement>('[data-jump-y]').forEach((jBtn) => {
+      jBtn.addEventListener('click', () => {
+        const y = Number(jBtn.dataset.jumpY ?? '0');
+        const zone = y >= 900 ? 'roots' : y >= 450 ? 'trunk' : 'branches';
+        const anchor = pickZoneAnchorNode(nodes, zone);
+        selectTreeNode(anchor.key, true);
+      });
+    });
+
+    // Click-and-drag panning on the scrollable tree canvas (pointer capture avoids global listener leaks)
+    let dragging = false;
+    let dragStartY = 0;
+    let dragStartX = 0;
+    let startScrollTop = 0;
+    let startScrollLeft = 0;
+    viewport.addEventListener('pointerdown', (ev) => {
+      if ((ev.target as HTMLElement).closest('button')) return;
+      dragging = true;
+      dragStartY = ev.clientY;
+      dragStartX = ev.clientX;
+      startScrollTop = viewport.scrollTop;
+      startScrollLeft = viewport.scrollLeft;
+      viewport.classList.add('dragging');
+      viewport.setPointerCapture(ev.pointerId);
+    });
+    viewport.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      viewport.scrollTop = startScrollTop - (ev.clientY - dragStartY);
+      viewport.scrollLeft = startScrollLeft - (ev.clientX - dragStartX);
+    });
+    const endDrag = (): void => {
+      if (!dragging) return;
+      dragging = false;
+      viewport.classList.remove('dragging');
+    };
+    viewport.addEventListener('pointerup', endDrag);
+    viewport.addEventListener('pointercancel', endDrag);
+
+    // Preserve scroll position on unlock, or focus/center the default starting node cleanly
+    requestAnimationFrame(() => {
+      if (this.lastTalentScrollTop !== null) {
+        viewport.scrollTop = this.lastTalentScrollTop;
+        selectTreeNode(defaultFocusKey, false);
+      } else {
+        selectTreeNode(defaultFocusKey, true);
+      }
+      if (viewport.scrollWidth > viewport.clientWidth) {
+        viewport.scrollLeft = Math.round((viewport.scrollWidth - viewport.clientWidth) / 2);
+      }
+    });
+
+    backBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.lastTalentScrollTop = null;
+      this.lastTalentFocusedKey = null;
+      this.callbacks.onCloseTalents(returnTo);
+    });
+  }
+
+  public showMusicRoom(
+    activeTheme: TownTheme | 'default',
+    activeMood: MusicMood,
+    musicMuted: boolean,
+    allMuted: boolean
+  ): void {
+    this.markOpened();
+    this.padStatusEl = null;
+
+    const currentTrack =
+      BOSS_MUSIC_TRACKS.find((t) => t.id === activeTheme) ?? BOSS_MUSIC_TRACKS[BOSS_MUSIC_TRACKS.length - 1];
+    const isPlaying = !musicMuted && !allMuted;
+    const moods: Array<{ id: MusicMood; label: string; bpm: string }> = [
+      { id: 'boss', label: 'Boss Climax', bpm: '235ms' },
+      { id: 'miniboss', label: 'Mini-Boss', bpm: '285ms' },
+      { id: 'battle', label: 'Siege Battle', bpm: '355ms' },
+      { id: 'title', label: 'Crypt Idle', bpm: '500ms' },
+    ];
+
+    this.root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="gothic-panel music-modal">
+          <div class="map-header">
+            <div>
+              <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">Procedural Web Audio Boss Soundtrack</div>
+              <h2 class="map-title elem-font el-font-arcane">Boss Music Vault</h2>
+            </div>
+            <div class="map-stats">
+              <div>Now Playing: <strong style="color:${currentTrack.color}">${currentTrack.icon} ${currentTrack.title}</strong></div>
+              <div>Intensity: <strong style="color:#ffd166;text-transform:uppercase">${activeMood}</strong></div>
+              <div>Status: <strong style="color:${isPlaying ? '#78e08f' : '#e05246'}">${isPlaying ? '▶ Playing' : '⏸ Muted'}</strong></div>
+            </div>
+          </div>
+
+          <div class="music-controls-bar">
+            <div class="music-mood-pills">
+              <span style="font-size:11px;color:#938a7a;text-transform:uppercase;letter-spacing:0.08em;margin-right:4px;">Tempo:</span>
+              ${moods
+                .map(
+                  (m) =>
+                    `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
+                )
+                .join('')}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="talent-jump-btn" id="btn-music-room-settings">🎚 Volume Sliders</button>
+              <button class="talent-jump-btn" id="btn-music-room-toggle">${musicMuted ? '🔇 Music: Off' : '🔊 Music: On'}</button>
+              <button class="talent-jump-btn" id="btn-music-room-mute">${allMuted ? '🔇 All Audio: Off' : '🔊 All Audio: On'}</button>
+            </div>
+          </div>
+
+          <div class="music-track-grid" id="music-track-grid"></div>
+
+          <div class="music-cue-strip">
+            <span class="music-cue-label">Boss SFX Cues:</span>
+            <button class="talent-jump-btn" data-boss-cue="horn">📯 Boss Horn</button>
+            <button class="talent-jump-btn" data-boss-cue="dragon">🐉 Dragon Roar</button>
+            <button class="talent-jump-btn" data-boss-cue="uprising">👁 Uprising</button>
+            <button class="talent-jump-btn" data-boss-cue="rival">💀 Rival Necro</button>
+            <button class="talent-jump-btn" data-boss-cue="squirrel">🐿 Squirrel Swarm</button>
+            <button class="talent-jump-btn" data-boss-cue="ascension">🔥 Ascension</button>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;">
+            <button class="gothic-btn primary elem-font el-font-gold" id="btn-music-back">Return to Main Menu</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const grid = this.root.querySelector('#music-track-grid')!;
+    for (const track of BOSS_MUSIC_TRACKS) {
+      const selected = track.id === activeTheme;
+      const card = document.createElement('button');
+      card.className = `reward-card music-track-card ${selected ? 'playing' : ''}`;
+      card.style.setProperty('--track-accent', track.color);
+      card.innerHTML = `
+        <div class="music-track-top">
+          <span class="reward-card-icon" style="color:${track.color}">${track.icon}</span>
+          <span class="music-eq ${selected && isPlaying ? 'active' : ''}" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </span>
+        </div>
+        <div class="reward-card-title elem-font ${track.elementClass}">${track.title}</div>
+        <div class="music-track-boss">${track.bossLabel}</div>
+        <div class="reward-card-desc">${track.instruments}</div>
+        <div class="reward-card-tag" style="color:${selected ? '#ffd166' : track.color}">
+          ${selected && isPlaying ? '▶ NOW PLAYING' : '♪ CLICK TO LISTEN'}
         </div>
       `;
-      if (canBuy) {
-        card.addEventListener('click', () => {
-          if (!this.canInteract()) return;
-          this.callbacks.onUnlockTalent(id, returnTo);
-        });
-      }
+      card.addEventListener('click', () => {
+        if (!this.canInteract()) return;
+        this.callbacks.onPreviewMusic(track.id, activeMood);
+      });
       grid.appendChild(card);
     }
 
-    this.root.querySelector('#btn-talent-back')!.addEventListener('click', () => {
-      if (!this.canInteract()) return;
-      this.callbacks.onCloseTalents(returnTo);
+    this.root.querySelectorAll<HTMLButtonElement>('[data-music-mood]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.canInteract()) return;
+        const mood = (btn.dataset.musicMood ?? 'boss') as MusicMood;
+        this.callbacks.onPreviewMusic(activeTheme, mood);
+      });
     });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-boss-cue]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.canInteract()) return;
+        const cue = btn.dataset.bossCue as 'horn' | 'dragon' | 'uprising' | 'rival' | 'ascension' | 'squirrel';
+        this.callbacks.onPreviewBossCue(cue);
+      });
+    });
+
+    this.root.querySelector('#btn-music-room-settings')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenAudioSettings('music');
+    });
+    this.root.querySelector('#btn-music-room-toggle')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      const nextMuted = this.callbacks.onToggleMusic();
+      this.showMusicRoom(activeTheme, activeMood, nextMuted, allMuted);
+    });
+    this.root.querySelector('#btn-music-room-mute')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      const nextAll = this.callbacks.onToggleMute();
+      this.showMusicRoom(activeTheme, activeMood, musicMuted, nextAll);
+    });
+    this.root.querySelector('#btn-music-back')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onCloseMusic();
+    });
+  }
+
+  public showAudioSettings(
+    settings: AudioSettingsSnapshot,
+    returnTo: 'title' | 'pause' | 'music'
+  ): void {
+    this.markOpened(returnTo === 'pause');
+    this.padStatusEl = null;
+
+    const musicPct = Math.round(settings.musicVolume * 100);
+    const sfxPct = Math.round(settings.sfxVolume * 100);
+    const hordePct = Math.round(settings.hordeSfxVolume * 100);
+
+    const returnLabel =
+      returnTo === 'pause'
+        ? 'Return to Pause Menu'
+        : returnTo === 'music'
+          ? 'Return to Boss Music Vault'
+          : 'Return to Main Menu';
+
+    this.root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="gothic-panel audio-settings-modal gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
+          <div class="map-header">
+            <div>
+              <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">Saved Automatically in Browser Storage</div>
+              <h2 class="map-title elem-font el-font-ice">Audio Settings</h2>
+            </div>
+            <div class="map-stats">
+              <div>Music: <strong id="audio-stat-music" style="color:#70e4ff">${settings.musicMuted || settings.muted ? 'Muted' : `${musicPct}%`}</strong></div>
+              <div>Effects: <strong id="audio-stat-sfx" style="color:#ff8a47">${settings.muted ? 'Muted' : `${sfxPct}%`}</strong></div>
+              <div>Horde/Mages: <strong id="audio-stat-horde" style="color:#78e08f">${settings.muted ? 'Muted' : `${hordePct}%`}</strong></div>
+            </div>
+          </div>
+
+          <div class="audio-sliders-stack">
+            <div class="audio-slider-row">
+              <div class="audio-slider-head">
+                <label class="elem-font el-font-ice" for="slider-music-vol">🎵 Music Volume</label>
+                <span class="audio-slider-val" id="val-music-vol">${musicPct}%</span>
+              </div>
+              <input type="range" class="gothic-slider slider-ice" id="slider-music-vol" min="0" max="100" step="1" value="${musicPct}" style="--pct:${musicPct}%" />
+              <div class="audio-slider-hint">Controls all procedural background soundtracks &amp; Boss Music Vault intensity.</div>
+            </div>
+
+            <div class="audio-slider-row">
+              <div class="audio-slider-head">
+                <label class="elem-font el-font-fire" for="slider-sfx-vol">🔊 Sound Effects Volume</label>
+                <span class="audio-slider-val" id="val-sfx-vol">${sfxPct}%</span>
+              </div>
+              <input type="range" class="gothic-slider slider-fire" id="slider-sfx-vol" min="0" max="100" step="1" value="${sfxPct}" style="--pct:${sfxPct}%" />
+              <div class="audio-slider-hint">Controls player spells, impacts, boss horns, teleports, and UI audio cues.</div>
+            </div>
+
+            <div class="audio-slider-row">
+              <div class="audio-slider-head">
+                <label class="elem-font el-font-necro" for="slider-horde-vol">🧙 Horde &amp; Mage Spells Volume</label>
+                <span class="audio-slider-val" id="val-horde-vol">${hordePct}%</span>
+              </div>
+              <input type="range" class="gothic-slider slider-necro" id="slider-horde-vol" min="0" max="100" step="1" value="${hordePct}" style="--pct:${hordePct}%" />
+              <div class="audio-slider-hint">Fine-tunes dulled Cultist Apprentice, Skeleton Mage, Dragon &amp; Rival spell volume.</div>
+            </div>
+          </div>
+
+          <div class="audio-actions-bar">
+            <button class="talent-jump-btn" id="btn-audio-test-sfx">🔥 Test Spell SFX</button>
+            <button class="talent-jump-btn" id="btn-audio-test-horde">🧙 Test Horde Mage</button>
+            <button class="talent-jump-btn" id="btn-audio-toggle-music">${settings.musicMuted ? '🔇 Music: Muted' : '🔊 Music: Active'}</button>
+            <button class="talent-jump-btn" id="btn-audio-toggle-all">${settings.muted ? '🔇 All Audio: Muted' : '🔊 All Audio: Active'}</button>
+            <button class="talent-jump-btn" id="btn-audio-reset">↺ Reset Defaults</button>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div style="font-size:11px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;">
+              Gamepad: D-Pad Up/Down select · Left/Right adjust slider · A press button · B return
+            </div>
+            <button class="gothic-btn primary elem-font el-font-gold" id="btn-audio-back">${returnLabel}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const musicSlider = this.root.querySelector<HTMLInputElement>('#slider-music-vol')!;
+    const sfxSlider = this.root.querySelector<HTMLInputElement>('#slider-sfx-vol')!;
+    const hordeSlider = this.root.querySelector<HTMLInputElement>('#slider-horde-vol')!;
+    const musicValEl = this.root.querySelector<HTMLElement>('#val-music-vol')!;
+    const sfxValEl = this.root.querySelector<HTMLElement>('#val-sfx-vol')!;
+    const hordeValEl = this.root.querySelector<HTMLElement>('#val-horde-vol')!;
+    const statMusicEl = this.root.querySelector<HTMLElement>('#audio-stat-music')!;
+    const statSfxEl = this.root.querySelector<HTMLElement>('#audio-stat-sfx')!;
+    const statHordeEl = this.root.querySelector<HTMLElement>('#audio-stat-horde')!;
+    const testSfxBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-test-sfx')!;
+    const testHordeBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-test-horde')!;
+    const toggleMusicBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-toggle-music')!;
+    const toggleAllBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-toggle-all')!;
+    const resetBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-reset')!;
+    const backBtn = this.root.querySelector<HTMLButtonElement>('#btn-audio-back')!;
+
+    let isMusicMuted = settings.musicMuted;
+    let isAllMuted = settings.muted;
+
+    const refreshReadouts = (): void => {
+      const m = Number(musicSlider.value);
+      const s = Number(sfxSlider.value);
+      const h = Number(hordeSlider.value);
+      musicSlider.style.setProperty('--pct', `${m}%`);
+      sfxSlider.style.setProperty('--pct', `${s}%`);
+      hordeSlider.style.setProperty('--pct', `${h}%`);
+      musicValEl.textContent = `${m}%`;
+      sfxValEl.textContent = `${s}%`;
+      hordeValEl.textContent = `${h}%`;
+      statMusicEl.textContent = isMusicMuted || isAllMuted ? 'Muted' : `${m}%`;
+      statSfxEl.textContent = isAllMuted ? 'Muted' : `${s}%`;
+      statHordeEl.textContent = isAllMuted ? 'Muted' : `${h}%`;
+      toggleMusicBtn.textContent = isMusicMuted ? '🔇 Music: Muted' : '🔊 Music: Active';
+      toggleAllBtn.textContent = isAllMuted ? '🔇 All Audio: Muted' : '🔊 All Audio: Active';
+    };
+
+    musicSlider.addEventListener('input', () => {
+      const v = Number(musicSlider.value) / 100;
+      if (v > 0) isMusicMuted = false;
+      this.callbacks.onSetMusicVolume(v);
+      refreshReadouts();
+    });
+
+    sfxSlider.addEventListener('input', () => {
+      const v = Number(sfxSlider.value) / 100;
+      if (v > 0) isAllMuted = false;
+      this.callbacks.onSetSfxVolume(v);
+      refreshReadouts();
+    });
+
+    hordeSlider.addEventListener('input', () => {
+      const v = Number(hordeSlider.value) / 100;
+      this.callbacks.onSetHordeSfxVolume(v);
+      refreshReadouts();
+    });
+
+    testSfxBtn.addEventListener('click', () => {
+      this.callbacks.onTestAudioSfx('player');
+    });
+    testHordeBtn.addEventListener('click', () => {
+      this.callbacks.onTestAudioSfx('horde');
+    });
+    toggleMusicBtn.addEventListener('click', () => {
+      isMusicMuted = this.callbacks.onToggleMusic();
+      refreshReadouts();
+    });
+    toggleAllBtn.addEventListener('click', () => {
+      isAllMuted = this.callbacks.onToggleMute();
+      refreshReadouts();
+    });
+    resetBtn.addEventListener('click', () => {
+      const fresh = this.callbacks.onResetAudioSettings();
+      musicSlider.value = String(Math.round(fresh.musicVolume * 100));
+      sfxSlider.value = String(Math.round(fresh.sfxVolume * 100));
+      hordeSlider.value = String(Math.round(fresh.hordeSfxVolume * 100));
+      isMusicMuted = fresh.musicMuted;
+      isAllMuted = fresh.muted;
+      refreshReadouts();
+      this.callbacks.onTestAudioSfx('player');
+    });
+    backBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onCloseAudioSettings(returnTo);
+    });
+
+    const navItems: Array<HTMLInputElement | HTMLButtonElement> = [
+      musicSlider,
+      sfxSlider,
+      hordeSlider,
+      testSfxBtn,
+      testHordeBtn,
+      toggleMusicBtn,
+      toggleAllBtn,
+      resetBtn,
+      backBtn,
+    ];
+    this.audioSettingsNav = {
+      items: navItems,
+      index: 0,
+      cancel: () => this.callbacks.onCloseAudioSettings(returnTo),
+      highlight: () => {
+        navItems.forEach((el, idx) => {
+          el.classList.toggle('gamepad-focus', idx === (this.audioSettingsNav?.index ?? 0));
+        });
+      },
+    };
   }
 
   public showWorldMap(state: CampaignState, unspentTalentPoints = 0): void {
@@ -567,14 +1363,14 @@ export class OverlayManager {
       (state.realmLevel - 1) * (state.difficulty === 'easy' ? 22 : state.difficulty === 'hard' ? 34 : 28)
     );
 
-    const getPos = (n: CampaignNode): { x: number; y: number } => {
-      const startX = isSevenTier ? 8 : isThreeTier ? 18 : 11;
-      const spanX = isSevenTier ? 84 : isThreeTier ? 64 : 78;
-      const denom = Math.max(1, state.totalTiers - 1);
-      const x = startX + (n.tier / denom) * spanX;
-      const laneYs = [21, 50, 79];
-      return { x, y: laneYs[n.lane] ?? 50 };
-    };
+    const layout = computeRegionMapLayout(state.nodes, state.totalTiers);
+    const currentNode = state.currentNodeId
+      ? state.nodes.find((n) => n.id === state.currentNodeId) ?? null
+      : null;
+    const parchmentTheme =
+      currentNode?.townTheme ??
+      (state.realmLevel <= 1 ? 'neutral' : state.activeKingElement);
+    const pal = getMapParchmentPalette(parchmentTheme);
 
     const tierNames = isSevenTier
       ? [
@@ -597,37 +1393,74 @@ export class OverlayManager {
         ];
 
     const nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
-    const linesSvg: string[] = [];
+    const roadFragments: string[] = [];
+    const terrainFragments: string[] = [];
 
     for (const node of state.nodes) {
-      const p1 = getPos(node);
+      const p1 = layout.positions.get(node.id);
+      if (!p1) continue;
+      terrainFragments.push(
+        buildLocationTerrainSvg(
+          p1.x,
+          p1.y,
+          node.townTheme,
+          node.type === 'castle',
+          node.type === 'dragon_lair' || node.specialEvent === 'dragon_intrusion'
+        )
+      );
+
       for (const nextId of node.nextIds) {
         const next = nodeMap.get(nextId);
-        if (!next) continue;
-        const p2 = getPos(next);
+        const p2 = next ? layout.positions.get(next.id) : undefined;
+        if (!next || !p2) continue;
         const activeEdge =
           (node.cleared && availableIds.has(next.id)) ||
           (node.id === state.currentNodeId && availableIds.has(next.id));
-        const stroke = activeEdge ? '#d4a644' : node.cleared ? '#4fa866' : '#4a413b';
-        const dash = activeEdge ? '' : 'stroke-dasharray="5,5"';
-        linesSvg.push(
-          `<line x1="${p1.x}%" y1="${p1.y}%" x2="${p2.x}%" y2="${p2.y}%" stroke="${stroke}" stroke-width="${activeEdge ? 3 : 2}" ${dash} />`
+        const clearedEdge = node.cleared && next.cleared;
+        const stroke = activeEdge ? pal.roadActive : clearedEdge ? pal.roadCleared : pal.roadIdle;
+        const dash = activeEdge ? '' : 'stroke-dasharray="7,6"';
+        const midX = (p1.x + p2.x) * 0.5;
+        const curveBend = (p2.y - p1.y) * 0.12;
+        const pathD = `M ${p1.x} ${p1.y} C ${midX} ${p1.y + curveBend}, ${midX} ${p2.y - curveBend}, ${p2.x} ${p2.y}`;
+        if (activeEdge) {
+          roadFragments.push(
+            `<path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="7" opacity="0.28" stroke-linecap="round" />`
+          );
+        }
+        roadFragments.push(
+          `<path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="${activeEdge ? 3.5 : 2.2}" ${dash} stroke-linecap="round" opacity="${activeEdge ? 0.96 : 0.72}" />`
         );
       }
     }
+
+    const parchmentSvg = buildParchmentCartographySvg({
+      width: layout.width,
+      height: layout.height,
+      regionTheme: parchmentTheme,
+      terrainFragments,
+      roadFragments,
+    });
+
+    const tierTagsHtml = tierNames
+      .map((label, idx) => {
+        const x = layout.tierXs[idx] ?? layout.padX + idx * layout.colSpacing;
+        return `<div class="parchment-tier-tag" style="left:${x}px;color:${pal.inkColor}">${label}</div>`;
+      })
+      .join('');
 
     const spellIcons = SPELL_ORDER.map(
       (s) => `${SPELL_DEFS[s].icon}${ROMAN_TIER[state.spellLevels[s] ?? 1]}`
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel map-modal">
+      <div class="overlay-backdrop map-table-backdrop">
+        <div class="gothic-panel map-modal map-table-frame map-theme-${parchmentTheme}">
           <div class="map-header">
             <div>
               <h2 class="map-title">Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName}</h2>
-              <div style="font-size:12px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
+              <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
                 Ruler: <strong style="color:${kingMeta.color}">${kingMeta.icon} ${state.activeKingName} (${kingMeta.label})</strong>
+                ${currentNode ? ` · Location: <strong style="color:#f5e1b5">${currentNode.name}</strong>` : ''}
                 ${enemyPowerBonus > 0 ? ` · Enemy Scaling: <strong style="color:#e6765c">+${enemyPowerBonus}% HP</strong>` : ''}
               </div>
             </div>
@@ -641,23 +1474,28 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="map-tier-labels" style="grid-template-columns: repeat(${state.totalTiers}, 1fr)">
-            ${tierNames.map((label) => `<div>${label}</div>`).join('')}
-          </div>
-
-          <div class="map-canvas-wrap" id="map-nodes-stage">
-            <svg class="map-svg">${linesSvg.join('')}</svg>
+          <div class="map-table-surface">
+            <div class="map-table-pin pin-tl"></div>
+            <div class="map-table-pin pin-tr"></div>
+            <div class="map-table-pin pin-bl"></div>
+            <div class="map-table-pin pin-br"></div>
+            <div class="map-parchment-scroll" id="map-parchment-scroll">
+              <div class="map-parchment-sheet" id="map-nodes-stage" style="width:${layout.width}px;height:${layout.height}px">
+                ${parchmentSvg}
+                ${tierTagsHtml}
+              </div>
+            </div>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div style="font-size:12px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;">
+            <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;">
               ${state.royalGold >= 75
         ? '<strong style="color:#e05246">☠ Royal Bounty Active (+30% Enemy Power &amp; Hunter Ambush)!</strong> Visit the Dark Market to sabotage tax ledgers.'
         : state.royalGold >= 50
           ? '<strong style="color:#ff9f43">⚠ Crown Mobilized (+15% Enemy Power &amp; Extra Crossbowmen).</strong> Raid Treasuries or bribe tax collectors.'
           : state.golems.length > 0
             ? `Active Golems: ${state.golems.map((g) => `${g.name} (${g.hp}/${g.maxHp})`).join(' · ')}`
-            : 'Spend Stolen Gold at the Dark Market for upgrades, Golems, or to sabotage the Royal Gold Pool.'
+            : 'Chart your conquest across the physical war map — drag or scroll wide realms, or visit the Dark Market.'
       }
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -671,8 +1509,10 @@ export class OverlayManager {
     `;
 
     const stage = this.root.querySelector('#map-nodes-stage')!;
+    let focusX = layout.padX;
     for (const node of state.nodes) {
-      const pos = getPos(node);
+      const pos = layout.positions.get(node.id);
+      if (!pos) continue;
       const meta = NODE_META[node.type];
       const themeMeta = TOWN_THEME_META[node.townTheme];
       const dragonMeta =
@@ -682,6 +1522,7 @@ export class OverlayManager {
       const castleKingMeta =
         node.type === 'castle' && node.kingElement ? KING_ELEMENT_META[node.kingElement] : null;
       const isAvailable = availableIds.has(node.id);
+      if (isAvailable) focusX = pos.x;
       const evMeta = node.specialEvent ? SPECIAL_EVENT_META[node.specialEvent] : null;
       const btn = document.createElement('button');
       const themeClass =
@@ -693,11 +1534,12 @@ export class OverlayManager {
       const eventClasses = node.specialEvent
         ? `has-special-event event-${node.specialEvent}`
         : '';
-      btn.className = `map-node-btn ${isSevenTier ? 'compact' : ''} ${node.type === 'castle' ? 'boss' : ''
+      btn.className = `map-node-btn parchment-node ${node.type === 'castle' ? 'boss' : ''
         } ${themeClass} ${eventClasses} ${node.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
         }`;
-      btn.style.left = `${pos.x}%`;
-      btn.style.top = `${pos.y}%`;
+      btn.style.left = `${pos.x}px`;
+      btn.style.top = `${pos.y}px`;
+      btn.style.width = `${pos.w}px`;
       btn.disabled = !isAvailable;
       if (evMeta) {
         btn.title = `${evMeta.label}: ${evMeta.description} (Reward: ${evMeta.rewardHint})`;
@@ -740,6 +1582,11 @@ export class OverlayManager {
       stage.appendChild(btn);
     }
 
+    const scrollEl = this.root.querySelector('#map-parchment-scroll') as HTMLElement | null;
+    if (scrollEl) {
+      scrollEl.scrollLeft = Math.max(0, focusX - scrollEl.clientWidth * 0.45);
+    }
+
     this.root.querySelector('#btn-map-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onOpenTalents('world');
@@ -756,49 +1603,63 @@ export class OverlayManager {
 
   /**
    * Inter-Region Map ("Atlas of Realms") shown after each King slay!
-   * Displays the 20-level branching path between Elemental Kings up to Level 20: The Omniking.
+   * Displays the 10-level branching parchment war map on the tabletop up to Level 10: The Omniking.
    */
   public showRegionMap(state: CampaignState, unspentTalentPoints = 0): void {
     this.markOpened();
     this.padStatusEl = null;
 
     const availableIds = getAvailableRegionIds(state);
-    const colSpacing = 158;
-    const padX = 90;
-    const totalWidth = Math.max(940, padX * 2 + (state.maxRealmLevels - 1) * colSpacing);
-    const laneYs = [22, 54, 83];
-
-    const getPosPx = (r: RegionNode): { x: number; yPct: number } => ({
-      x: padX + (r.level - 1) * colSpacing,
-      yPct: laneYs[r.lane] ?? 54,
-    });
+    const layout = computeAtlasMapLayout(state.regionAtlas, state.maxRealmLevels);
+    const pal = getMapParchmentPalette(state.activeKingElement);
 
     const regionMap = new Map(state.regionAtlas.map((r) => [r.id, r]));
-    const linesSvg: string[] = [];
+    const roadFragments: string[] = [];
+    const terrainFragments: string[] = [];
 
     for (const r of state.regionAtlas) {
-      const p1 = getPosPx(r);
+      const p1 = layout.positions.get(r.id);
+      if (!p1) continue;
+      terrainFragments.push(buildLocationTerrainSvg(p1.x, p1.y, r.element, r.element === 'omni'));
+
       for (const nid of r.nextIds) {
         const nxt = regionMap.get(nid);
-        if (!nxt) continue;
-        const p2 = getPosPx(nxt);
+        const p2 = nxt ? layout.positions.get(nxt.id) : undefined;
+        if (!nxt || !p2) continue;
         const activeEdge = r.id === state.currentRegionId && availableIds.has(nxt.id);
-        const stroke = activeEdge ? '#ffd166' : r.cleared && nxt.cleared ? '#4fa866' : '#4a413b';
-        const dash = activeEdge ? '' : 'stroke-dasharray="6,5"';
-        linesSvg.push(
-          `<line x1="${p1.x}" y1="${p1.yPct}%" x2="${p2.x}" y2="${p2.yPct}%" stroke="${stroke}" stroke-width="${activeEdge ? 3.5 : 2}" ${dash} />`
+        const clearedEdge = r.cleared && nxt.cleared;
+        const stroke = activeEdge ? pal.roadActive : clearedEdge ? pal.roadCleared : pal.roadIdle;
+        const dash = activeEdge ? '' : 'stroke-dasharray="7,6"';
+        const midX = (p1.x + p2.x) * 0.5;
+        const bend = (p2.y - p1.y) * 0.14;
+        const pathD = `M ${p1.x} ${p1.y} C ${midX} ${p1.y + bend}, ${midX} ${p2.y - bend}, ${p2.x} ${p2.y}`;
+        if (activeEdge) {
+          roadFragments.push(
+            `<path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="7" opacity="0.3" stroke-linecap="round" />`
+          );
+        }
+        roadFragments.push(
+          `<path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="${activeEdge ? 3.5 : 2.2}" ${dash} stroke-linecap="round" opacity="${activeEdge ? 0.96 : 0.72}" />`
         );
       }
     }
 
+    const parchmentSvg = buildParchmentCartographySvg({
+      width: layout.width,
+      height: layout.height,
+      regionTheme: state.activeKingElement,
+      terrainFragments,
+      roadFragments,
+    });
+
     const levelTags: string[] = [];
     const nextLevel = Math.min(state.maxRealmLevels, state.realmLevel + 1);
     for (let lvl = 1; lvl <= state.maxRealmLevels; lvl++) {
-      const x = padX + (lvl - 1) * colSpacing;
+      const x = layout.levelXs[lvl - 1] ?? layout.padX + (lvl - 1) * layout.colSpacing;
       const cls =
         lvl === state.maxRealmLevels ? 'omni' : lvl === nextLevel ? 'current' : '';
       levelTags.push(
-        `<div class="atlas-level-tag ${cls}" style="left:${x}px">${lvl === state.maxRealmLevels ? `LVL ${state.maxRealmLevels} · OMNIKING` : `REALM ${lvl}`
+        `<div class="parchment-tier-tag ${cls}" style="left:${x}px;color:${cls ? '' : pal.inkColor}">${lvl === state.maxRealmLevels ? `LVL ${state.maxRealmLevels} · OMNIKING` : `REALM ${lvl}`
         }</div>`
       );
     }
@@ -808,12 +1669,12 @@ export class OverlayManager {
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel map-modal">
+      <div class="overlay-backdrop map-table-backdrop">
+        <div class="gothic-panel map-modal map-table-frame map-theme-${state.activeKingElement}">
           <div class="map-header">
             <div>
               <h2 class="map-title">Atlas of Realms · Choose Your Path (Level ${nextLevel} / ${state.maxRealmLevels})</h2>
-              <div style="font-size:12px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
+              <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;margin-top:3px;">
                 ${state.activeKingName} fell! Select the next Elemental King's Region. Every Realm grows deadlier until <strong>Level ${state.maxRealmLevels}: The Omniking</strong>.
               </div>
             </div>
@@ -826,16 +1687,22 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="atlas-scroll-wrap" id="atlas-scroll">
-            <div class="atlas-inner" id="atlas-stage" style="width:${totalWidth}px">
-              <svg class="map-svg" width="${totalWidth}" height="365">${linesSvg.join('')}</svg>
-              ${levelTags.join('')}
+          <div class="map-table-surface">
+            <div class="map-table-pin pin-tl"></div>
+            <div class="map-table-pin pin-tr"></div>
+            <div class="map-table-pin pin-bl"></div>
+            <div class="map-table-pin pin-br"></div>
+            <div class="map-parchment-scroll" id="atlas-scroll">
+              <div class="map-parchment-sheet" id="atlas-stage" style="width:${layout.width}px;height:${layout.height}px">
+                ${parchmentSvg}
+                ${levelTags.join('')}
+              </div>
             </div>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div style="font-size:12px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;">
-              Next Realm Scaling: <strong style="color:#ff865c">+${Math.round((nextLevel - 1) * 28)}% Enemy HP · +${Math.round((nextLevel - 1) * 18)}% Enemy Damage</strong> · Golems fully repaired &amp; Royal Gold reset.
+            <div style="font-size:12px;color:#b8ad99;font-family:'Trebuchet MS',sans-serif;">
+              Next Realm Scaling: <strong style="color:#ff865c">+${Math.round((nextLevel - 1) * 28)}% Enemy HP · +${Math.round((nextLevel - 1) * 18)}% Enemy Damage</strong> · Lieutenants fully repaired &amp; Royal Gold reset.
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
               <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-atlas-talents">⭐ Talents${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
@@ -849,16 +1716,18 @@ export class OverlayManager {
 
     const stage = this.root.querySelector('#atlas-stage')!;
     for (const r of state.regionAtlas) {
-      const pos = getPosPx(r);
+      const pos = layout.positions.get(r.id);
+      if (!pos) continue;
       const meta = KING_ELEMENT_META[r.element];
       const isAvailable = availableIds.has(r.id);
       const isCurrent = r.id === state.currentRegionId;
       const btn = document.createElement('button');
       const elClass = r.element === 'omni' ? 'omni-node' : `dragon-${r.element}`;
-      btn.className = `map-node-btn compact ${elClass} ${r.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
+      btn.className = `map-node-btn parchment-node ${elClass} ${r.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
         }`;
       btn.style.left = `${pos.x}px`;
-      btn.style.top = `${pos.yPct}%`;
+      btn.style.top = `${pos.y}px`;
+      btn.style.width = `${pos.w}px`;
       btn.disabled = !isAvailable;
       btn.innerHTML = `
         <div class="node-icon">${meta.icon}</div>
@@ -879,7 +1748,7 @@ export class OverlayManager {
     // Auto-scroll atlas smoothly to center on the next available Realm Level
     const scrollEl = this.root.querySelector('#atlas-scroll') as HTMLElement | null;
     if (scrollEl) {
-      const targetX = padX + (nextLevel - 1) * colSpacing - scrollEl.clientWidth * 0.42;
+      const targetX = layout.padX + (nextLevel - 1) * layout.colSpacing - scrollEl.clientWidth * 0.42;
       scrollEl.scrollLeft = Math.max(0, targetX);
     }
 
@@ -897,74 +1766,222 @@ export class OverlayManager {
     });
   }
 
+  public syncShopBoothAnchors(anchors: Array<{ index: number; sx: number; sy: number }>): void {
+    if (!this.shopNav) return;
+    for (const a of anchors) {
+      const tag = this.shopNav.tags[a.index];
+      if (!tag) continue;
+      tag.style.left = `${Math.round(a.sx)}px`;
+      tag.style.top = `${Math.round(a.sy)}px`;
+    }
+  }
+
   public showShop(
     state: CampaignState,
     items: ShopItem[],
     returnTo: 'world' | 'region',
+    townCtx: ShopTownThemeConfig,
+    initialSelectedIndex = 0,
     justBoughtTitle?: string
   ): void {
     this.markOpened();
     this.padStatusEl = null;
 
+    let selectedIndex =
+      items.length > 0 ? ((initialSelectedIndex % items.length) + items.length) % items.length : 0;
+
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel shop-modal">
-          <div class="map-header">
-            <div>
-              <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">Smuggler's Vault · Spend Stolen Gold</div>
-              <h2 class="map-title">Dark Market</h2>
+      <div class="shop-scene-overlay" id="shop-scene-viewport">
+        <div class="gothic-panel shop-scene-topbar" style="border-color:${townCtx.accentCss}">
+          <div class="shop-scene-title-wrap">
+            <div class="shop-theme-pill" style="border-color:${townCtx.accentCss};color:${townCtx.accentCss}">
+              ${townCtx.themeBadge} · ${townCtx.townName}
             </div>
-            <div class="map-stats">
-              <div>Stolen Gold: <strong style="color:#ffd166;font-size:15px">🪙 ${Math.floor(state.stolenGold)}g</strong></div>
-              <div>Royal Gold Pool: <strong style="color:${state.royalGold >= 75 ? '#e05246' : state.royalGold >= 50 ? '#ff9f43' : '#d4a644'}">${Math.floor(state.royalGold)}%</strong></div>
-              <div>Skeletons: <strong>${state.startingSkeletons} / ${state.skeletonCap}</strong></div>
-            </div>
+            <h2 class="shop-scene-title">${townCtx.marketTitle}</h2>
+            <div class="shop-scene-subtitle">${townCtx.subtitle}</div>
           </div>
 
-          <div style="font-size:12px;color:${justBoughtTitle ? '#78e08f' : '#938a7a'};font-family:'Trebuchet MS',sans-serif;">
-            ${justBoughtTitle
-        ? `✓ Purchased: ${justBoughtTitle}! Spend more stolen coin or return to your campaign map.`
-        : 'Spend gold looted from towns, Bears, Dragons, Bounty Hunters, and Royal Treasuries. Keep the Royal Gold Pool under 50% to avoid Crown retaliations.'
-      }
+          <div class="shop-scene-stats">
+            <div>Stolen Gold: <strong style="color:#ffd166;font-size:15px">🪙 ${Math.floor(state.stolenGold)}g</strong></div>
+            <div>Royal Pool: <strong style="color:${state.royalGold >= 75 ? '#e05246' : state.royalGold >= 50 ? '#ff9f43' : '#d4a644'}">${Math.floor(state.royalGold)}%</strong></div>
+            <div>Skeletons: <strong>${state.startingSkeletons} / ${state.skeletonCap}</strong></div>
+            <button class="gothic-btn primary" id="btn-shop-back">
+              Return to ${returnTo === 'region' ? 'Atlas' : 'Region Map'}
+            </button>
           </div>
+        </div>
 
-          <div class="shop-grid" id="shop-cards"></div>
+        <div class="shop-booth-anchors" id="shop-booth-anchors"></div>
 
-          <div style="display:flex;justify-content:flex-end;">
-            <button class="gothic-btn primary" id="btn-shop-back">Return to ${returnTo === 'region' ? 'Atlas of Realms' : 'Region Map'}</button>
+        <div class="shop-scene-dock-wrap">
+          ${
+            justBoughtTitle
+              ? `<div class="shop-purchase-toast">✓ Purchased: ${justBoughtTitle}!</div>`
+              : ''
+          }
+          <div class="gothic-panel shop-scene-dock" id="shop-inspector-dock" style="border-color:${townCtx.accentCss}">
+            <button class="gothic-btn shop-nav-arrow" id="btn-shop-prev" title="Previous Booth">◀</button>
+            <div class="shop-dock-main" id="shop-dock-main"></div>
+            <div class="shop-dock-actions">
+              <button class="gothic-btn primary shop-buy-btn" id="btn-shop-buy">Purchase</button>
+              <div class="shop-controls-hint">Click Booth · ←/→ or D-Pad · Enter/A Buy · Esc/B Leave</div>
+            </div>
+            <button class="gothic-btn shop-nav-arrow" id="btn-shop-next" title="Next Booth">▶</button>
           </div>
         </div>
       </div>
     `;
 
-    const grid = this.root.querySelector('#shop-cards')!;
-    items.forEach((item) => {
+    const viewport = this.root.querySelector<HTMLElement>('#shop-scene-viewport')!;
+    const anchorsLayer = this.root.querySelector<HTMLElement>('#shop-booth-anchors')!;
+    const dockMain = this.root.querySelector<HTMLElement>('#shop-dock-main')!;
+    const buyBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-buy')!;
+    const prevBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-prev')!;
+    const nextBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-next')!;
+    const backBtn = this.root.querySelector<HTMLButtonElement>('#btn-shop-back')!;
+
+    const tags: HTMLButtonElement[] = [];
+
+    const renderSelectedBooth = (): void => {
+      const item = items[selectedIndex];
+      if (!item) return;
+      const arch = getShopBoothArchetype(item.id);
       const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
-      const card = document.createElement('button');
-      card.className = `reward-card shop-card ${canAfford ? '' : 'cant-afford'}`;
-      card.disabled = !canAfford;
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="reward-card-icon">${item.icon}</span>
-          <span class="shop-price ${canAfford ? '' : 'unaffordable'}">🪙 ${item.cost}g</span>
+
+      tags.forEach((tag, idx) => {
+        tag.classList.toggle('selected', idx === selectedIndex);
+      });
+
+      dockMain.innerHTML = `
+        <div class="shop-dock-icon" style="border-color:${arch.accentCss}">${item.icon}</div>
+        <div class="shop-dock-copy">
+          <div class="shop-dock-meta">
+            <span class="shop-dock-booth-badge" style="color:${arch.accentCss}">${arch.boothLabel} Booth</span>
+            <span class="reward-card-tag" style="margin-top:0;padding-top:0">${item.disabledReason ? item.disabledReason : item.tag}</span>
+          </div>
+          <div class="shop-dock-title">${item.title}</div>
+          <div class="shop-dock-desc">${item.description}</div>
         </div>
-        <div class="reward-card-title">${item.title}</div>
-        <div class="reward-card-desc">${item.description}</div>
-        <div class="reward-card-tag">${item.disabledReason ? item.disabledReason : item.tag}</div>
       `;
-      if (canAfford) {
-        card.addEventListener('click', () => {
-          if (!this.canInteract()) return;
-          this.callbacks.onBuyShopItem(item, returnTo);
-        });
-      }
-      grid.appendChild(card);
+
+      buyBtn.disabled = !canAfford;
+      buyBtn.classList.toggle('cant-afford', !canAfford);
+      buyBtn.innerHTML = item.disabledReason
+        ? `Unavailable`
+        : canAfford
+          ? `Purchase · 🪙 ${item.cost}g`
+          : `Need 🪙 ${item.cost}g`;
+    };
+
+    const selectBooth = (idx: number): void => {
+      if (items.length === 0) return;
+      selectedIndex = ((idx % items.length) + items.length) % items.length;
+      if (this.shopNav) this.shopNav.selectedIndex = selectedIndex;
+      this.callbacks.onSelectShopBooth(selectedIndex);
+      renderSelectedBooth();
+    };
+
+    const buySelected = (): void => {
+      const item = items[selectedIndex];
+      if (!item) return;
+      const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
+      if (!canAfford) return;
+      this.callbacks.onBuyShopItem(item, selectedIndex, returnTo);
+    };
+
+    const leaveShop = (): void => {
+      this.callbacks.onCloseShop(returnTo);
+    };
+
+    items.forEach((item, idx) => {
+      const arch = getShopBoothArchetype(item.id);
+      const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
+      const tag = document.createElement('button');
+      tag.type = 'button';
+      tag.className = `shop-booth-tag ${canAfford ? '' : 'unaffordable'}`;
+      tag.style.setProperty('--booth-accent', arch.accentCss);
+      tag.innerHTML = `
+        <span class="shop-booth-tag-icon">${item.icon}</span>
+        <span class="shop-booth-tag-name">${arch.boothLabel}</span>
+        <span class="shop-booth-tag-price ${canAfford ? '' : 'unaffordable'}">🪙 ${item.cost}g</span>
+      `;
+      tag.addEventListener('mouseenter', () => {
+        if (selectedIndex !== idx) {
+          selectBooth(idx);
+        }
+      });
+      tag.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!this.canInteract()) return;
+        if (selectedIndex === idx && canAfford) {
+          buySelected();
+        } else {
+          selectBooth(idx);
+        }
+      });
+      anchorsLayer.appendChild(tag);
+      tags.push(tag);
     });
 
-    this.root.querySelector('#btn-shop-back')!.addEventListener('click', () => {
+    // Clicking directly on a 3D booth in the scene focuses it!
+    viewport.addEventListener('click', (e) => {
+      if (e.target !== viewport && e.target !== anchorsLayer) return;
       if (!this.canInteract()) return;
-      this.callbacks.onCloseShop(returnTo);
+      const picked = this.callbacks.onClickShopCanvas(e.clientX, e.clientY);
+      if (picked !== null) {
+        selectedIndex = picked;
+        if (this.shopNav) this.shopNav.selectedIndex = selectedIndex;
+        renderSelectedBooth();
+      }
     });
+
+    prevBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      selectBooth(selectedIndex - 1);
+    });
+    nextBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      selectBooth(selectedIndex + 1);
+    });
+    buyBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      buySelected();
+    });
+    backBtn.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      leaveShop();
+    });
+
+    // Keyboard shortcuts for browsing & buying at booths
+    const keyHandler = (e: KeyboardEvent): void => {
+      if (!this.shopNav || !this.canInteract()) return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        selectBooth(selectedIndex - 1);
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        selectBooth(selectedIndex + 1);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        buySelected();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        leaveShop();
+      }
+    };
+    window.addEventListener('keydown', keyHandler);
+    this.rewardKeyHandler = keyHandler;
+
+    this.shopNav = {
+      count: items.length,
+      selectedIndex,
+      selectBooth,
+      buySelected,
+      cancel: leaveShop,
+      tags,
+    };
+
+    renderSelectedBooth();
   }
 
   public showRewards(
@@ -994,7 +2011,7 @@ export class OverlayManager {
     const sub = isKingReward
       ? 'Claim your Sovereign Crown Boon before charting your path to the next Region on the Atlas of Realms.'
       : isDragonChoice
-        ? 'Harvest the fallen dragon into a colossal persistent Undead Dragon Lieutenant, or shatter its heart for a Rare Elemental Hoard.'
+        ? 'Tame the fallen dragon into a colossal persistent Undead Dragon Lieutenant, or consume its essence for a Rare Elemental Hoard.'
         : evMeta
           ? `${evMeta.label} overcome! ${node.bossName} fell — claim your special event spoil below.`
           : `${node.bossName} was defeated. Claim your spoil of conquest before advancing across the region.`;

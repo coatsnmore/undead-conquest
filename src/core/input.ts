@@ -22,7 +22,12 @@ export interface InputSnapshot {
 }
 
 export interface MenuGamepadEvent {
-  navDelta: number; // -1 prev, +1 next
+  navDelta: number; // -1 prev, +1 next (1D linear menus)
+  navX: -1 | 0 | 1; // 2D spatial left/right (D-Pad / Left Stick)
+  navY: -1 | 0 | 1; // 2D spatial up/down (D-Pad / Left Stick)
+  bumperDelta: -1 | 0 | 1; // LB (-1) / RB (+1) zone jump
+  rightStickX: number; // Smooth pan X (-1..1)
+  rightStickY: number; // Smooth pan Y (-1..1)
   confirm: boolean;
   cancel: boolean;
   pauseToggle: boolean;
@@ -64,6 +69,9 @@ export class InputManager {
   private activePadIndex: number | null = null;
   private prevButtons: boolean[] = [];
   private prevStickNav = 0;
+  private prevMenuDirX: -1 | 0 | 1 = 0;
+  private prevMenuDirY: -1 | 0 | 1 = 0;
+  private menuNavNextRepeatAt = 0;
   private stickAimOffset = { x: 4.5, z: -4.5 };
   public usingGamepad = false;
   public gamepadConnected = false;
@@ -309,8 +317,15 @@ export class InputManager {
   public pollMenuGamepad(): MenuGamepadEvent {
     const pad = this.scanGamepads();
     if (!pad) {
+      this.prevMenuDirX = 0;
+      this.prevMenuDirY = 0;
       return {
         navDelta: 0,
+        navX: 0,
+        navY: 0,
+        bumperDelta: 0,
+        rightStickX: 0,
+        rightStickY: 0,
         confirm: false,
         cancel: false,
         pauseToggle: false,
@@ -326,19 +341,68 @@ export class InputManager {
     if (justPressed(12) || justPressed(14) || justPressed(4)) navDelta = -1;
     if (justPressed(13) || justPressed(15) || justPressed(5)) navDelta = 1;
 
+    const bumperDelta: -1 | 0 | 1 = justPressed(4) ? -1 : justPressed(5) ? 1 : 0;
+
     const lx = pad.axes[0] ?? 0;
     const ly = pad.axes[1] ?? 0;
+    const rxRaw = pad.axes[2] ?? 0;
+    const ryRaw = pad.axes[3] ?? 0;
+    const rightStickX = Math.abs(rxRaw) > 0.18 ? rxRaw : 0;
+    const rightStickY = Math.abs(ryRaw) > 0.18 ? ryRaw : 0;
+
     const stickDir = lx > 0.55 || ly > 0.55 ? 1 : lx < -0.55 || ly < -0.55 ? -1 : 0;
     if (stickDir !== 0 && this.prevStickNav === 0) {
       navDelta = stickDir;
     }
     this.prevStickNav = stickDir;
 
+    // 2D directional navigation (D-Pad + Left Stick) with crisp hold-to-repeat for large spatial trees!
+    const rawDirX: -1 | 0 | 1 =
+      cur[14] || lx < -0.52 ? -1 : cur[15] || lx > 0.52 ? 1 : 0;
+    const rawDirY: -1 | 0 | 1 =
+      cur[12] || ly < -0.52 ? -1 : cur[13] || ly > 0.52 ? 1 : 0;
+
+    // Prefer dominant axis when diagonal stick push is mostly horizontal or vertical
+    let heldX = rawDirX;
+    let heldY = rawDirY;
+    if (heldX !== 0 && heldY !== 0 && !cur[12] && !cur[13] && !cur[14] && !cur[15]) {
+      if (Math.abs(lx) >= Math.abs(ly) * 1.2) heldY = 0;
+      else if (Math.abs(ly) >= Math.abs(lx) * 1.2) heldX = 0;
+    }
+
+    const now = performance.now();
+    let navX: -1 | 0 | 1 = 0;
+    let navY: -1 | 0 | 1 = 0;
+    if (heldX !== 0 || heldY !== 0) {
+      const changed = heldX !== this.prevMenuDirX || heldY !== this.prevMenuDirY;
+      if (changed) {
+        navX = heldX;
+        navY = heldY;
+        this.menuNavNextRepeatAt = now + 310;
+      } else if (now >= this.menuNavNextRepeatAt) {
+        navX = heldX;
+        navY = heldY;
+        this.menuNavNextRepeatAt = now + 155;
+      }
+    }
+    this.prevMenuDirX = heldX;
+    this.prevMenuDirY = heldY;
+
     const confirm = justPressed(0); // A
     const cancel = justPressed(1); // B
     const pauseToggle = justPressed(9); // Start
 
-    if (navDelta !== 0 || confirm || cancel || pauseToggle) {
+    if (
+      navDelta !== 0 ||
+      navX !== 0 ||
+      navY !== 0 ||
+      bumperDelta !== 0 ||
+      rightStickX !== 0 ||
+      rightStickY !== 0 ||
+      confirm ||
+      cancel ||
+      pauseToggle
+    ) {
       sound.unlockAndStartMusic();
       this.usingGamepad = true;
       this.mouseMovedRecently = false;
@@ -347,6 +411,11 @@ export class InputManager {
     this.prevButtons = cur;
     return {
       navDelta,
+      navX,
+      navY,
+      bumperDelta,
+      rightStickX,
+      rightStickY,
       confirm,
       cancel,
       pauseToggle,

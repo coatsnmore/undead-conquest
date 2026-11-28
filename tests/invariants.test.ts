@@ -9,6 +9,14 @@ import {
   generateRegionAtlas,
 } from '../src/campaign/mapGen';
 import {
+  buildLocationTerrainSvg,
+  buildParchmentCartographySvg,
+  computeAtlasMapLayout,
+  computeRegionMapLayout,
+  findOverlappingMapRects,
+  getMapParchmentPalette,
+} from '../src/campaign/mapLayout';
+import {
   applyTalentsToCampaignState,
   awardTalentPoints,
   createDefaultSaveStore,
@@ -19,25 +27,68 @@ import {
   TALENT_ORDER,
   unlockTalentPoint,
 } from '../src/core/progression';
+import {
+  buildTalentTreeGraveyardGatesSvg,
+  buildTalentTreeLayout,
+  buildTalentTreeShovelSvg,
+  buildTalentTreeUndergroundArtSvg,
+  ELEMENTAL_BRANCH_TALENTS,
+  findNextTalentTreeNode,
+  HORDE_ROOT_TALENTS,
+  pickZoneAnchorNode,
+  TALENT_TREE_CANVAS,
+} from '../src/core/talentTreeLayout';
+import {
+  getAmbientNpcPlanForTheme,
+  pickOuterStructureKind,
+  WORLD_STRUCTURE_KINDS,
+} from '../src/scene/ambientWorldSpec';
+import {
+  getShopBoothArchetype,
+  getShopMarketCrowdPlan,
+  resolveShopTownContext,
+  SHOP_BOOTH_SLOTS,
+} from '../src/scene/shopSceneLayout';
 import { computeDifficultyScorecard, computeWaveThreatMetrics } from '../src/sim/balanceMetrics';
 import {
+  BOSS_MUSIC_TRACKS,
+  clampVolume,
+  DEFAULT_AUDIO_SETTINGS,
+  HORDE_SFX_PROFILE,
+  sound,
+} from '../src/sim/audio';
+import { HAZARD_TUNING } from '../src/sim/hazards';
+import {
+  computeDragonArrivalPhase,
+  computeOffscreenSpawnRadius,
+  computeTownTeleportPhase,
   computeUnitScaling,
+  DRAGON_ARRIVAL_PHASES,
+  DRAGON_ARRIVAL_TOTAL_SEC,
+  getBossDialogue,
   getRoyalGoldAlert,
+  isDragonBossKind,
   isValidCombatTarget,
   pickNextSkeletonKind,
+  TOWN_TELEPORT_ARRIVE_SEC,
+  TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
 } from '../src/sim/hordeRules';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
+  computeSquirrelEventWaveCount,
   getSpecialEventCutscene,
+  pickRivalNecroSpell,
   pickSpecialEventForNode,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
+  SQUIRREL_KING_BOSS_NAMES,
 } from '../src/sim/specialEvents';
-import { computeCampaignWaveCounts } from '../src/sim/waves';
+import { computeCampaignWaveCounts, computeThemedWaveExtras } from '../src/sim/waves';
 import {
   getSpellDisplayDamage,
   getSpellTierSpec,
+  isFlyingKind,
   SPELL_ORDER,
   UNIT_STATS,
   type CampaignNode,
@@ -163,7 +214,7 @@ describe('Campaign & Progression Invariants', () => {
     }
   });
 
-  it('buildDragonChoiceRewards always offers Harvest Lieutenant vs. Slay for Rare Reward', () => {
+  it('buildDragonChoiceRewards always offers Tame Lieutenant vs. Consume for Rare Reward', () => {
     const state = createInitialCampaignState('campaign', 'standard');
     const lair: CampaignNode = {
       id: 't2_n0',
@@ -180,15 +231,17 @@ describe('Campaign & Progression Invariants', () => {
 
     const choices = buildDragonChoiceRewards(lair, state);
     assert.equal(choices.length, 2);
-    assert.ok(choices[0].id.startsWith('harvest_dragon_'));
-    assert.ok(choices[1].id.startsWith('rare_dragon_hoard_'));
+    assert.ok(choices[0].id.startsWith('tame_dragon_'));
+    assert.ok(choices[0].title.includes('Tame'));
+    assert.ok(choices[1].id.startsWith('consume_dragon_'));
+    assert.ok(choices[1].title.includes('Consume'));
 
-    // Harvesting adds a persistent Dragon larger & stronger than Golems
+    // Taming adds a persistent Dragon larger & stronger than Golems
     choices[0].apply(state);
     assert.equal(state.dragons.length, 1);
     assert.ok(state.dragons[0].maxHp > UNIT_STATS.golem_clay.maxHp);
 
-    // Rare Reward upgrades spell + grants +75g + +18% Spell Power + +35 Max HP
+    // Consuming upgrades spell + grants +75g + +18% Spell Power + +35 Max HP
     const goldBefore = state.stolenGold;
     const spBefore = state.spellPower;
     const tierBefore = state.spellLevels.firestorm;
@@ -359,6 +412,63 @@ describe('Difficulty Modes (3/5/7 Tiers), Balance Function & Persistent Talent P
     assert.equal(wiped.highScores.length, 0);
     assert.equal(wiped.talents.talent_conjure, 0);
   });
+
+  it('Full scrollable Talent Tree shapes Roots=Horde, Trunk=Ultimates, Branches=Elemental/Curse with 30 non-overlapping nodes', () => {
+    const { nodes, edges } = buildTalentTreeLayout();
+    assert.equal(nodes.length, 30, 'Full tree must draw all 10 branches x 3 ranks = 30 nodes');
+    assert.equal(edges.length, 30, 'Every node must have a connecting limb/root/vein edge');
+
+    const rootNodes = nodes.filter((n) => n.zone === 'roots');
+    const trunkNodes = nodes.filter((n) => n.zone === 'trunk');
+    const branchNodes = nodes.filter((n) => n.zone === 'branches');
+
+    assert.equal(trunkNodes.length, 10, 'Trunk must hold all 10 Rank III Ultimate talents');
+    assert.ok(trunkNodes.every((n) => n.isUltimate && n.rank === 3));
+    assert.equal(rootNodes.length, HORDE_ROOT_TALENTS.length * 2);
+    assert.ok(rootNodes.every((n) => HORDE_ROOT_TALENTS.includes(n.talentId) && n.y > TALENT_TREE_CANVAS.soilY));
+    assert.equal(branchNodes.length, ELEMENTAL_BRANCH_TALENTS.length * 2);
+    assert.ok(branchNodes.every((n) => ELEMENTAL_BRANCH_TALENTS.includes(n.talentId) && n.y < 520));
+
+    // Verify trunk sits vertically between branches and roots
+    const maxBranchY = Math.max(...branchNodes.map((n) => n.y));
+    const minTrunkY = Math.min(...trunkNodes.map((n) => n.y));
+    const maxTrunkY = Math.max(...trunkNodes.map((n) => n.y));
+    const minRootY = Math.min(...rootNodes.map((n) => n.y));
+    assert.ok(maxBranchY < minTrunkY, 'Branches must sit above the Trunk');
+    assert.ok(maxTrunkY < minRootY, 'Trunk must sit above the underground Roots');
+
+    // Verify no two nodes overlap on the tree canvas
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const dx = Math.abs(a.x - b.x);
+        const dy = Math.abs(a.y - b.y);
+        assert.ok(
+          dx >= 120 || dy >= 75,
+          `Tree nodes ${a.key} (${a.x},${a.y}) and ${b.key} (${b.x},${b.y}) overlap`
+        );
+      }
+    }
+
+    // Verify 2D spatial gamepad navigation moves cleanly in all 4 directions & zone anchors
+    const fireR1 = nodes.find((n) => n.key === 'talent_fire_r1')!;
+    const upFromFire = findNextTalentTreeNode(nodes, fireR1.key, 0, -1);
+    assert.equal(upFromFire?.key, 'talent_fire_r2', 'Pressing Up from Fire R1 must climb to Fire R2');
+
+    const rightFromFire = findNextTalentTreeNode(nodes, fireR1.key, 1, 0);
+    assert.equal(rightFromFire?.key, 'talent_ice_r1', 'Pressing Right from Fire R1 must move to Ice R1');
+
+    const downFromFire = findNextTalentTreeNode(nodes, fireR1.key, 0, 1);
+    assert.equal(downFromFire?.zone, 'trunk', 'Pressing Down from Fire R1 must enter the Ultimate Trunk');
+
+    const trunkAnchor = pickZoneAnchorNode(nodes, 'trunk');
+    assert.equal(trunkAnchor.zone, 'trunk');
+    const rootAnchor = pickZoneAnchorNode(nodes, 'roots');
+    assert.equal(rootAnchor.zone, 'roots');
+    const downFromTrunkBottom = findNextTalentTreeNode(nodes, 'talent_conjure_r3', 0, 1);
+    assert.equal(downFromTrunkBottom?.zone, 'roots', 'Pressing Down from bottom Trunk Ult must enter Horde Roots');
+  });
 });
 
 describe('Mountain Town & Special Events Invariants', () => {
@@ -394,7 +504,7 @@ describe('Mountain Town & Special Events Invariants', () => {
   });
 
   it('Region maps guarantee labeled Special Events with matching themes, rewards & Dragon Egg option', () => {
-    assert.equal(Object.keys(SPECIAL_EVENT_META).length, 3);
+    assert.equal(Object.keys(SPECIAL_EVENT_META).length, 4);
     for (const tiers of [3, 5, 7] as const) {
       const nodes = generateKingdomMap('fire', 'King Test', 1, tiers);
       const eventNodes = nodes.filter((n) => Boolean(n.specialEvent));
@@ -472,11 +582,11 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(isValidCombatTarget(betrayedSkel, militia, 0), false);
   });
 
-  it('Every Special Event defines a dramatic cutscene with spotlight, zoom & dialogue', () => {
+  it('Every Special Event defines a dramatic cutscene with longer readable dialogue duration', () => {
     for (const el of ['fire', 'ice', 'lightning'] as const) {
       const c = getSpecialEventCutscene('dragon_intrusion', { dragonElement: el });
       assert.ok(c.speaker.length > 0 && c.quote.length > 10);
-      assert.ok(c.durationSec >= 2.5 && c.durationSec <= 4.5);
+      assert.ok(c.durationSec >= 5.0 && c.durationSec <= 7.0);
       assert.ok(c.zoomFrustum >= 12 && c.zoomFrustum <= 18);
     }
     const uprising = getSpecialEventCutscene('arcane_uprising', {
@@ -485,9 +595,329 @@ describe('Mountain Town & Special Events Invariants', () => {
     });
     assert.ok(uprising.quote.includes('4 skeletons'));
     assert.equal(uprising.speaker, 'Archmage Malvezar');
+    assert.ok(uprising.durationSec >= 5.0);
 
     const squirrels = getSpecialEventCutscene('forest_squirrels');
     assert.ok(squirrels.role.includes('Squirrel'));
     assert.ok(squirrels.quote.length > 10);
+    assert.ok(squirrels.durationSec >= 5.0);
+
+    const rival = getSpecialEventCutscene('rival_necromancer', {
+      bossName: 'Vexor the Bone Usurper',
+    });
+    assert.equal(rival.speaker, 'Vexor the Bone Usurper');
+    assert.ok(rival.role.includes('Rival Necromancer'));
+    assert.ok(rival.durationSec >= 5.0 && rival.durationSec <= 7.0);
+  });
+
+  it('Off-screen spawns, themed creatures, flying enemies, stronger/rarer hazards & Rival Necromancer Tier <=2 spells hold invariants', () => {
+    // 1. Off-screen spawns lie strictly outside arena radius (32), with flyers even further out
+    const groundR = computeOffscreenSpawnRadius(32, 0, false);
+    const flyerR = computeOffscreenSpawnRadius(32, 0, true);
+    assert.ok(groundR > 32, 'Ground enemies must spawn outside the arena circle');
+    assert.ok(flyerR > groundR, 'Flying enemies must spawn even further off-screen');
+
+    // 2. Flying kinds & themed wave extras
+    assert.equal(isFlyingKind('bat'), true);
+    assert.equal(isFlyingKind('flying_demon'), true);
+    assert.equal(isFlyingKind('wolf'), false);
+    assert.ok(UNIT_STATS.skeleton_mage.attackRange >= 10);
+    assert.ok(UNIT_STATS.rival_necromancer.maxHp >= 900);
+
+    const templeExtras = computeThemedWaveExtras({ theme: 'temple', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(templeExtras.bats >= 2, 'Arcane temples should spawn flying bats');
+    assert.equal(templeExtras.flyingDemons, 0);
+
+    const mountainExtras = computeThemedWaveExtras({ theme: 'mountain', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(mountainExtras.flyingDemons >= 1, 'Mountain towns should spawn flying demons');
+    assert.equal(mountainExtras.bats, 0);
+
+    const forestExtras = computeThemedWaveExtras({ theme: 'forest', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(forestExtras.imps >= 1 && forestExtras.wolves >= 2, 'Forest towns should spawn imps & wolves');
+
+    const townExtras = computeThemedWaveExtras({ theme: 'neutral', tier: 0, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(townExtras.chickens >= 3, 'Neutral towns should spawn village chickens');
+
+    const lateExtras = computeThemedWaveExtras({ theme: 'mountain', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.equal(lateExtras.rivalAcolytes, 1, 'Late waves should spawn elite Rival Necromancer acolyte enemies');
+
+    // 3. Rival Necromancer strictly casts Tier 2 or below spells across all cycles
+    const seenSpells = new Set<string>();
+    for (let i = 0; i < 16; i++) {
+      const bossPick = pickRivalNecroSpell(i, 2);
+      const acolytePick = pickRivalNecroSpell(i, 1);
+      assert.ok(bossPick.tier <= 2 && bossPick.tier >= 1, `Rival boss spell tier must be <= 2 (got ${bossPick.tier})`);
+      assert.equal(acolytePick.tier, 1, 'Rival acolyte must only cast Tier 1 spells');
+      seenSpells.add(bossPick.spellId);
+    }
+    assert.equal(seenSpells.size, 4, 'Rival Necromancer should cast all 4 core spells at Tier <= 2');
+
+    // Rival Necromancer special event reward grants Grimoire + Horde + Gold
+    const state = createInitialCampaignState('campaign', 'standard');
+    const rivalNode: CampaignNode = {
+      id: 'ev_rival',
+      tier: 2,
+      lane: 1,
+      name: 'Hexspire Temple',
+      type: 'shrine',
+      townTheme: 'temple',
+      specialEvent: 'rival_necromancer',
+      nextIds: [],
+      cleared: false,
+      bossName: 'Vexor the Bone Usurper',
+    };
+    const rivalRewards = buildNodeRewards(rivalNode, state);
+    assert.equal(rivalRewards.length, 3);
+    assert.ok(rivalRewards[0].id.startsWith('rival_grimoire_'));
+    const goldBefore = state.stolenGold;
+    const capBefore = state.skeletonCap;
+    rivalRewards[0].apply(state);
+    assert.equal(state.stolenGold, goldBefore + 60);
+    assert.equal(state.skeletonCap, capBefore + 6);
+
+    // 4. Environmental hazards are stronger, larger, and rarer
+    assert.ok(HAZARD_TUNING.initialDelaySec >= 12);
+    assert.ok(HAZARD_TUNING.fire.cooldownMin >= 14 && HAZARD_TUNING.fire.radius >= 4.0 && HAZARD_TUNING.fire.baseDamage >= 35);
+    assert.ok(HAZARD_TUNING.lightning.cooldownMin >= 16 && HAZARD_TUNING.lightning.radius >= 4.0 && HAZARD_TUNING.lightning.baseDamage >= 35);
+    assert.ok(HAZARD_TUNING.ice.cooldownMin >= 20 && HAZARD_TUNING.ice.halfWidth >= 4.5 && HAZARD_TUNING.ice.baseDamage >= 16);
+    assert.ok(HAZARD_TUNING.temple.cooldownMin >= 18 && HAZARD_TUNING.temple.hitRadius >= 3.5 && HAZARD_TUNING.temple.baseDamage >= 24);
+
+    // 5. Harder Canopy Squirrel Ambush & Squirrel King Boss invariants
+    assert.ok(UNIT_STATS.squirrel_king.maxHp >= 900 && UNIT_STATS.squirrel_king.scale >= 1.8);
+    assert.ok(SQUIRREL_KING_BOSS_NAMES.length >= 4);
+    const sqEasy = computeSquirrelEventWaveCount(1, 'easy', false);
+    const sqNorm = computeSquirrelEventWaveCount(1, 'standard', false);
+    const sqHard = computeSquirrelEventWaveCount(1, 'hard', false);
+    assert.ok(sqEasy >= 8 && sqNorm >= 9 && sqHard > sqNorm, 'Squirrel ambush waves must be larger and scale with difficulty');
+    assert.ok(computeSquirrelEventWaveCount(1, 'standard', true) >= 5, 'Squirrel King must summon >=5 squirrels per cast');
+    const sqDlg = getBossDialogue('squirrel_king', SQUIRREL_KING_BOSS_NAMES[0]);
+    assert.ok(sqDlg.role.includes('Squirrel King') && sqDlg.quote.includes(SQUIRREL_KING_BOSS_NAMES[0]));
+
+    // 6. Town-to-Town Horde Teleportation phase timeline invariants
+    const departStart = computeTownTeleportPhase(0.2, true);
+    assert.equal(departStart.phase, 'depart');
+    assert.ok(departStart.progress > 0 && departStart.progress < 1);
+    assert.equal(departStart.totalDuration, TOWN_TELEPORT_DEPART_SEC + TOWN_TELEPORT_ARRIVE_SEC);
+
+    const arriveMid = computeTownTeleportPhase(TOWN_TELEPORT_DEPART_SEC + 0.5, true);
+    assert.equal(arriveMid.phase, 'arrive');
+    assert.ok(arriveMid.progress > 0 && arriveMid.progress < 1);
+
+    const arriveOnly = computeTownTeleportPhase(0.4, false);
+    assert.equal(arriveOnly.phase, 'arrive');
+    assert.equal(arriveOnly.totalDuration, TOWN_TELEPORT_ARRIVE_SEC);
+
+    const finished = computeTownTeleportPhase(departStart.totalDuration + 0.1, true);
+    assert.equal(finished.phase, 'done');
+    assert.equal(finished.progress, 1);
+
+    // 7. Boss Music Vault catalog covers all 9 distinct procedural boss themes
+    assert.equal(BOSS_MUSIC_TRACKS.length, 9);
+    const trackIds = new Set(BOSS_MUSIC_TRACKS.map((t) => t.id));
+    for (const expected of ['fire', 'ice', 'lightning', 'omni', 'temple', 'forest', 'mountain', 'neutral', 'default'] as const) {
+      assert.ok(trackIds.has(expected), `Boss Music Vault must include theme "${expected}"`);
+    }
+    assert.ok(BOSS_MUSIC_TRACKS.every((t) => t.defaultMood === 'boss' && t.title.length > 0 && t.instruments.length > 0));
+
+    // 8. Horde & Mage spell SFX are dulled (low-pass filtered), attenuated & throttled below player SFX
+    assert.ok(HORDE_SFX_PROFILE.mageGainScale < HORDE_SFX_PROFILE.hordeGainScale);
+    assert.ok(HORDE_SFX_PROFILE.hordeGainScale <= 0.35);
+    assert.ok(HORDE_SFX_PROFILE.mageLowpassHz <= 650 && HORDE_SFX_PROFILE.lowpassHz <= 800);
+    assert.ok(HORDE_SFX_PROFILE.mageThrottleMs >= 150);
+
+    // 9. Audio Settings volume sliders clamp cleanly, update live state, and reset to defaults
+    assert.equal(clampVolume(-0.4), 0);
+    assert.equal(clampVolume(1.5), 1);
+    assert.equal(clampVolume(0.426), 0.43);
+
+    sound.setMusicVolume(0.4);
+    sound.setSfxVolume(0.6);
+    sound.setHordeSfxVolume(0.25);
+    const snap = sound.getAudioSettings();
+    assert.equal(snap.musicVolume, 0.4);
+    assert.equal(snap.sfxVolume, 0.6);
+    assert.equal(snap.hordeSfxVolume, 0.25);
+
+    const reset = sound.resetAudioSettings();
+    assert.equal(reset.musicVolume, DEFAULT_AUDIO_SETTINGS.musicVolume);
+    assert.equal(reset.sfxVolume, DEFAULT_AUDIO_SETTINGS.sfxVolume);
+    assert.equal(reset.hordeSfxVolume, DEFAULT_AUDIO_SETTINGS.hordeSfxVolume);
+
+    // 10. Dragon Fly-In, Landing & NPC Roasting Cutscene phase timeline invariants
+    assert.equal(isDragonBossKind('dragon_fire'), true);
+    assert.equal(isDragonBossKind('dragon_ice'), true);
+    assert.equal(isDragonBossKind('dragon_lightning'), true);
+    assert.equal(isDragonBossKind('champion'), false);
+
+    const flyStart = computeDragonArrivalPhase(0.05);
+    assert.equal(flyStart.phase, 'fly_in');
+    assert.ok(flyStart.dragonY > 10, 'Dragon must start flying high above the arena');
+    assert.equal(flyStart.roasting, false);
+    assert.equal(flyStart.totalDuration, DRAGON_ARRIVAL_TOTAL_SEC);
+
+    const flyLate = computeDragonArrivalPhase(DRAGON_ARRIVAL_PHASES.flyInSec * 0.85);
+    assert.equal(flyLate.phase, 'fly_in');
+    assert.ok(flyLate.dragonY < flyStart.dragonY && flyLate.dragonY > 0, 'Dragon must descend toward landing');
+
+    const landPhase = computeDragonArrivalPhase(DRAGON_ARRIVAL_PHASES.flyInSec + 0.3);
+    assert.equal(landPhase.phase, 'land');
+    assert.equal(landPhase.dragonY, 0);
+    assert.equal(landPhase.roasting, false);
+
+    const roastPhase = computeDragonArrivalPhase(
+      DRAGON_ARRIVAL_PHASES.flyInSec + DRAGON_ARRIVAL_PHASES.landSec + 0.5
+    );
+    assert.equal(roastPhase.phase, 'roast');
+    assert.equal(roastPhase.dragonY, 0);
+    assert.equal(roastPhase.roasting, true);
+
+    const roarPhase = computeDragonArrivalPhase(
+      DRAGON_ARRIVAL_PHASES.flyInSec +
+        DRAGON_ARRIVAL_PHASES.landSec +
+        DRAGON_ARRIVAL_PHASES.roastSec +
+        0.4
+    );
+    assert.equal(roarPhase.phase, 'roar');
+    assert.equal(roarPhase.roasting, false);
+
+    const arrivalDone = computeDragonArrivalPhase(DRAGON_ARRIVAL_TOTAL_SEC + 0.1);
+    assert.equal(arrivalDone.phase, 'done');
+    assert.equal(arrivalDone.dragonY, 0);
+    assert.equal(arrivalDone.progress, 1);
+
+    // 11. Full-Scene 3D Town-Themed Dark Market Shop layout & theme resolution invariants
+    assert.equal(SHOP_BOOTH_SLOTS.length, 6, 'Shop scene must arrange 6 crescent booths');
+    for (let i = 1; i < SHOP_BOOTH_SLOTS.length; i++) {
+      assert.ok(
+        SHOP_BOOTH_SLOTS[i].screenOrderX > SHOP_BOOTH_SLOTS[i - 1].screenOrderX,
+        'Shop booths must be strictly ordered left-to-right in isometric screen space'
+      );
+      const dist = Math.hypot(
+        SHOP_BOOTH_SLOTS[i].x - SHOP_BOOTH_SLOTS[i - 1].x,
+        SHOP_BOOTH_SLOTS[i].z - SHOP_BOOTH_SLOTS[i - 1].z
+      );
+      assert.ok(dist >= 3.5, `Adjacent shop booths ${i - 1} and ${i} must not overlap (dist=${dist.toFixed(2)})`);
+    }
+
+    const shopState = createInitialCampaignState('campaign', 'standard');
+    const shopItems = buildShopItems(shopState);
+    assert.equal(shopItems.length, 6);
+    const boothKinds = new Set(shopItems.map((it) => getShopBoothArchetype(it.id).propKind));
+    assert.equal(boothKinds.size, 6, 'Every Dark Market shop option must map to its own distinct booth archetype');
+
+    // Resolves every town theme accurately from the player's current town node
+    const allTownThemes = ['neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning', 'omni'] as const;
+    for (const theme of allTownThemes) {
+      const testNode: CampaignNode = {
+        id: `test_shop_${theme}`,
+        tier: 1,
+        lane: 0,
+        name: `Town of ${theme}`,
+        type: theme === 'omni' ? 'castle' : 'town',
+        townTheme: theme,
+        bossName: 'Warden',
+        modifier: 'None',
+        cleared: true,
+        nextIds: [],
+      };
+      const themedState: CampaignState = {
+        ...shopState,
+        currentNodeId: testNode.id,
+        nodes: [testNode],
+      };
+      const ctx = resolveShopTownContext(themedState);
+      assert.equal(ctx.theme, theme, `Shop scene must match current town theme "${theme}"`);
+      assert.equal(ctx.townName, testNode.name);
+      assert.equal(ctx.isCastle, theme === 'omni');
+      assert.ok(ctx.marketTitle.length > 0 && ctx.themeBadge.length > 0);
+      const crowd = getShopMarketCrowdPlan(theme);
+      assert.ok(crowd.some((c) => c.kind === 'patron' && c.count >= 4), `Shop (${theme}) must have milling patrons`);
+      assert.ok(crowd.some((c) => c.kind === 'dog' && c.count >= 2), `Shop (${theme}) must have market dogs`);
+      assert.ok(crowd.some((c) => c.kind === 'horse' && c.count >= 1), `Shop (${theme}) must have market horses`);
+      assert.ok(crowd.some((c) => c.kind === 'cart' && c.count >= 1), `Shop (${theme}) must have rolling trade carts`);
+      assert.ok(crowd.every((c) => c.laneRadius >= 10.0), 'Shop crowd must travel cleanly outside the booth crescent');
+    }
+
+    // 12. Expanded town skyline structures & neutral background NPCs (dogs, squirrels, villagers, chickens, cats, crows)
+    const seenStructures = new Set<string>();
+    for (let i = 0; i < 32; i++) {
+      seenStructures.add(pickOuterStructureKind(i));
+    }
+    for (const kind of WORLD_STRUCTURE_KINDS) {
+      assert.ok(
+        seenStructures.has(kind),
+        `Outer town skyline must include structure kind "${kind}"`
+      );
+    }
+
+    const npcThemes = ['default', 'neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning', 'omni'] as const;
+    for (const theme of npcThemes) {
+      const plan = getAmbientNpcPlanForTheme(theme);
+      assert.ok(plan.length >= 4, `Theme "${theme}" must populate diverse neutral background NPCs`);
+      assert.ok(
+        plan.some((p) => p.kind === 'dog' && p.count >= 1),
+        `Theme "${theme}" must include neutral background dog(s)`
+      );
+      assert.ok(
+        plan.some((p) => p.kind === 'squirrel' && p.count >= 3),
+        `Theme "${theme}" must include neutral background squirrels`
+      );
+      for (const entry of plan) {
+        assert.ok(entry.radiusOffsetMin > 0 && entry.radiusOffsetMax >= entry.radiusOffsetMin);
+        assert.ok(entry.moveSpeed > 0);
+      }
+    }
+
+    // 13. Physical Tabletop Region Map & Atlas of Realms: larger canvas, zero overlap & themed terrain
+    for (const diff of ['easy', 'standard', 'hard'] as const) {
+      const s = createInitialCampaignState('campaign', diff);
+      const layout = computeRegionMapLayout(s.nodes, s.totalTiers);
+      const rects = Array.from(layout.positions.values());
+      assert.equal(rects.length, s.nodes.length);
+      assert.ok(layout.height >= 520, `Region map (${diff}) must be enlarged (>=520px tall)`);
+      const overlaps = findOverlappingMapRects(rects, 16);
+      assert.deepEqual(overlaps, [], `Region map (${diff}) must have zero overlapping nodes`);
+      // Top lane must leave clear breathing room below tier header tags (~40px)
+      for (const r of rects) {
+        assert.ok(r.y - r.h / 2 >= 52, `Node ${r.id} must clear top tier labels`);
+      }
+    }
+
+    const atlasState = createInitialCampaignState('campaign', 'standard');
+    const atlasLayout = computeAtlasMapLayout(atlasState.regionAtlas, atlasState.maxRealmLevels);
+    const atlasRects = Array.from(atlasLayout.positions.values());
+    assert.equal(atlasRects.length, atlasState.regionAtlas.length);
+    assert.ok(atlasLayout.height >= 520);
+    assert.deepEqual(
+      findOverlappingMapRects(atlasRects, 16),
+      [],
+      '10-Realm Atlas must have zero overlapping region nodes'
+    );
+
+    for (const theme of ['neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning', 'omni'] as const) {
+      const pal = getMapParchmentPalette(theme);
+      assert.ok(pal.parchmentLight && pal.inkColor && pal.roadActive);
+      const terrain = buildLocationTerrainSvg(200, 200, theme, theme === 'omni', theme === 'fire');
+      assert.ok(terrain.includes('map-terrain-patch'), `Theme "${theme}" must render parchment terrain`);
+    }
+
+    const fullParchment = buildParchmentCartographySvg({
+      width: 1260,
+      height: 590,
+      regionTheme: 'neutral',
+      terrainFragments: [],
+      roadFragments: [],
+    });
+    assert.ok(fullParchment.includes('map-continent-landmass'), 'Parchment map must draw a wide continent landmass');
+    assert.ok(fullParchment.includes('map-handdrawn-dragon'), 'Parchment map must include a hand-drawn dragon illustration');
+
+    // 14. Talent Tree graveyard backdrop includes buried skeleton, buried treasure chest, graveyard gates & abandoned shovel
+    const undergroundSvg = buildTalentTreeUndergroundArtSvg(TALENT_TREE_CANVAS.soilY);
+    assert.ok(undergroundSvg.includes('tree-buried-skeleton'), 'Talent tree soil must include buried skeleton art');
+    assert.ok(undergroundSvg.includes('tree-buried-chest'), 'Talent tree soil must include buried treasure chest art');
+    const gatesSvg = buildTalentTreeGraveyardGatesSvg(TALENT_TREE_CANVAS.soilY, TALENT_TREE_CANVAS.width);
+    assert.ok(gatesSvg.includes('tree-graveyard-gates'), 'Talent tree backdrop must include graveyard gates behind the tree');
+    const shovelSvg = buildTalentTreeShovelSvg(TALENT_TREE_CANVAS.soilY);
+    assert.ok(shovelSvg.includes('tree-abandoned-shovel'), 'Talent tree ground must include an empty shovel');
   });
 });

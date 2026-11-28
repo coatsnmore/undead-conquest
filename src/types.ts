@@ -8,6 +8,7 @@ export type UnitKind =
   | 'skeleton_archer'
   | 'skeleton_healer'
   | 'skeleton_brute'
+  | 'skeleton_mage'
   | 'apprentice_fire'
   | 'apprentice_ice'
   | 'apprentice_lightning'
@@ -24,9 +25,16 @@ export type UnitKind =
   | 'giant'
   | 'bear'
   | 'squirrel'
+  | 'squirrel_king'
+  | 'bat'
+  | 'flying_demon'
+  | 'imp'
+  | 'wolf'
+  | 'chicken'
   | 'cleric'
   | 'mage'
   | 'arcane_archmage'
+  | 'rival_necromancer'
   | 'champion'
   | 'dragon_fire'
   | 'dragon_ice'
@@ -50,13 +58,18 @@ export const SKELETON_KINDS: SkeletonKind[] = [
   'skeleton_brute',
 ];
 
-export function isSkeletonKind(kind: UnitKind): kind is SkeletonKind {
+export function isSkeletonKind(kind: UnitKind): kind is SkeletonKind | 'skeleton_mage' {
   return (
     kind === 'skeleton' ||
     kind === 'skeleton_archer' ||
     kind === 'skeleton_healer' ||
-    kind === 'skeleton_brute'
+    kind === 'skeleton_brute' ||
+    kind === 'skeleton_mage'
   );
+}
+
+export function isFlyingKind(kind: UnitKind): boolean {
+  return kind === 'bat' || kind === 'flying_demon';
 }
 
 export type DragonElement = 'fire' | 'ice' | 'lightning';
@@ -71,7 +84,11 @@ export type TownTheme =
   | 'forest'
   | 'omni';
 
-export type SpecialEventId = 'dragon_intrusion' | 'arcane_uprising' | 'forest_squirrels';
+export type SpecialEventId =
+  | 'dragon_intrusion'
+  | 'arcane_uprising'
+  | 'forest_squirrels'
+  | 'rival_necromancer';
 
 export type GolemVariant = 'clay' | 'stone' | 'blood';
 
@@ -351,6 +368,17 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     threatPriority: 2.8,
     scale: 1.24,
   },
+  skeleton_mage: {
+    maxHp: 62,
+    speed: 4.35,
+    radius: 0.45,
+    damage: 18,
+    attackRange: 11.8,
+    attackCooldown: 1.65,
+    armor: 0,
+    threatPriority: 2.4,
+    scale: 1.0,
+  },
   apprentice_fire: {
     maxHp: 195,
     speed: 3.7,
@@ -517,14 +545,80 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     scale: 1.82,
   },
   squirrel: {
-    maxHp: 34,
-    speed: 5.4,
+    maxHp: 42,
+    speed: 5.7,
     radius: 0.34,
-    damage: 8,
-    attackRange: 1.0,
-    attackCooldown: 0.72,
+    damage: 10,
+    attackRange: 1.05,
+    attackCooldown: 0.68,
     armor: 0,
-    threatPriority: 1.8,
+    threatPriority: 1.9,
+    scale: 0.74,
+  },
+  squirrel_king: {
+    maxHp: 960,
+    speed: 4.5,
+    radius: 0.96,
+    damage: 30,
+    attackRange: 2.15,
+    attackCooldown: 1.25,
+    armor: 5,
+    threatPriority: 4.6,
+    scale: 1.85,
+  },
+  bat: {
+    maxHp: 38,
+    speed: 5.55,
+    radius: 0.36,
+    damage: 11,
+    attackRange: 1.25,
+    attackCooldown: 0.95,
+    armor: 0,
+    threatPriority: 2.3,
+    scale: 0.86,
+  },
+  flying_demon: {
+    maxHp: 155,
+    speed: 4.4,
+    radius: 0.62,
+    damage: 22,
+    attackRange: 9.8,
+    attackCooldown: 1.85,
+    armor: 3,
+    threatPriority: 3.5,
+    scale: 1.32,
+  },
+  imp: {
+    maxHp: 48,
+    speed: 4.75,
+    radius: 0.38,
+    damage: 13,
+    attackRange: 9.2,
+    attackCooldown: 1.55,
+    armor: 0,
+    threatPriority: 2.6,
+    scale: 0.84,
+  },
+  wolf: {
+    maxHp: 74,
+    speed: 5.5,
+    radius: 0.48,
+    damage: 15,
+    attackRange: 1.25,
+    attackCooldown: 0.92,
+    armor: 1,
+    threatPriority: 2.2,
+    scale: 1.02,
+  },
+  chicken: {
+    maxHp: 22,
+    speed: 4.6,
+    radius: 0.3,
+    damage: 4,
+    attackRange: 0.9,
+    attackCooldown: 0.85,
+    armor: 0,
+    threatPriority: 0.6,
     scale: 0.72,
   },
   cleric: {
@@ -559,6 +653,17 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     armor: 5,
     threatPriority: 4.6,
     scale: 1.74,
+  },
+  rival_necromancer: {
+    maxHp: 980,
+    speed: 3.45,
+    radius: 0.76,
+    damage: 30,
+    attackRange: 12.2,
+    attackCooldown: 1.85,
+    armor: 5,
+    threatPriority: 4.8,
+    scale: 1.48,
   },
   champion: {
     maxHp: 720,
@@ -704,6 +809,20 @@ export interface Unit {
   stunTimer: number;
   betrayedTimer: number;
   specialTimer: number;
+  enteringArena?: boolean;
+  isFlying?: boolean;
+  flyHeight?: number;
+  teleportCooldown?: number;
+  chargeTimer?: number;
+  chargeCooldown?: number;
+  chargeDirX?: number;
+  chargeDirZ?: number;
+  strafeDir?: number;
+  strafeTimer?: number;
+  rivalSummonTimer?: number;
+  squirrelSummonTimer?: number;
+  rivalMaxSpellTier?: 1 | 2;
+  isRivalMinion?: boolean;
   dropHeight?: number;
   dropVy?: number;
   dead: boolean;

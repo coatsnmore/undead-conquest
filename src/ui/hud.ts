@@ -9,7 +9,7 @@ import {
 } from '../types';
 
 export interface CutsceneBannerState {
-  mode: 'none' | 'boss_intro' | 'ascension' | 'special_event';
+  mode: 'none' | 'boss_intro' | 'ascension' | 'special_event' | 'town_teleport';
   speaker: string;
   role: string;
   quote: string;

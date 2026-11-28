@@ -4,6 +4,46 @@ import type { Faction, Unit, UnitKind } from '../types';
 import { sound } from './audio';
 import type { VfxSystem } from './vfx';
 
+/**
+ * Environmental hazard balance profile:
+ * Hazards are high-impact, larger, and deadlier, but occur on rarer intervals
+ * so each strike feels like a dramatic battlefield event rather than constant spam.
+ */
+export const HAZARD_TUNING = {
+  initialDelaySec: 12.5,
+  ice: {
+    cooldownMin: 20.0,
+    cooldownRange: 6.0,
+    halfLength: 25.0,
+    halfWidth: 4.6,
+    baseDamage: 18,
+    chillDuration: 4.4,
+  },
+  fire: {
+    cooldownMin: 14.5,
+    cooldownRange: 5.0,
+    radius: 4.2,
+    delay: 1.65,
+    baseDamage: 36,
+    patchRadius: 3.6,
+    patchLife: 9.0,
+  },
+  temple: {
+    cooldownMin: 18.0,
+    cooldownRange: 5.5,
+    hitRadius: 3.9,
+    baseDamage: 25,
+  },
+  lightning: {
+    cooldownMin: 16.5,
+    cooldownRange: 5.0,
+    radius: 4.1,
+    delay: 2.25,
+    baseDamage: 38,
+    knockbackDist: 3.8,
+  },
+} as const;
+
 interface TelegraphAoE {
   x: number;
   z: number;
@@ -85,7 +125,7 @@ export class HazardSystem {
   private readonly burningPatches: BurningPatch[] = [];
 
   private activeTheme: ArenaTheme = 'default';
-  private hazardTimer = 7.0;
+  private hazardTimer: number = HAZARD_TUNING.initialDelaySec;
   private bearSpawnsDone = 0;
 
   constructor(
@@ -97,7 +137,7 @@ export class HazardSystem {
   public reset(theme: ArenaTheme): void {
     this.clear();
     this.activeTheme = theme;
-    this.hazardTimer = 7.0;
+    this.hazardTimer = HAZARD_TUNING.initialDelaySec;
     this.bearSpawnsDone = 0;
   }
 
@@ -157,11 +197,12 @@ export class HazardSystem {
 
     let meteorMesh: THREE.Mesh | undefined;
     if (hazardKind === 'fireball') {
+      const mSize = radius >= 3.5 ? 1.65 : 0.95;
       meteorMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.95, 0.95, 0.95),
+        new THREE.BoxGeometry(mSize, mSize, mSize),
         new THREE.MeshBasicMaterial({ color: 0xff6b24 })
       );
-      meteorMesh.position.set(0, 14, 0);
+      meteorMesh.position.set(0, 16, 0);
       group.add(meteorMesh);
     }
 
@@ -202,7 +243,7 @@ export class HazardSystem {
       if (shouldSpawnFirst || shouldSpawnSecond) {
         this.bearSpawnsDone++;
         const a = Math.random() * Math.PI * 2;
-        const r = 21.5;
+        const r = this.arena.arenaRadius + 6.5;
         this.host.spawnForestBear(Math.cos(a) * r, Math.sin(a) * r);
         sound.playBearRoar();
         this.arena.addShake(0.35);
@@ -220,65 +261,68 @@ export class HazardSystem {
         : theme;
 
     if (effectiveTheme === 'ice') {
-      this.hazardTimer = 11.5 + Math.random() * 3.0;
-      this.spawnSweepingBlizzard(Math.round(9 * hazardScale));
-      this.host.onBanner('❄ A BITING BLIZZARD SWEEPS THE ARENA!');
+      this.hazardTimer = HAZARD_TUNING.ice.cooldownMin + Math.random() * HAZARD_TUNING.ice.cooldownRange;
+      this.spawnSweepingBlizzard(Math.round(HAZARD_TUNING.ice.baseDamage * hazardScale));
+      this.host.onBanner('❄ A COLOSSAL BLIZZARD SWEEPS THE ARENA!');
     } else if (effectiveTheme === 'fire') {
-      this.hazardTimer = 5.8 + Math.random() * 2.0;
-      const count = 2 + (Math.random() < 0.45 ? 1 : 0);
+      this.hazardTimer = HAZARD_TUNING.fire.cooldownMin + Math.random() * HAZARD_TUNING.fire.cooldownRange;
+      const count = 2 + (Math.random() < 0.35 ? 1 : 0);
       for (let k = 0; k < count; k++) {
         const a = Math.random() * Math.PI * 2;
         const r = 3 + Math.random() * 17;
         this.spawnTelegraphAoE(
           Math.cos(a) * r,
           Math.sin(a) * r,
-          2.5,
-          1.25 + k * 0.18,
-          Math.round(18 * hazardScale),
+          HAZARD_TUNING.fire.radius,
+          HAZARD_TUNING.fire.delay + k * 0.24,
+          Math.round(HAZARD_TUNING.fire.baseDamage * hazardScale),
           'wild',
           0xff5a18,
           'fireball'
         );
       }
-      // Stray fireball occasionally strikes & ignites an outer town building on the skyline!
-      if (Math.random() < 0.55) {
+      // Stray giant meteor occasionally strikes & ignites an outer town building on the skyline!
+      if (Math.random() < 0.65) {
         const ba = Math.random() * Math.PI * 2;
         const br = this.arena.arenaRadius + 3.8;
         this.spawnTelegraphAoE(
           Math.cos(ba) * br,
           Math.sin(ba) * br,
-          2.8,
-          1.45,
+          4.2,
+          1.75,
           0,
           'wild',
           0xff5a18,
           'fireball'
         );
       }
+      this.host.onBanner('🔥 MASSIVE INFERNAL METEORS RAIN FROM THE SKY!');
     } else if (effectiveTheme === 'temple') {
-      this.hazardTimer = 9.5 + Math.random() * 2.5;
+      this.hazardTimer = HAZARD_TUNING.temple.cooldownMin + Math.random() * HAZARD_TUNING.temple.cooldownRange;
       const baseAngle = Math.random() * Math.PI * 2;
       for (let k = 0; k < 2; k++) {
-        this.spawnArcaneSpiral(0, 0, baseAngle + k * Math.PI, Math.round(12 * hazardScale));
+        this.spawnArcaneSpiral(0, 0, baseAngle + k * Math.PI, Math.round(HAZARD_TUNING.temple.baseDamage * hazardScale));
       }
+      this.host.onBanner('⛩ SURGING ARCANE VORTICES ERUPT FROM THE TEMPLE!');
     } else if (effectiveTheme === 'lightning') {
-      // Slower storm cadence & longer readable telegraph before each knockback strike
-      this.hazardTimer = 7.5 + Math.random() * 2.5;
-      const count = 2 + (Math.random() < 0.45 ? 1 : 0);
+      // Rare, massive storm strikes with clear telegraph and heavy knockback + shock stun
+      this.hazardTimer = HAZARD_TUNING.lightning.cooldownMin + Math.random() * HAZARD_TUNING.lightning.cooldownRange;
+      const count = 2 + (Math.random() < 0.35 ? 1 : 0);
       for (let k = 0; k < count; k++) {
         const a = Math.random() * Math.PI * 2;
         const r = 3 + Math.random() * 18;
         this.spawnTelegraphAoE(
           Math.cos(a) * r,
           Math.sin(a) * r,
-          2.45,
-          1.95 + k * 0.28,
-          Math.round(20 * hazardScale),
+          HAZARD_TUNING.lightning.radius,
+          HAZARD_TUNING.lightning.delay + k * 0.3,
+          Math.round(HAZARD_TUNING.lightning.baseDamage * hazardScale),
           'wild',
           0x8af0ff,
           'lightning'
         );
       }
+      this.host.onBanner('⚡ CATACLYSMIC LIGHTNING CHARGES OVERHEAD!');
     }
   }
 
@@ -307,13 +351,19 @@ export class HazardSystem {
         this.vfx.spawnRingVfx(t.x, t.z, t.radius, t.color, isLargeKingAoe ? 0.7 : 0.35);
         if (t.hazardKind === 'lightning') {
           this.vfx.spawnSkyLightningBolt(t.x, t.z, t.color);
-          this.vfx.spawnRingVfx(t.x, t.z, t.radius * 1.25, 0xffffff, 0.35);
-          this.arena.addShake(0.24);
+          this.vfx.spawnRingVfx(t.x, t.z, t.radius * 1.25, 0xffffff, 0.45);
+          this.arena.addShake(0.4);
           sound.playLightning();
         } else if (t.hazardKind === 'fireball') {
           const isBuildingHit = Math.hypot(t.x, t.z) >= this.arena.arenaRadius - 0.5;
-          this.vfx.spawnFirePillarVfx(t.x, t.z, t.radius * 0.48, 0xff5a18, isBuildingHit ? 6.2 : 3.8);
-          this.spawnBurningPatch(t.x, t.z, isBuildingHit ? 3.2 : 2.1, isBuildingHit);
+          this.vfx.spawnFirePillarVfx(t.x, t.z, t.radius * 0.52, 0xff5a18, isBuildingHit ? 7.2 : 5.4);
+          this.spawnBurningPatch(
+            t.x,
+            t.z,
+            isBuildingHit ? 4.0 : HAZARD_TUNING.fire.patchRadius,
+            isBuildingHit
+          );
+          this.arena.addShake(0.34);
           sound.playFirestorm();
         }
         if (isLargeKingAoe) {
@@ -352,7 +402,7 @@ export class HazardSystem {
               const fallbackA = Math.random() * Math.PI * 2;
               const nx = dist > 0.05 ? dx / dist : Math.cos(fallbackA);
               const nz = dist > 0.05 ? dz / dist : Math.sin(fallbackA);
-              const pushDist = u.isBoss ? 1.15 : 2.9;
+              const pushDist = u.isBoss ? 1.5 : HAZARD_TUNING.lightning.knockbackDist;
               u.x += nx * pushDist;
               u.z += nz * pushDist;
               const limit = this.arena.arenaRadius - u.radius - 0.35;
@@ -361,9 +411,9 @@ export class HazardSystem {
                 u.x = (u.x / rNow) * limit;
                 u.z = (u.z / rNow) * limit;
               }
-              u.vx += nx * (u.isBoss ? 5.5 : 13.5);
-              u.vz += nz * (u.isBoss ? 5.5 : 13.5);
-              const shockDur = u.kind === 'necromancer' ? 0.65 : u.isBoss ? 0.45 : 0.85;
+              u.vx += nx * (u.isBoss ? 6.5 : 15.5);
+              u.vz += nz * (u.isBoss ? 6.5 : 15.5);
+              const shockDur = u.kind === 'necromancer' ? 0.8 : u.isBoss ? 0.55 : 1.05;
               u.stunTimer = Math.max(u.stunTimer, shockDur);
               this.vfx.spawnBurstParticles(u.x, 1.0, u.z, 0xa8f4ff, 8, 4.5);
               if (u.kind === 'necromancer' || u.isBoss) {
@@ -389,11 +439,11 @@ export class HazardSystem {
     const angle = Math.random() * Math.PI * 2;
     const dirX = Math.cos(angle);
     const dirZ = Math.sin(angle);
-    const startDist = 26;
-    const speed = 9.5;
-    const maxLife = 5.6;
-    const halfLength = 19;
-    const halfWidth = 2.8;
+    const startDist = 30;
+    const speed = 9.0;
+    const maxLife = 6.8;
+    const halfLength = HAZARD_TUNING.ice.halfLength;
+    const halfWidth = HAZARD_TUNING.ice.halfWidth;
 
     const group = new THREE.Group();
     const band = new THREE.Mesh(
@@ -401,7 +451,7 @@ export class HazardSystem {
       new THREE.MeshBasicMaterial({
         color: 0x8be4ff,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.28,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -410,15 +460,15 @@ export class HazardSystem {
     group.add(band);
 
     const frostWall = new THREE.Mesh(
-      new THREE.BoxGeometry(halfWidth * 0.7, 2.2, halfLength * 1.85),
+      new THREE.BoxGeometry(halfWidth * 0.72, 3.4, halfLength * 1.85),
       new THREE.MeshBasicMaterial({
         color: 0xd8f8ff,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.22,
         depthWrite: false,
       })
     );
-    frostWall.position.y = 1.1;
+    frostWall.position.y = 1.7;
     group.add(frostWall);
 
     group.position.set(-dirX * startDist, 0.08, -dirZ * startDist);
@@ -479,7 +529,7 @@ export class HazardSystem {
             Math.abs(localAcross) <= b.halfLength + u.radius
           ) {
             const wasSlowed = u.slowTimer > 0.2;
-            u.slowTimer = Math.max(u.slowTimer, 3.2);
+            u.slowTimer = Math.max(u.slowTimer, HAZARD_TUNING.ice.chillDuration);
             if (!wasSlowed && u.kind === 'necromancer') {
               this.vfx.spawnFloatText(u.x, 2.25, u.z, 'CHILLED!', '#8ce8ff');
             }
@@ -498,14 +548,14 @@ export class HazardSystem {
 
   private spawnArcaneSpiral(cx: number, cz: number, startAngle: number, damage: number): void {
     const group = new THREE.Group();
-    const hitRadius = 2.4;
+    const hitRadius = HAZARD_TUNING.temple.hitRadius;
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(hitRadius * 0.55, hitRadius, 24),
+      new THREE.RingGeometry(hitRadius * 0.55, hitRadius, 28),
       new THREE.MeshBasicMaterial({
         color: 0xc07dff,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.68,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -514,17 +564,17 @@ export class HazardSystem {
     group.add(ring);
 
     const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.65, 0),
+      new THREE.OctahedronGeometry(1.05, 0),
       new THREE.MeshBasicMaterial({
         color: 0x6ef7ff,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
       })
     );
-    core.position.y = 0.9;
+    core.position.y = 1.25;
     group.add(core);
 
-    const r0 = 2.5;
+    const r0 = 2.8;
     group.position.set(cx + Math.cos(startAngle) * r0, 0.1, cz + Math.sin(startAngle) * r0);
     this.arena.scene.add(group);
 
@@ -533,11 +583,11 @@ export class HazardSystem {
       centerZ: cz,
       angle: startAngle,
       radius: r0,
-      radialSpeed: 3.1,
-      angularSpeed: 1.85,
+      radialSpeed: 3.3,
+      angularSpeed: 1.75,
       hitRadius,
-      life: 5.8,
-      maxLife: 5.8,
+      life: 6.8,
+      maxLife: 6.8,
       tickTimer: 0.35,
       damage,
       mesh: group,
@@ -627,7 +677,7 @@ export class HazardSystem {
     }
 
     this.arena.scene.add(group);
-    const maxLife = isBuildingBlaze ? 12.0 : 6.5;
+    const maxLife = isBuildingBlaze ? 14.0 : HAZARD_TUNING.fire.patchLife;
     this.burningPatches.push({
       x,
       z,

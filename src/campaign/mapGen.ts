@@ -2,7 +2,9 @@ import { applyTalentsToCampaignState, createEmptyTalents } from '../core/progres
 import {
   ARCHMAGE_BOSS_NAMES,
   pickSpecialEventForNode,
+  RIVAL_NECRO_BOSS_NAMES,
   SPECIAL_EVENT_META,
+  SQUIRREL_KING_BOSS_NAMES,
 } from '../sim/specialEvents';
 import {
   getSpellDisplayDamage,
@@ -567,6 +569,10 @@ export function generateKingdomMap(
       });
       if (evPick.event === 'arcane_uprising') {
         bossName = pick(ARCHMAGE_BOSS_NAMES, seed + tier + idx);
+      } else if (evPick.event === 'rival_necromancer') {
+        bossName = pick(RIVAL_NECRO_BOSS_NAMES, seed + tier + idx);
+      } else if (evPick.event === 'forest_squirrels') {
+        bossName = pick(SQUIRREL_KING_BOSS_NAMES, seed + tier + idx);
       }
 
       const node: CampaignNode = {
@@ -616,6 +622,7 @@ export function generateKingdomMap(
         chosen.bossName = pick(ARCHMAGE_BOSS_NAMES, seed + chosen.tier + chosen.lane);
       } else if (chosen.townTheme === 'forest') {
         chosen.specialEvent = 'forest_squirrels';
+        chosen.bossName = pick(SQUIRREL_KING_BOSS_NAMES, seed + chosen.tier + chosen.lane);
       } else {
         const elements: DragonElement[] = ['fire', 'ice', 'lightning'];
         chosen.specialEvent = 'dragon_intrusion';
@@ -1061,9 +1068,9 @@ function makeApprenticeOption(
 }
 
 /**
- * Every Dragon kill presents a fateful choice:
- * 1) Harvest the fallen wyrm as a colossal persistent Undead Dragon Lieutenant (larger & stronger than Golems!)
- * 2) Shatter its heart for a Rare Elemental Hoard Reward (Spell Tier Up + Spell Power + Gold + Max HP).
+ * Every Dragon defeat presents a fateful choice:
+ * 1) Tame the fallen wyrm as a colossal persistent Undead Dragon Lieutenant (larger & stronger than Golems!)
+ * 2) Consume its heart for a Rare Elemental Hoard Reward (Spell Tier Up + Spell Power + Gold + Max HP).
  */
 export function buildDragonChoiceRewards(node: CampaignNode, state: CampaignState): RewardOption[] {
   const el: DragonElement = node.dragonElement ?? 'fire';
@@ -1083,14 +1090,14 @@ export function buildDragonChoiceRewards(node: CampaignNode, state: CampaignStat
         ? 'wide Glacial Blizzard Breath'
         : 'Storm Lightning Breath strikes';
 
-  const harvestOption: RewardOption =
+  const tameOption: RewardOption =
     state.dragons.length < maxDragons
       ? {
-          id: `harvest_dragon_${el}`,
+          id: `tame_dragon_${el}`,
           icon: `${dMeta.icon}🐉`,
-          title: `Harvest ${node.bossName} (Dragon Lieutenant)`,
-          description: `Raise this slain wyrm as a massive persistent Undead Dragon Lieutenant (${baseHp} HP, larger & far deadlier than Golems) with melee cleave and ${breathText}!`,
-          tag: `Harvest Lieutenant (${state.dragons.length + 1}/${maxDragons})`,
+          title: `Tame ${node.bossName} (Dragon Lieutenant)`,
+          description: `Tame and bind this fallen wyrm as a massive persistent Undead Dragon Lieutenant (${baseHp} HP, larger & far deadlier than Golems) with melee cleave and ${breathText}!`,
+          tag: `Tame Lieutenant (${state.dragons.length + 1}/${maxDragons})`,
           apply: (s) => {
             s.dragons.push({
               id: `ally_dragon_${el}_${Date.now()}`,
@@ -1103,11 +1110,11 @@ export function buildDragonChoiceRewards(node: CampaignNode, state: CampaignStat
           },
         }
       : {
-          id: `ascend_dragons_${el}`,
+          id: `tame_ascend_dragons_${el}`,
           icon: `${dMeta.icon}🐉`,
-          title: `Consume Wyrm Soul (Ascend Your Dragons)`,
-          description: `Feed ${node.bossName}'s soul to your Undead Dragons: permanently +220 Max HP, +14 Breath/Claw Damage, and full heal to all Dragon Lieutenants!`,
-          tag: 'Dragon Ascension',
+          title: `Tame & Empower Your Dragons`,
+          description: `Channel ${node.bossName}'s bound spirit into your tamed Undead Dragons: permanently +220 Max HP, +14 Breath/Claw Damage, and full heal to all Dragon Lieutenants!`,
+          tag: 'Tame Ascension',
           apply: (s) => {
             s.dragons.forEach((d) => {
               d.maxHp += 220;
@@ -1117,14 +1124,14 @@ export function buildDragonChoiceRewards(node: CampaignNode, state: CampaignStat
           },
         };
 
-  const spellOpt = makeSpellUpgradeOption(dMeta.spellId, state, `💎 Rare Dragon Hoard`);
+  const spellOpt = makeSpellUpgradeOption(dMeta.spellId, state, `💎 Consume Dragon Hoard`);
   const origApply = spellOpt.apply;
-  const rareRewardOption: RewardOption = {
-    id: `rare_dragon_hoard_${el}`,
+  const consumeOption: RewardOption = {
+    id: `consume_dragon_${el}`,
     icon: '💎',
-    title: `Slay for Rare Reward: ${spellOpt.title}`,
-    description: `Shatter ${node.bossName}'s heart! ${spellOpt.description} PLUS +18% Global Spell Power, +75g Stolen Gold, and +35 Max HP.`,
-    tag: `Rare Reward · +75g & +18% Power`,
+    title: `Consume for Rare Reward: ${spellOpt.title}`,
+    description: `Consume ${node.bossName}'s heart and essence! ${spellOpt.description} PLUS +18% Global Spell Power, +75g Stolen Gold, and +35 Max HP.`,
+    tag: `Consume · +75g & +18% Power`,
     apply: (s) => {
       origApply(s);
       s.spellPower += 0.18;
@@ -1133,7 +1140,7 @@ export function buildDragonChoiceRewards(node: CampaignNode, state: CampaignStat
     },
   };
 
-  return [harvestOption, rareRewardOption];
+  return [tameOption, consumeOption];
 }
 
 function getUpgradeableSpells(state: CampaignState, exclude?: SpellId): SpellId[] {
@@ -1409,18 +1416,39 @@ export function buildNodeRewards(node: CampaignNode, state: CampaignState): Rewa
     const squirrelSpoils: RewardOption = {
       id: 'squirrel_spoils',
       icon: SPECIAL_EVENT_META.forest_squirrels.icon,
-      title: 'Wildwood Ambush Spoils (+10% Speed)',
+      title: 'Squirrel King Hoard (+10% Speed & +6 Cap)',
       description:
-        'Plunder the frenzied canopy raiders’ hidden caches: +10% Move Speed, +5 Skeleton Cap (+3 starting skeletons), and +45g Stolen Gold.',
-      tag: 'Forest Event',
+        `Plunder ${node.bossName}'s golden acorn hoard: +10% Move Speed, +6 Skeleton Cap (+4 starting skeletons), and +60g Stolen Gold.`,
+      tag: 'Squirrel King Event',
       apply: (s) => {
         s.moveSpeedMult += 0.1;
-        s.skeletonCap += 5;
-        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 3);
-        s.stolenGold += 45;
+        s.skeletonCap += 6;
+        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 4);
+        s.stolenGold += 60;
       },
     };
     return [squirrelSpoils, options[0], options[1]].slice(0, 3);
+  }
+
+  if (node.specialEvent === 'rival_necromancer') {
+    const upgradeables = getUpgradeableSpells(state);
+    const chosenSpell = upgradeables[(node.tier + state.realmLevel) % Math.max(1, upgradeables.length)] ?? 'firestorm';
+    const baseSpellOpt = makeSpellUpgradeOption(chosenSpell, state, '💀 Rival Grimoire');
+    const origApply = baseSpellOpt.apply;
+    const rivalGrimoire: RewardOption = {
+      id: `rival_grimoire_${chosenSpell}`,
+      icon: SPECIAL_EVENT_META.rival_necromancer.icon,
+      title: `Seize Rival's Grimoire: ${baseSpellOpt.title}`,
+      description: `Claim ${node.bossName}'s bone phylactery! ${baseSpellOpt.description} PLUS +6 Skeleton Cap (+4 starting) & +60g Stolen Gold.`,
+      tag: 'Rival Necro Event',
+      apply: (s) => {
+        origApply(s);
+        s.skeletonCap += 6;
+        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 4);
+        s.stolenGold += 60;
+      },
+    };
+    return [rivalGrimoire, options[0], options[1]].slice(0, 3);
   }
 
   return options.slice(0, 3);

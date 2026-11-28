@@ -14,18 +14,241 @@ import type { TownTheme } from '../types';
  */
 export type MusicMood = 'title' | 'battle' | 'miniboss' | 'boss';
 
+/**
+ * Audio mix profile for non-player horde/minion/mage spells:
+ * Low-pass filtered (dulled) + heavily attenuated + throttled so mage/horde volleys
+ * stay atmospheric without drowning out the player's own spells or background music.
+ */
+export const HORDE_SFX_PROFILE = {
+  hordeGainScale: 0.28,
+  mageGainScale: 0.16,
+  lowpassHz: 720,
+  mageLowpassHz: 580,
+  minThrottleMs: 130,
+  mageThrottleMs: 175,
+} as const;
+
+export interface BossMusicTrackDef {
+  id: TownTheme | 'default';
+  title: string;
+  bossLabel: string;
+  icon: string;
+  elementClass: string;
+  color: string;
+  instruments: string;
+  defaultMood: MusicMood;
+}
+
+export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
+  {
+    id: 'fire',
+    title: 'Infernal Throne',
+    bossLabel: 'Fire King & Cinder Wyrm',
+    icon: '🔥',
+    elementClass: 'el-font-fire',
+    color: '#ff7b29',
+    instruments: 'Distorted guitar power chords & heavy war drums',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'ice',
+    title: 'Absolute Winter',
+    bossLabel: 'Ice King & Frost Wyrm',
+    icon: '❄',
+    elementClass: 'el-font-ice',
+    color: '#6ec9f0',
+    instruments: 'Crystalline celesta & echoing winter chimes',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'lightning',
+    title: 'Tempest Sovereign',
+    bossLabel: 'Storm King & Storm Wyrm',
+    icon: '⚡',
+    elementClass: 'el-font-lightning',
+    color: '#c094ff',
+    instruments: 'High-voltage storm arpeggios & crackle pulses',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'omni',
+    title: 'Crown of Ten Realms',
+    bossLabel: 'Aurelius, The Omniking (Final Boss)',
+    icon: '👑',
+    elementClass: 'el-font-gold',
+    color: '#ffe07a',
+    instruments: 'Distorted power chords, brass fanfare & ethereal choir',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'temple',
+    title: 'Sanctum of Betrayal',
+    bossLabel: 'Rare Temple Archmage · Uprising',
+    icon: '⛩',
+    elementClass: 'el-font-arcane',
+    color: '#df78ff',
+    instruments: 'Shimmering ethereal choir pads & mystic bells',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'forest',
+    title: 'Frenzy of the Canopy',
+    bossLabel: 'Squirrel King & Dire Forest Bear',
+    icon: '🌲',
+    elementClass: 'el-font-forest',
+    color: '#78e08f',
+    instruments: 'Tribal woodland tom drums & dark pluck rhythm',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'mountain',
+    title: 'Highland War-Horn',
+    bossLabel: 'Mountain Warden & Flying Demons',
+    icon: '⛰',
+    elementClass: 'el-font-ice',
+    color: '#a8c2d6',
+    instruments: 'Alpine brass fifth drones & echoing stone toms',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'neutral',
+    title: 'Citadel Call to Arms',
+    bossLabel: 'Town Champion & Royal Bounty Hunter',
+    icon: '🎺',
+    elementClass: 'el-font-gold',
+    color: '#d4be98',
+    instruments: 'Medieval brass trumpet fanfare & war percussion',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'default',
+    title: 'Crypt of the Necromancer',
+    bossLabel: 'Main Theme & Rival Necromancer',
+    icon: '💀',
+    elementClass: 'el-font-necro',
+    color: '#62e688',
+    instruments: 'Gothic D-minor bass drone & eerie synth arpeggio',
+    defaultMood: 'boss',
+  },
+];
+
+export interface AudioSettingsSnapshot {
+  musicVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  hordeSfxVolume: number; // 0..1
+  musicMuted: boolean;
+  muted: boolean;
+}
+
+export const DEFAULT_AUDIO_SETTINGS: Readonly<AudioSettingsSnapshot> = {
+  musicVolume: 0.75,
+  sfxVolume: 0.85,
+  hordeSfxVolume: 0.65,
+  musicMuted: false,
+  muted: false,
+};
+
+export function clampVolume(value: number): number {
+  if (!Number.isFinite(value)) return 0.75;
+  return Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+}
+
+const AUDIO_STORAGE_KEY = 'necro_survival_audio_v1';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  public muted = false;
-  public musicMuted = false;
+  public muted = DEFAULT_AUDIO_SETTINGS.muted;
+  public musicMuted = DEFAULT_AUDIO_SETTINGS.musicMuted;
+  public musicVolume = DEFAULT_AUDIO_SETTINGS.musicVolume;
+  public sfxVolume = DEFAULT_AUDIO_SETTINGS.sfxVolume;
+  public hordeSfxVolume = DEFAULT_AUDIO_SETTINGS.hordeSfxVolume;
 
   private musicGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private distortionCurve: Float32Array<ArrayBuffer> | null = null;
   private musicTimer: number | null = null;
   private musicMood: MusicMood = 'title';
   private musicTheme: TownTheme | 'default' = 'default';
   private musicStep = 0;
   private musicStarted = false;
+  private readonly lastSfxAt = new Map<string, number>();
+
+  constructor() {
+    this.loadAudioSettings();
+  }
+
+  private loadAudioSettings(): void {
+    try {
+      if (typeof globalThis === 'undefined' || !('localStorage' in globalThis) || !globalThis.localStorage) {
+        return;
+      }
+      const raw = globalThis.localStorage.getItem(AUDIO_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<AudioSettingsSnapshot>;
+      if (typeof parsed.musicVolume === 'number') this.musicVolume = clampVolume(parsed.musicVolume);
+      if (typeof parsed.sfxVolume === 'number') this.sfxVolume = clampVolume(parsed.sfxVolume);
+      if (typeof parsed.hordeSfxVolume === 'number') this.hordeSfxVolume = clampVolume(parsed.hordeSfxVolume);
+      if (typeof parsed.musicMuted === 'boolean') this.musicMuted = parsed.musicMuted;
+      if (typeof parsed.muted === 'boolean') this.muted = parsed.muted;
+    } catch {
+      // Ignore storage errors gracefully
+    }
+  }
+
+  private saveAudioSettings(): void {
+    try {
+      if (typeof globalThis === 'undefined' || !('localStorage' in globalThis) || !globalThis.localStorage) {
+        return;
+      }
+      globalThis.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.getAudioSettings()));
+    } catch {
+      // Ignore quota errors gracefully
+    }
+  }
+
+  public getAudioSettings(): AudioSettingsSnapshot {
+    return {
+      musicVolume: this.musicVolume,
+      sfxVolume: this.sfxVolume,
+      hordeSfxVolume: this.hordeSfxVolume,
+      musicMuted: this.musicMuted,
+      muted: this.muted,
+    };
+  }
+
+  private getSfxOutput(ctx: AudioContext): GainNode {
+    if (!this.sfxGain) {
+      this.sfxGain = ctx.createGain();
+      this.sfxGain.gain.value = this.muted ? 0 : this.sfxVolume;
+      this.sfxGain.connect(ctx.destination);
+    }
+    return this.sfxGain;
+  }
+
+  private canPlayThrottled(key: string, minIntervalMs: number): boolean {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = this.lastSfxAt.get(key) ?? -Infinity;
+    if (now - prev < minIntervalMs) return false;
+    this.lastSfxAt.set(key, now);
+    return true;
+  }
+
+  /**
+   * Creates a warm, low-pass dulled + attenuated output bus for horde/mage SFX so
+   * high-frequency crackle is rolled off and multiple casters never overpower the mix.
+   */
+  private createDulledBus(ctx: AudioContext, gainScale: number, cutoffHz: number): AudioNode {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoffHz;
+    filter.Q.value = 0.7;
+
+    const gain = ctx.createGain();
+    gain.gain.value = gainScale * this.hordeSfxVolume;
+
+    filter.connect(gain).connect(this.getSfxOutput(ctx));
+    return filter;
+  }
 
   // D-minor / Phrygian dark gothic chord roots & melodies (Hz)
   private readonly chords: Array<{ bass: number; notes: number[]; lead: number[] }> = [
@@ -82,9 +305,10 @@ class SoundEngine {
   public unlockAndStartMusic(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    this.getSfxOutput(ctx);
     if (!this.musicGain) {
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = this.muted || this.musicMuted ? 0 : 0.25;
+      this.musicGain.gain.value = this.muted || this.musicMuted ? 0 : 0.34 * this.musicVolume;
       this.musicGain.connect(ctx.destination);
     }
     if (!this.musicStarted) {
@@ -101,22 +325,84 @@ class SoundEngine {
     this.musicTheme = theme;
   }
 
+  public getMusicMood(): MusicMood {
+    return this.musicMood;
+  }
+
+  public getMusicTheme(): TownTheme | 'default' {
+    return this.musicTheme;
+  }
+
+  public previewTrack(theme: TownTheme | 'default', mood: MusicMood = 'boss'): void {
+    if (this.muted) this.muted = false;
+    if (this.musicMuted) this.musicMuted = false;
+    this.musicTheme = theme;
+    this.musicMood = mood;
+    this.unlockAndStartMusic();
+    this.updateMusicGain();
+  }
+
+  public setMusicVolume(volume: number): number {
+    this.musicVolume = clampVolume(volume);
+    if (this.musicVolume > 0 && this.musicMuted) this.musicMuted = false;
+    this.updateMusicGain();
+    this.saveAudioSettings();
+    return this.musicVolume;
+  }
+
+  public setSfxVolume(volume: number): number {
+    this.sfxVolume = clampVolume(volume);
+    if (this.sfxVolume > 0 && this.muted) this.muted = false;
+    this.updateSfxGain();
+    this.updateMusicGain();
+    this.saveAudioSettings();
+    return this.sfxVolume;
+  }
+
+  public setHordeSfxVolume(volume: number): number {
+    this.hordeSfxVolume = clampVolume(volume);
+    this.saveAudioSettings();
+    return this.hordeSfxVolume;
+  }
+
+  public resetAudioSettings(): AudioSettingsSnapshot {
+    this.musicVolume = DEFAULT_AUDIO_SETTINGS.musicVolume;
+    this.sfxVolume = DEFAULT_AUDIO_SETTINGS.sfxVolume;
+    this.hordeSfxVolume = DEFAULT_AUDIO_SETTINGS.hordeSfxVolume;
+    this.musicMuted = DEFAULT_AUDIO_SETTINGS.musicMuted;
+    this.muted = DEFAULT_AUDIO_SETTINGS.muted;
+    this.updateMusicGain();
+    this.updateSfxGain();
+    this.saveAudioSettings();
+    return this.getAudioSettings();
+  }
+
   public toggleMute(): boolean {
     this.muted = !this.muted;
     this.updateMusicGain();
+    this.updateSfxGain();
+    this.saveAudioSettings();
     return this.muted;
   }
 
   public toggleMusic(): boolean {
     this.musicMuted = !this.musicMuted;
     this.updateMusicGain();
+    this.saveAudioSettings();
     return this.musicMuted;
   }
 
   private updateMusicGain(): void {
     if (this.musicGain && this.ctx) {
-      const target = this.muted || this.musicMuted ? 0 : 0.25;
-      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+      const target = this.muted || this.musicMuted ? 0 : 0.34 * this.musicVolume;
+      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  private updateSfxGain(): void {
+    if (this.sfxGain && this.ctx) {
+      const target = this.muted ? 0 : this.sfxVolume;
+      this.sfxGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -578,7 +864,7 @@ class SoundEngine {
     osc.frequency.linearRampToValueAtTime(78, now + 0.52);
     gain.gain.setValueAtTime(0.09, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.57);
   }
@@ -594,7 +880,7 @@ class SoundEngine {
       osc.frequency.setValueAtTime(f, now + idx * 0.06);
       gain.gain.setValueAtTime(0.07, now + idx * 0.06);
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.22);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now + idx * 0.06);
       osc.stop(now + idx * 0.06 + 0.24);
     });
@@ -611,7 +897,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(175, now + 0.13);
     gain.gain.setValueAtTime(0.08, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.15);
   }
@@ -628,9 +914,31 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
     gain.gain.setValueAtTime(0.11, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.25);
+  }
+
+  public playTownTeleport(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep swirling necrotic portal vortex + ascending harmonic shimmer
+    this.noiseBurst(ctx, 0.85, 720, 0.11);
+    [146.83, 220.0, 293.66, 440.0, 587.33].forEach((freq, idx) => {
+      const t0 = now + idx * 0.08;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq * 0.75, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.45, t0 + 0.55);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.065, t0 + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.62);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
+      osc.start(t0);
+      osc.stop(t0 + 0.66);
+    });
   }
 
   public playAscension(): void {
@@ -649,7 +957,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.001, now + i * 0.14);
       gain.gain.linearRampToValueAtTime(0.065, now + i * 0.14 + 0.08);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 1.15);
-      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now + i * 0.14);
       osc.stop(now + i * 0.14 + 1.2);
     });
@@ -667,7 +975,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.35);
     gain.gain.setValueAtTime(0.11, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.38);
   }
@@ -684,7 +992,7 @@ class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + 0.3 + i * 0.03);
       gain.gain.setValueAtTime(0.05, now + i * 0.03);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32 + i * 0.03);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now + i * 0.03);
       osc.stop(now + 0.34 + i * 0.03);
     });
@@ -702,7 +1010,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(220, now + 0.16);
     gain.gain.setValueAtTime(0.06, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.18);
   }
@@ -718,13 +1026,14 @@ class SoundEngine {
       osc.frequency.setValueAtTime(f, now + idx * 0.04);
       gain.gain.setValueAtTime(0.07, now + idx * 0.04);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25 + idx * 0.04);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now + idx * 0.04);
       osc.stop(now + 0.27 + idx * 0.04);
     });
   }
 
   public playRaiseSkeleton(): void {
+    if (!this.canPlayThrottled('raise_skeleton', 140)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -733,11 +1042,96 @@ class SoundEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(165, now);
     osc.frequency.exponentialRampToValueAtTime(340, now + 0.18);
-    gain.gain.setValueAtTime(0.055, now);
+    gain.gain.setValueAtTime(0.042, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.21);
+  }
+
+  /**
+   * Soft, low-pass dulled & throttled spell SFX for horde units (Cultist Mage Apprentices,
+   * Skeleton Mages, Undead Dragons, and Rival casters) so they blend smoothly under player audio.
+   */
+  public playHordeSpell(kind: 'fire' | 'ice' | 'lightning' | 'missile', isMage = true): void {
+    const throttleMs = isMage ? HORDE_SFX_PROFILE.mageThrottleMs : HORDE_SFX_PROFILE.minThrottleMs;
+    if (!this.canPlayThrottled(`horde_${kind}`, throttleMs)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const gainScale = isMage ? HORDE_SFX_PROFILE.mageGainScale : HORDE_SFX_PROFILE.hordeGainScale;
+    const cutoffHz = isMage ? HORDE_SFX_PROFILE.mageLowpassHz : HORDE_SFX_PROFILE.lowpassHz;
+    const bus = this.createDulledBus(ctx, gainScale, cutoffHz);
+    const now = ctx.currentTime;
+
+    if (kind === 'fire') {
+      this.noiseBurstTo(ctx, bus, 0.24, 340, 0.13);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(125, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain).connect(bus);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    } else if (kind === 'ice') {
+      [520, 740].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.025);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.68, now + 0.22 + i * 0.025);
+        gain.gain.setValueAtTime(0.055, now + i * 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24 + i * 0.025);
+        osc.connect(gain).connect(bus);
+        osc.start(now + i * 0.025);
+        osc.stop(now + 0.26 + i * 0.025);
+      });
+    } else if (kind === 'lightning') {
+      this.noiseBurstTo(ctx, bus, 0.12, 950, 0.09);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.13);
+      gain.gain.setValueAtTime(0.075, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(gain).connect(bus);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } else {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(150, now + 0.11);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain).connect(bus);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    }
+  }
+
+  public playHordeTeleport(): void {
+    if (!this.canPlayThrottled('horde_teleport', 200)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const bus = this.createDulledBus(ctx, HORDE_SFX_PROFILE.mageGainScale, HORDE_SFX_PROFILE.mageLowpassHz);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(170, now + 0.2);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain).connect(bus);
+    osc.start(now);
+    osc.stop(now + 0.23);
   }
 
   public playCorpseExplosion(): void {
@@ -752,14 +1146,18 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(42, now + 0.25);
     gain.gain.setValueAtTime(0.12, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getSfxOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.28);
   }
 
-  public playHit(heavy = false): void {
+  public playHit(heavy = false, dulled = false): void {
+    if (dulled && !this.canPlayThrottled(heavy ? 'horde_hit_heavy' : 'horde_hit', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const dest = dulled
+      ? this.createDulledBus(ctx, HORDE_SFX_PROFILE.hordeGainScale, HORDE_SFX_PROFILE.lowpassHz)
+      : this.getSfxOutput(ctx);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -768,7 +1166,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(55, now + 0.07);
     gain.gain.setValueAtTime(heavy ? 0.07 : 0.035, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(dest);
     osc.start(now);
     osc.stop(now + 0.09);
   }
@@ -787,7 +1185,7 @@ class SoundEngine {
     subGain.gain.setValueAtTime(0.001, now);
     subGain.gain.linearRampToValueAtTime(0.22, now + 0.08);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.96);
-    sub.connect(subGain).connect(ctx.destination);
+    sub.connect(subGain).connect(this.getSfxOutput(ctx));
     sub.start(now);
     sub.stop(now + 1.0);
 
@@ -812,7 +1210,7 @@ class SoundEngine {
     roarGain.gain.setValueAtTime(0.001, now);
     roarGain.gain.linearRampToValueAtTime(0.2, now + 0.14);
     roarGain.gain.exponentialRampToValueAtTime(0.001, now + roarDur);
-    noise.connect(roarFilter).connect(roarGain).connect(ctx.destination);
+    noise.connect(roarFilter).connect(roarGain).connect(this.getSfxOutput(ctx));
     noise.start(now);
 
     // 3. Brassy war-horn burst (fifth interval)
@@ -829,10 +1227,102 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.001, now + 0.08);
       gain.gain.linearRampToValueAtTime(0.095, now + 0.2);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
-      horn.connect(filter).connect(gain).connect(ctx.destination);
+      horn.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
       horn.start(now + 0.08);
       horn.stop(now + 1.02);
     });
+  }
+
+  public playDragonLanding(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Heavy seismic ground slam thud
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.48);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.28, now + 0.025);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    sub.connect(subGain).connect(this.getSfxOutput(ctx));
+    sub.start(now);
+    sub.stop(now + 0.55);
+
+    // 2. Wing-downwash shockwave burst
+    const dur = 0.45;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sampleCount, 1.4);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(110, now + dur);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter).connect(nGain).connect(this.getSfxOutput(ctx));
+    noise.start(now);
+  }
+
+  public playDragonRoast(element: 'fire' | 'ice' | 'lightning' = 'fire'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Sustained 1.45s roaring dragon breath jet
+    const dur = 1.45;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const t = i / sampleCount;
+      const env = t < 0.1 ? t / 0.1 : t > 0.78 ? (1 - t) / 0.22 : 1;
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = element === 'ice' ? 2.4 : element === 'lightning' ? 2.0 : 1.1;
+    const startHz = element === 'ice' ? 1400 : element === 'lightning' ? 980 : 420;
+    const peakHz = element === 'ice' ? 2400 : element === 'lightning' ? 1950 : 1150;
+    const endHz = element === 'ice' ? 900 : element === 'lightning' ? 620 : 280;
+    filter.frequency.setValueAtTime(startHz, now);
+    filter.frequency.exponentialRampToValueAtTime(peakHz, now + 0.32);
+    filter.frequency.exponentialRampToValueAtTime(endHz, now + dur);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.22, now + 0.12);
+    nGain.gain.setValueAtTime(0.19, now + 1.0);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter).connect(nGain).connect(this.getSfxOutput(ctx));
+    noise.start(now);
+
+    // Guttural dragon throat resonance beneath the breath jet
+    const growl = ctx.createOscillator();
+    const gFilter = ctx.createBiquadFilter();
+    const gGain = ctx.createGain();
+    growl.type = 'sawtooth';
+    growl.frequency.setValueAtTime(element === 'lightning' ? 140 : 88, now);
+    growl.frequency.linearRampToValueAtTime(element === 'lightning' ? 96 : 62, now + dur);
+    gFilter.type = 'lowpass';
+    gFilter.frequency.value = 380;
+    gGain.gain.setValueAtTime(0.001, now);
+    gGain.gain.linearRampToValueAtTime(0.11, now + 0.15);
+    gGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    growl.connect(gFilter).connect(gGain).connect(this.getSfxOutput(ctx));
+    growl.start(now);
+    growl.stop(now + dur + 0.04);
   }
 
   public playUprising(): void {
@@ -857,7 +1347,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.001, t0);
       gain.gain.linearRampToValueAtTime(0.07, t0 + 0.06);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.76);
-      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(t0);
       osc.stop(t0 + 0.8);
     });
@@ -880,7 +1370,7 @@ class SoundEngine {
       const t0 = now + offset;
       g.gain.setValueAtTime(0.085, t0);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      src.connect(hp).connect(g).connect(ctx.destination);
+      src.connect(hp).connect(g).connect(this.getSfxOutput(ctx));
       src.start(t0);
     });
   }
@@ -910,7 +1400,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.001, t0);
       gain.gain.linearRampToValueAtTime(0.075, t0 + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.048);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(t0);
       osc.stop(t0 + 0.052);
     }
@@ -929,9 +1419,34 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(0.08, now + 0.12);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now);
       osc.stop(now + 0.92);
+    });
+  }
+
+  public playRivalNecroArrival(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Sinister descending necrotic organ chord + eerie chime
+    [146.83, 174.61, 207.65, 293.66].forEach((f, idx) => {
+      const t0 = now + idx * 0.08;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.86, t0 + 0.9);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1100, t0);
+      filter.frequency.exponentialRampToValueAtTime(240, t0 + 0.9);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.075, t0 + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.95);
+      osc.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
+      osc.start(t0);
+      osc.stop(t0 + 1.0);
     });
   }
 
@@ -946,13 +1461,23 @@ class SoundEngine {
       osc.frequency.setValueAtTime(f, now + i * 0.11);
       gain.gain.setValueAtTime(0.08, now + i * 0.11);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.45);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
       osc.start(now + i * 0.11);
       osc.stop(now + i * 0.11 + 0.48);
     });
   }
 
   private noiseBurst(ctx: AudioContext, duration: number, cutoffHz: number, volume: number): void {
+    this.noiseBurstTo(ctx, this.getSfxOutput(ctx), duration, cutoffHz, volume);
+  }
+
+  private noiseBurstTo(
+    ctx: AudioContext,
+    dest: AudioNode,
+    duration: number,
+    cutoffHz: number,
+    volume: number
+  ): void {
     const sampleCount = Math.floor(ctx.sampleRate * duration);
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -971,7 +1496,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(volume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
-    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.connect(filter).connect(gain).connect(dest);
     source.start(now);
   }
 }

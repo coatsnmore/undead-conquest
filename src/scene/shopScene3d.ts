@@ -1,0 +1,533 @@
+import * as THREE from 'three';
+import { buildUnitRig, PALETTE } from '../art/voxelBuilder';
+import type { ShopItem } from '../campaign/mapGen';
+import type { CampaignState, UnitVisualRig } from '../types';
+import {
+  getShopBoothArchetype,
+  SHOP_BOOTH_SLOTS,
+  SHOP_PLAZA_CENTER,
+  type ShopBoothPropKind,
+  type ShopTownThemeConfig,
+} from './shopSceneLayout';
+import { ShopMarketCrowd } from './shopMarketCrowd';
+
+const sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+function addBox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  color: number,
+  emissive = 0x000000,
+  emissiveIntensity = 0
+): THREE.Mesh {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.82,
+    metalness: 0.16,
+    flatShading: true,
+    emissive,
+    emissiveIntensity,
+  });
+  const m = new THREE.Mesh(sharedBoxGeo, mat);
+  m.scale.set(w, h, d);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+interface BuiltBooth {
+  index: number;
+  x: number;
+  z: number;
+  accentHex: number;
+  group: THREE.Group;
+  vendorRig: UnitVisualRig;
+  floatingDisplay: THREE.Object3D;
+  floatingBaseY: number;
+  lanternLight: THREE.PointLight;
+  selectRing: THREE.Mesh;
+}
+
+/**
+ * Full 3D Town-Themed Dark Market Scene built directly inside the live ArenaScene,
+ * reusing existing town environment props, voxel character rigs, and themed materials.
+ */
+export class ShopScene3D {
+  public readonly root = new THREE.Group();
+  private readonly booths: BuiltBooth[] = [];
+  private readonly crowd: ShopMarketCrowd;
+  private readonly playerRig: UnitVisualRig;
+  private playerX: number = SHOP_PLAZA_CENTER.x;
+  private playerZ: number = SHOP_PLAZA_CENTER.z;
+  private playerFacing = Math.PI * 1.25;
+  private selectedIndex = 0;
+  private elapsed = 0;
+  private readonly campFlames: THREE.Object3D[] = [];
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    public readonly townContext: ShopTownThemeConfig,
+    state: CampaignState,
+    items: ShopItem[],
+    initialIndex = 0
+  ) {
+    this.buildPlazaFloor(townContext);
+    this.crowd = new ShopMarketCrowd(townContext);
+    this.root.add(this.crowd.group);
+
+    const count = Math.min(items.length, SHOP_BOOTH_SLOTS.length);
+    for (let i = 0; i < count; i++) {
+      const slot = SHOP_BOOTH_SLOTS[i];
+      const item = items[i];
+      const built = this.buildBooth(i, slot.x, slot.z, item, townContext, state);
+      this.booths.push(built);
+      this.root.add(built.group);
+    }
+
+    // Place the player's own Necromancer in the plaza (or right beside initialIndex on refresh)
+    this.playerRig = buildUnitRig('necromancer', 1.22, 'player');
+    this.setSelectedIndex(initialIndex);
+    const active = this.booths[this.selectedIndex];
+    if (active && initialIndex > 0) {
+      const dxC = SHOP_PLAZA_CENTER.x - active.x;
+      const dzC = SHOP_PLAZA_CENTER.z - active.z;
+      const len = Math.max(0.01, Math.hypot(dxC, dzC));
+      this.playerX = active.x + (dxC / len) * 3.1;
+      this.playerZ = active.z + (dzC / len) * 3.1;
+      this.playerFacing = Math.atan2(active.x - this.playerX, active.z - this.playerZ);
+    }
+    this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
+    this.playerRig.body.rotation.y = this.playerFacing;
+    this.root.add(this.playerRig.root);
+
+    this.scene.add(this.root);
+  }
+
+  private buildPlazaFloor(ctx: ShopTownThemeConfig): void {
+    // Market plaza cobbled carpet & thematic perimeter trim
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(8.8, 9.6, 48),
+      new THREE.MeshBasicMaterial({
+        color: ctx.plazaRingHex,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.set(-0.6, 0.04, -0.6);
+    this.root.add(outerRing);
+
+    const innerCarpet = new THREE.Mesh(
+      new THREE.CircleGeometry(3.4, 24),
+      new THREE.MeshBasicMaterial({
+        color: ctx.awningPrimary,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    innerCarpet.rotation.x = -Math.PI / 2;
+    innerCarpet.position.set(SHOP_PLAZA_CENTER.x, 0.035, SHOP_PLAZA_CENTER.z);
+    this.root.add(innerCarpet);
+
+    // Central town-themed market brazier / signpost beacon behind the plaza
+    const hubX = -0.35;
+    const hubZ = -0.35;
+    const hub = new THREE.Group();
+    hub.position.set(hubX, 0, hubZ);
+    addBox(hub, 1.35, 0.4, 1.35, 0, 0.2, 0, ctx.postColor);
+    addBox(hub, 0.9, 0.55, 0.9, 0, 0.65, 0, ctx.counterColor);
+
+    const flame = new THREE.Group();
+    flame.position.set(0, 1.15, 0);
+    addBox(flame, 0.42, 0.68, 0.42, 0, 0.24, 0, ctx.lanternHex, ctx.lanternHex, 2.2);
+    addBox(flame, 0.22, 0.42, 0.22, 0, 0.48, 0, 0xfff3c4, 0xffe07a, 2.5);
+    hub.add(flame);
+    this.campFlames.push(flame);
+
+    const hubLight = new THREE.PointLight(ctx.lanternHex, 22, 18, 1.5);
+    hubLight.position.set(0, 2.5, 0);
+    hub.add(hubLight);
+    this.root.add(hub);
+  }
+
+  private buildBooth(
+    index: number,
+    x: number,
+    z: number,
+    item: ShopItem,
+    ctx: ShopTownThemeConfig,
+    state: CampaignState
+  ): BuiltBooth {
+    const arch = getShopBoothArchetype(item.id);
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    group.lookAt(SHOP_PLAZA_CENTER.x, 0, SHOP_PLAZA_CENTER.z);
+
+    // 1. Booth Platform & Market Counter (reusing town material palette!)
+    addBox(group, 3.5, 0.22, 2.5, 0, 0.11, -0.1, ctx.postColor);
+    addBox(group, 3.0, 0.95, 0.9, 0, 0.68, 0.55, ctx.counterColor);
+    // Decorative counter trim / cloth runner
+    addBox(group, 3.12, 0.16, 0.98, 0, 1.18, 0.55, ctx.awningPrimary);
+    addBox(group, 1.35, 0.55, 0.08, 0, 0.72, 1.03, arch.accentHex, arch.accentHex, 0.45);
+
+    // 2. Four Corner Timber/Stone Support Posts
+    const postPositions: Array<[number, number]> = [
+      [-1.48, -1.05],
+      [1.48, -1.05],
+      [-1.48, 0.9],
+      [1.48, 0.9],
+    ];
+    for (const [px, pz] of postPositions) {
+      addBox(group, 0.22, 2.85, 0.22, px, 1.52, pz, ctx.postColor);
+    }
+
+    // 3. Striped Sloped Town-Themed Canopy Awning
+    const stripeCount = 5;
+    for (let s = 0; s < stripeCount; s++) {
+      const sx = -1.32 + s * 0.66;
+      const col = s % 2 === 0 ? ctx.awningPrimary : ctx.awningTrim;
+      const roof = addBox(group, 0.64, 0.18, 2.45, sx, 2.98, -0.05, col);
+      roof.rotation.x = 0.12;
+    }
+    // Front valance banner with glowing emblem bar
+    addBox(group, 3.4, 0.28, 0.14, 0, 2.75, 1.05, ctx.awningPrimary);
+    addBox(group, 1.4, 0.12, 0.18, 0, 2.76, 1.12, arch.accentHex, arch.accentHex, 1.6);
+
+    // 4. Town-Specific Architectural Accents (reusing existing town assets!)
+    this.addTownThemeBoothAccents(group, ctx);
+
+    // 5. Hanging Glowing Booth Lantern
+    addBox(group, 0.12, 0.35, 0.12, 1.32, 2.52, 0.96, 0x222026);
+    addBox(group, 0.28, 0.36, 0.28, 1.32, 2.24, 0.96, ctx.lanternHex, ctx.lanternHex, 2.2);
+    const lanternLight = new THREE.PointLight(arch.accentHex, 12, 10, 1.6);
+    lanternLight.position.set(0, 2.4, 1.2);
+    group.add(lanternLight);
+
+    // 6. Live Voxel Vendor Miniature behind the counter (using existing buildUnitRig!)
+    const vendorKind =
+      arch.propKind === 'foundry' && state.dragons.length > 0
+        ? state.dragons[0].element === 'ice'
+          ? 'ally_dragon_ice'
+          : state.dragons[0].element === 'lightning'
+            ? 'ally_dragon_lightning'
+            : 'ally_dragon_fire'
+        : arch.vendorKind;
+    const vendorScale =
+      vendorKind.startsWith('ally_dragon') ? 0.56 : vendorKind === 'golem_clay' ? 0.68 : 0.92;
+    const vendorRig = buildUnitRig(vendorKind, vendorScale, 'player');
+    vendorRig.root.position.set(-0.28, 0.22, -0.45);
+    group.add(vendorRig.root);
+
+    // 7. Specialized Floating Display Relic / Wares on the Counter
+    const { display, baseY } = this.buildBoothDisplayProps(group, arch.propKind, arch.accentHex);
+
+    // 8. Ground Selection Ring in front of the booth
+    const selectRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.75, 2.15, 28),
+      new THREE.MeshBasicMaterial({
+        color: arch.accentHex,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    selectRing.rotation.x = -Math.PI / 2;
+    selectRing.position.set(0, 0.06, 0.2);
+    group.add(selectRing);
+
+    return {
+      index,
+      x,
+      z,
+      accentHex: arch.accentHex,
+      group,
+      vendorRig,
+      floatingDisplay: display,
+      floatingBaseY: baseY,
+      lanternLight,
+      selectRing,
+    };
+  }
+
+  /**
+   * Reuses the iconic 3D voxel motifs from each town's ArenaScene theme right onto every shop booth!
+   */
+  private addTownThemeBoothAccents(group: THREE.Group, ctx: ShopTownThemeConfig): void {
+    switch (ctx.theme) {
+      case 'neutral':
+        // Rustic village hay bale & wooden barrel beside stall
+        addBox(group, 0.72, 0.52, 0.58, -1.95, 0.26, 0.35, 0x8f743e);
+        addBox(group, 0.56, 0.65, 0.56, 1.92, 0.33, 0.25, PALETTE.woodMuted);
+        addBox(group, 0.6, 0.1, 0.6, 1.92, 0.52, 0.25, 0x2e2a28);
+        break;
+      case 'forest':
+        // Mossy woodland boulders & mini pine sapling flanking the canopy stall
+        addBox(group, 0.78, 0.48, 0.7, -1.98, 0.24, 0.25, 0x3b403c);
+        addBox(group, 0.72, 0.14, 0.64, -1.98, 0.5, 0.25, 0x2f5232);
+        addBox(group, 0.26, 0.9, 0.26, 1.98, 0.45, -0.35, PALETTE.woodDark);
+        addBox(group, 1.1, 0.7, 1.1, 1.98, 1.15, -0.35, 0x294c2c);
+        addBox(group, 0.72, 0.62, 0.72, 1.98, 1.72, -0.35, 0x315932);
+        break;
+      case 'temple':
+        // Temple carved runic obelisks & stacked leather spellbooks
+        addBox(group, 0.36, 1.55, 0.36, -1.92, 0.78, 0.1, 0x3b314d);
+        addBox(group, 0.4, 0.18, 0.4, -1.92, 1.62, 0.1, 0xc77dff, 0xc77dff, 1.8);
+        addBox(group, 0.36, 1.55, 0.36, 1.92, 0.78, 0.1, 0x3b314d);
+        addBox(group, 0.4, 0.18, 0.4, 1.92, 1.62, 0.1, 0x7ce8ff, 0x7ce8ff, 1.8);
+        break;
+      case 'mountain':
+        // Snow-dusted granite boulders & glowing alpine ore crystal
+        addBox(group, 0.85, 0.68, 0.75, -1.98, 0.34, 0.15, 0x4b5463);
+        addBox(group, 0.76, 0.18, 0.68, -1.98, 0.74, 0.15, 0xdbe9f6);
+        addBox(group, 0.42, 0.36, 0.36, 1.92, 0.45, 0.35, 0x8cc8f5, 0x62aee8, 1.4);
+        break;
+      case 'fire':
+        // Volcanic obsidian coal braziers with roaring ember cores
+        for (const sx of [-1.92, 1.92]) {
+          addBox(group, 0.62, 0.65, 0.62, sx, 0.33, 0.45, 0x24171a);
+          const f = addBox(group, 0.36, 0.58, 0.36, sx, 0.85, 0.45, 0xff5a18, 0xff6b24, 2.2);
+          this.campFlames.push(f);
+        }
+        break;
+      case 'ice': {
+        // Jagged glacier crystal cones flanking each stall
+        const coneGeo = new THREE.ConeGeometry(0.42, 1.75, 5);
+        const iceMat = new THREE.MeshStandardMaterial({
+          color: 0x78d8f5,
+          emissive: 0x1e5c7a,
+          emissiveIntensity: 0.75,
+          roughness: 0.2,
+          flatShading: true,
+          transparent: true,
+          opacity: 0.86,
+        });
+        for (const sx of [-1.92, 1.92]) {
+          const shard = new THREE.Mesh(coneGeo, iceMat);
+          shard.position.set(sx, 0.85, 0.25);
+          shard.rotation.z = sx < 0 ? 0.14 : -0.14;
+          group.add(shard);
+        }
+        break;
+      }
+      case 'lightning':
+        // Storm conductor Tesla coils crackling beside the stall
+        for (const sx of [-1.92, 1.92]) {
+          addBox(group, 0.32, 1.65, 0.32, sx, 0.82, 0.3, 0x2c304f);
+          addBox(group, 0.48, 0.14, 0.48, sx, 1.32, 0.3, 0x8af0ff, 0x8af0ff, 1.9);
+          addBox(group, 0.42, 0.38, 0.42, sx, 1.76, 0.3, 0xb78cff, 0xb78cff, 2.2);
+        }
+        break;
+      case 'omni':
+        // Gilded obsidian pillars with celestial gold crowns
+        for (const sx of [-1.92, 1.92]) {
+          addBox(group, 0.44, 1.8, 0.44, sx, 0.9, 0.2, 0x261d30);
+          addBox(group, 0.56, 0.24, 0.56, sx, 1.88, 0.2, 0xffe07a, 0xffd166, 2.0);
+        }
+        break;
+    }
+  }
+
+  private buildBoothDisplayProps(
+    group: THREE.Group,
+    propKind: ShopBoothPropKind,
+    accentHex: number
+  ): { display: THREE.Object3D; baseY: number } {
+    const display = new THREE.Group();
+    const baseY = 1.68;
+    display.position.set(0.55, baseY, 0.55);
+
+    if (propKind === 'ossuary') {
+      // Stacked glowing bone skulls on the counter + hovering emerald soul skull
+      addBox(group, 0.34, 0.32, 0.32, -0.82, 1.42, 0.58, PALETTE.bone);
+      addBox(group, 0.3, 0.28, 0.28, -0.45, 1.4, 0.62, PALETTE.boneDark);
+      addBox(display, 0.44, 0.42, 0.42, 0, 0, 0, PALETTE.bone);
+      addBox(display, 0.1, 0.08, 0.08, -0.1, 0.04, 0.22, accentHex, accentHex, 2.5);
+      addBox(display, 0.1, 0.08, 0.08, 0.1, 0.04, 0.22, accentHex, accentHex, 2.5);
+    } else if (propKind === 'grimoire') {
+      // Stacked leather books + hovering open glowing spellbook (Temple motif!)
+      addBox(group, 0.38, 0.14, 0.28, -0.85, 1.33, 0.52, 0x7c1f29);
+      addBox(group, 0.34, 0.12, 0.25, -0.83, 1.46, 0.52, 0x2b3f73);
+      addBox(display, 0.36, 0.06, 0.5, -0.17, 0, 0, 0x521d36);
+      addBox(display, 0.36, 0.06, 0.5, 0.17, 0, 0, 0x521d36);
+      addBox(display, 0.31, 0.07, 0.44, -0.15, 0.04, 0, 0xf2e6cc, accentHex, 0.8);
+      addBox(display, 0.31, 0.07, 0.44, 0.15, 0.04, 0, 0xf2e6cc, accentHex, 0.8);
+      display.rotation.x = 0.25;
+    } else if (propKind === 'foundry') {
+      // Iron anvil + hovering molten runestone core
+      addBox(group, 0.68, 0.38, 0.36, -0.78, 1.44, 0.55, 0x3b3f47);
+      addBox(group, 0.88, 0.14, 0.42, -0.78, 1.66, 0.55, 0x555c69);
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.MeshBasicMaterial({ color: accentHex })
+      );
+      display.add(gem);
+    } else if (propKind === 'apothecary') {
+      // Glowing crimson & emerald phylactery potion flasks
+      addBox(group, 0.24, 0.44, 0.24, -0.88, 1.46, 0.55, 0xc92a2a, 0xff4d4d, 1.4);
+      addBox(group, 0.22, 0.36, 0.22, -0.52, 1.42, 0.62, 0x38b87c, 0x62e688, 1.5);
+      addBox(display, 0.34, 0.48, 0.34, 0, 0, 0, accentHex, accentHex, 1.8);
+      addBox(display, 0.18, 0.16, 0.18, 0, 0.32, 0, 0xd4a644);
+    } else if (propKind === 'armory') {
+      // Orbiting miniature Bone Aegis shards above counter
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        addBox(
+          display,
+          0.12,
+          0.42,
+          0.1,
+          Math.cos(a) * 0.34,
+          0,
+          Math.sin(a) * 0.34,
+          PALETTE.bone,
+          accentHex,
+          1.2
+        );
+      }
+    } else {
+      // Overflowing stolen-gold chest + glowing tax ledger
+      addBox(group, 0.72, 0.42, 0.48, -0.78, 1.46, 0.55, 0x5c3a1e);
+      addBox(group, 0.6, 0.14, 0.38, -0.78, 1.7, 0.55, 0xffd166, 0xffb830, 1.6);
+      addBox(display, 0.44, 0.32, 0.34, 0, 0, 0, 0xffd166, 0xffb830, 1.9);
+    }
+
+    group.add(display);
+    return { display, baseY };
+  }
+
+  public setSelectedIndex(index: number): void {
+    if (this.booths.length === 0) return;
+    this.selectedIndex = ((index % this.booths.length) + this.booths.length) % this.booths.length;
+  }
+
+  public getSelectedBooth(): BuiltBooth | null {
+    return this.booths[this.selectedIndex] ?? null;
+  }
+
+  public getBoothPosition(index: number): { x: number; z: number; accentHex: number } | null {
+    const b = this.booths[index];
+    return b ? { x: b.x, z: b.z, accentHex: b.accentHex } : null;
+  }
+
+  public getBoothCount(): number {
+    return this.booths.length;
+  }
+
+  public pickBoothAtGround(gx: number, gz: number): number | null {
+    let bestIdx: number | null = null;
+    let bestDist = 3.2;
+    for (const b of this.booths) {
+      const d = Math.hypot(b.x - gx, b.z - gz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = b.index;
+      }
+    }
+    return bestIdx;
+  }
+
+  public update(dt: number): { camX: number; camZ: number; spotlightX: number; spotlightZ: number; spotlightHex: number } {
+    this.elapsed += dt;
+
+    // Animate booth displays, vendor idle bobs, selection rings & lantern flicker
+    for (const b of this.booths) {
+      const isSelected = b.index === this.selectedIndex;
+      b.floatingDisplay.position.y =
+        b.floatingBaseY + Math.sin(this.elapsed * 2.8 + b.index * 1.1) * (isSelected ? 0.2 : 0.11);
+      b.floatingDisplay.rotation.y = this.elapsed * (isSelected ? 2.1 : 1.0) + b.index;
+
+      // Subtle animated merchant idle
+      b.vendorRig.body.position.y = Math.sin(this.elapsed * 3.1 + b.index * 1.4) * 0.04;
+      b.vendorRig.weaponPivot.rotation.x = isSelected
+        ? -0.25 + Math.sin(this.elapsed * 5.2) * 0.14
+        : 0;
+      if (b.vendorRig.leftWing && b.vendorRig.rightWing) {
+        const flap = Math.sin(this.elapsed * (isSelected ? 6.0 : 3.2)) * 0.35;
+        b.vendorRig.leftWing.rotation.z = flap;
+        b.vendorRig.rightWing.rotation.z = -flap;
+      }
+
+      b.lanternLight.intensity =
+        (isSelected ? 24 : 11) + Math.sin(this.elapsed * 7.5 + b.index * 2.1) * 3.0;
+      const ringMat = b.selectRing.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = isSelected ? 0.78 + Math.sin(this.elapsed * 5.0) * 0.15 : 0.16;
+      const ringScale = isSelected ? 1.08 + Math.sin(this.elapsed * 4.5) * 0.05 : 0.88;
+      b.selectRing.scale.set(ringScale, ringScale, 1);
+    }
+
+    for (let i = 0; i < this.campFlames.length; i++) {
+      const fl = this.campFlames[i];
+      const sy = 0.88 + Math.sin(this.elapsed * 9.0 + i * 1.7) * 0.22;
+      fl.scale.set(1, sy, 1);
+      fl.rotation.y = this.elapsed * 1.5 + i;
+    }
+
+    this.crowd.update(dt);
+
+    // Move the player's Necromancer smoothly toward the front of the selected booth!
+    const active = this.booths[this.selectedIndex];
+    if (active) {
+      const dxC = SHOP_PLAZA_CENTER.x - active.x;
+      const dzC = SHOP_PLAZA_CENTER.z - active.z;
+      const len = Math.max(0.01, Math.hypot(dxC, dzC));
+      const destX = active.x + (dxC / len) * 3.1;
+      const destZ = active.z + (dzC / len) * 3.1;
+
+      const moveDx = destX - this.playerX;
+      const moveDz = destZ - this.playerZ;
+      const moveDist = Math.hypot(moveDx, moveDz);
+      const lerp = 1 - Math.exp(-5.8 * dt);
+      this.playerX += moveDx * lerp;
+      this.playerZ += moveDz * lerp;
+      this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
+
+      // Turn Necromancer to face the booth (or walking direction while moving)
+      const lookX = moveDist > 0.35 ? moveDx : active.x - this.playerX;
+      const lookZ = moveDist > 0.35 ? moveDz : active.z - this.playerZ;
+      const targetAngle = Math.atan2(lookX, lookZ);
+      let diff = targetAngle - this.playerFacing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerFacing += diff * Math.min(1, dt * 9);
+      this.playerRig.body.rotation.y = this.playerFacing;
+
+      // Walking stride animation while moving between booths
+      const stride = moveDist > 0.15 ? Math.sin(this.elapsed * 13) * Math.min(0.65, moveDist * 0.5) : 0;
+      this.playerRig.leftLeg.rotation.x = stride;
+      this.playerRig.rightLeg.rotation.x = -stride;
+      this.playerRig.body.position.y = Math.abs(stride) * 0.08;
+
+      return {
+        camX: active.x * 0.26 - 0.85,
+        camZ: active.z * 0.26 - 0.85,
+        spotlightX: active.x,
+        spotlightZ: active.z,
+        spotlightHex: active.accentHex,
+      };
+    }
+
+    return {
+      camX: -0.8,
+      camZ: -0.8,
+      spotlightX: 0,
+      spotlightZ: 0,
+      spotlightHex: this.townContext.lanternHex,
+    };
+  }
+
+  public dispose(): void {
+    this.scene.remove(this.root);
+  }
+}

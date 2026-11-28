@@ -2,7 +2,7 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-- Add cut scenes to all special events
+
 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
@@ -27,6 +27,34 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- make the markets more dynamic; add other NPCs, dogs, horses, carts, etc. milling about in the background
+- put the graveyard fence and gate to all the way in the background and distant in the fog
+- add more detail to the map itself. maybe a little hand drawn dragon and a wider continent. put some trees and mountains, etc. near the relative towns
+- add graveyard gates behind the tree in the talent tree menu. also put an empty shovel sitting on the ground
+- put a skeleton that looks buried in the ground in the skill tree menu, also put a buried treasure chest in the background
+- fix the map, some places overlap. make it larger and have a background of a physical map on the table, the environment should be relevant to the location's theme.
+- add structures and more neutral background NPCs, including a dog, squirrels
+- make the shop a full scene with booths for the different options. make it thematic to the town that the player is in at the time. use the existing assets for each town as much as possible.
+- dragons should fly in and have a cutscene of them landing and roasting one of the npcs
+- add an audio settings page to control volume of effects and music
+- dull the sound of the horde spells, especially the mages, theyre too loud
+- dull the sound of the horde spells, especially the mages, theyre too loud
+- work a better gamepad navigation for the talent tree
+- add a "music" section to listen to all the different boss tracks
+- change dragon choices from harvest to tame and slay to consume
+- add a teleportation animation to each town that shows you and the horde teleporting to the next town
+- the squirrel event should be harder, more squirrels, a squirrel king that can summon new squirrels as long as they are alive
+- show full talent tree that can be scrolled through. draw the full tree for the player. shape it like a tree, make the roots the horde talents, the branches as the elemental/curse talents, the trunk as the ultimate talents.
+- add rival necro as enemy and special boss event, they should have a horde of their own and can cast tier 2 or below spells.
+- add imps in the forest, chicken in town, wolves in the forest
+- add flying enemies, such as bats and flying demons, that spawn off screen and fly towards the player, bats in arcane temples, flying demons in the mountains
+- make environmental hazards stronger and larger but more rare
+- allow skeleton warriors to charge at the player from a distance and move
+- allow skeleton mages to throw fireballs from a distance and move
+- allow skeleton archers to shoot from a distance and move
+- allow enemy mages to teleport
+- make enemies spawn off screen and run into the circle
+- make cutscenes last a little longer, not enough time to read the dialogue
 - Add cut scenes to all special events
 - parallelize new ideas for faster agent execution (Types Freeze + disjoint seam architecture + parallel workers)
 - shorten build and verification times (<30s budget via parallel scripts/verify.mjs, incremental tsc & Three.js vendor chunking — ~1.4s total)

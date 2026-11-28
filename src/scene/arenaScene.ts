@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildEnvironmentProps, PALETTE } from '../art/voxelBuilder';
+import { AmbientNpcSystem } from './ambientNpcs';
 import type { SpecialEventId, TownTheme } from '../types';
 
 export type ArenaTheme = 'default' | TownTheme;
@@ -127,6 +128,8 @@ export class ArenaScene {
   public debugEnabled = false;
 
   private readonly braziers: THREE.PointLight[];
+  private readonly windmillRotors: THREE.Object3D[];
+  private readonly ambientNpcs: AmbientNpcSystem;
   private elapsed = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -229,6 +232,11 @@ export class ArenaScene {
     const env = buildEnvironmentProps(this.arenaRadius);
     this.scene.add(env.group);
     this.braziers = env.braziers;
+    this.windmillRotors = env.rotors;
+
+    this.ambientNpcs = new AmbientNpcSystem(this.arenaRadius);
+    this.ambientNpcs.rebuildForTheme('default');
+    this.scene.add(this.ambientNpcs.group);
 
     this.scene.add(this.themeGroup);
 
@@ -708,6 +716,9 @@ export class ArenaScene {
     if (specialEvent) {
       this.buildSpecialEventScenery(specialEvent);
     }
+
+    // Refresh neutral background NPCs & wildlife (dogs, squirrels, villagers, chickens, cats, crows)
+    this.ambientNpcs.rebuildForTheme(theme);
   }
 
   /**
@@ -870,6 +881,49 @@ export class ArenaScene {
         this.themeGroup.add(tree);
       }
       this.buildAmbientParticles('firefly', 46);
+    } else if (event === 'rival_necromancer') {
+      // Cursed Rival Necromancer Bone Rift: towering obsidian-bone portal & crimson soul braziers!
+      const gateAngle = -Math.PI * 0.68;
+      const gateDist = this.arenaRadius + 4.2;
+      const gate = new THREE.Group();
+      gate.position.set(Math.cos(gateAngle) * gateDist, 0, Math.sin(gateAngle) * gateDist);
+      gate.lookAt(0, 0, 0);
+
+      addThemeBox(gate, 8.2, 1.0, 4.2, 0, 0.5, 0, 0x1b121c);
+      addThemeBox(gate, 1.5, 8.8, 1.6, -3.1, 4.9, 0, 0x261829);
+      addThemeBox(gate, 1.5, 8.8, 1.6, 3.1, 4.9, 0, 0x261829);
+      addThemeBox(gate, 8.4, 1.4, 2.0, 0, 9.6, 0, 0x361c2e);
+      // Giant bone skull keystone & swirling crimson rift core
+      addThemeBox(gate, 2.2, 2.0, 1.8, 0, 10.6, 0.4, PALETTE.bone);
+      addThemeBox(gate, 0.45, 0.35, 0.3, -0.5, 10.7, 1.35, 0xff3864, 0xff3864, 2.5);
+      addThemeBox(gate, 0.45, 0.35, 0.3, 0.5, 10.7, 1.35, 0xff3864, 0xff3864, 2.5);
+
+      const riftCore = new THREE.Group();
+      riftCore.position.set(0, 5.2, 0);
+      addThemeBox(riftCore, 3.6, 6.4, 0.35, 0, 0, 0, 0x4d0e22, 0xff3864, 1.6);
+      addThemeBox(riftCore, 1.8, 3.4, 0.5, 0, 0, 0, 0xc864ff, 0xc864ff, 2.2);
+      gate.add(riftCore);
+      this.floatingCrystals.push({ mesh: riftCore, baseY: 5.2, phase: 0.7 });
+
+      const gateLight = new THREE.PointLight(0xff3864, 28, 36, 1.4);
+      gateLight.position.set(0, 5.5, 1.8);
+      gate.add(gateLight);
+      this.fireLights.push(gateLight);
+      this.themeGroup.add(gate);
+
+      // Ring of 6 crimson bone-spire obelisks around the perimeter
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        const r = this.arenaRadius + 2.8;
+        const spire = new THREE.Group();
+        spire.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        spire.lookAt(0, 0, 0);
+        addThemeBox(spire, 1.5, 0.8, 1.5, 0, 0.4, 0, 0x1e1320);
+        addThemeBox(spire, 0.9, 4.6, 0.9, 0, 2.9, 0, PALETTE.boneDark);
+        addThemeBox(spire, 0.7, 0.9, 0.7, 0, 5.6, 0, 0xff3864, 0xff3864, 2.3);
+        this.themeGroup.add(spire);
+      }
+      this.buildAmbientParticles('arcane', 44);
     }
   }
 
@@ -1497,6 +1551,11 @@ export class ArenaScene {
     for (let i = 0; i < this.braziers.length; i++) {
       this.braziers[i].intensity = 15 + Math.sin(this.elapsed * 7.3 + i * 2.1) * 2.8;
     }
+
+    for (let i = 0; i < this.windmillRotors.length; i++) {
+      this.windmillRotors[i].rotation.z -= dt * (0.68 + (i % 2) * 0.14);
+    }
+    this.ambientNpcs.update(dt);
 
     if (this.firePillars.length > 0) {
       for (let i = 0; i < this.firePillars.length; i++) {

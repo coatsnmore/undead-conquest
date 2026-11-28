@@ -3,27 +3,44 @@ import { buildCorpseMesh, buildUnitRig, PALETTE } from '../art/voxelBuilder';
 import { InputManager } from '../core/input';
 import { telemetry } from '../core/telemetry';
 import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
+import { ShopScene3D } from '../scene/shopScene3d';
+import { resolveShopTownContext, type ShopTownThemeConfig } from '../scene/shopSceneLayout';
+import type { ShopItem } from '../campaign/mapGen';
 import { sound } from './audio';
 import { HazardSystem } from './hazards';
 import {
+  computeDragonArrivalPhase,
+  computeOffscreenSpawnRadius,
+  computeTownTeleportPhase,
   computeUnitScaling,
+  DRAGON_ARRIVAL_TOTAL_SEC,
   getBossDialogue,
   getRoyalGoldAlert,
+  isDragonBossKind,
   isValidCombatTarget,
   pickNextSkeletonKind,
+  TOWN_TELEPORT_ARRIVE_SEC,
+  TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
 } from './hordeRules';
 import { SpatialHashGrid } from './spatialHash';
 import {
+  computeSquirrelEventWaveCount,
   getSpecialEventCutscene,
+  pickRivalNecroSpell,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
 } from './specialEvents';
 import { VfxSystem } from './vfx';
-import { computeCampaignWaveCounts, computeSkirmishWaveCounts } from './waves';
+import {
+  computeCampaignWaveCounts,
+  computeSkirmishWaveCounts,
+  computeThemedWaveExtras,
+} from './waves';
 import {
   getSpellDisplayDamage,
   getSpellTierSpec,
+  isFlyingKind,
   isSkeletonKind,
   SPELL_DEFS,
   SPELL_ORDER,
@@ -58,6 +75,7 @@ interface Projectile {
   homingRange: number;
   preferredTargetId: number | null;
   splashRadius?: number;
+  fromPlayer?: boolean;
   hitIds: Set<number>;
   mesh: THREE.Mesh;
 }
@@ -137,8 +155,14 @@ export class GameEngine {
   private recallTimer = 0;
   private stance: HordeStance = 'aggressive';
 
-  // Cutscene state (Boss Intro, King-Slay Flame Ascension & Special Event Intros)
-  private cutsceneMode: 'none' | 'boss_intro' | 'ascension' | 'special_event' = 'none';
+  // Cutscene state (Boss Intro, Dragon Fly-In/Roast, King-Slay Flame Ascension, Special Event Intros & Town Teleport)
+  private cutsceneMode:
+    | 'none'
+    | 'boss_intro'
+    | 'ascension'
+    | 'special_event'
+    | 'town_teleport'
+    | 'dragon_arrival' = 'none';
   private cutsceneTimer = 0;
   private cutsceneDuration = 3.5;
   private cutsceneBanner: CutsceneBannerState = {
@@ -155,6 +179,19 @@ export class GameEngine {
   private cutsceneVfxTimer = 0;
   private ascensionFlameTimer = 0;
   private pendingVictoryNode: CampaignNode | null = null;
+  private pendingTeleportState: CampaignState | null = null;
+  private pendingTeleportNode: CampaignNode | null = null;
+  private townTeleportHasDeparture = false;
+  private townTeleportSwapped = false;
+  private dragonCutsceneUnit: Unit | null = null;
+  private dragonCutsceneVictim: Unit | null = null;
+  private dragonCutsceneElement: DragonElement = 'fire';
+  private dragonCutsceneStartPos = { x: 0, z: 0 };
+  private dragonCutsceneLandPos = { x: 0, z: 0 };
+  private dragonCutsceneVictimPos = { x: 0, z: 0 };
+  private dragonCutsceneLanded = false;
+  private dragonCutsceneRoastStarted = false;
+  private dragonCutsceneVictimRoasted = false;
 
   // Wave & battle flow
   private battleElapsed = 0;
@@ -196,12 +233,13 @@ export class GameEngine {
   private debugLines: THREE.LineSegments | null = null;
   private debugCellsGroup = new THREE.Group();
 
-  // Title screen 3D fire showcase
+  // Title screen 3D fire showcase & live 3D town-themed shop diorama
   private titleFireActive = false;
   private titleFireGroup = new THREE.Group();
   private titleFireLight: THREE.PointLight | null = null;
   private titleEmberTimer = 0;
   private omniCycleIdx = 0;
+  private shopScene: ShopScene3D | null = null;
 
   // Cached input state
   private lastGamepadConnected = false;
@@ -291,6 +329,44 @@ export class GameEngine {
       this.player.rig.root.position.y = 0;
     }
 
+    if (prevMode === 'dragon_arrival') {
+      const dragon = this.dragonCutsceneUnit;
+      if (dragon && !dragon.dead) {
+        dragon.x = this.dragonCutsceneLandPos.x;
+        dragon.z = this.dragonCutsceneLandPos.z;
+        dragon.enteringArena = false;
+        dragon.rig.root.position.set(dragon.x, 0, dragon.z);
+        dragon.rig.body.rotation.x = 0;
+        dragon.rig.weaponPivot.rotation.x = 0;
+        if (dragon.rig.leftWing && dragon.rig.rightWing) {
+          dragon.rig.leftWing.rotation.z = 0;
+          dragon.rig.rightWing.rotation.z = 0;
+        }
+      }
+      const victim = this.dragonCutsceneVictim;
+      if (victim && !victim.dead && !this.dragonCutsceneVictimRoasted) {
+        this.dragonCutsceneVictimRoasted = true;
+        victim.rig.root.visible = false;
+        this.killUnit(victim);
+      }
+      this.dragonCutsceneUnit = null;
+      this.dragonCutsceneVictim = null;
+      this.dragonCutsceneLanded = false;
+      this.dragonCutsceneRoastStarted = false;
+      this.dragonCutsceneVictimRoasted = false;
+    }
+
+    if (prevMode === 'town_teleport') {
+      // Ensure target town is loaded if the player skipped during the departure phase
+      if (!this.townTeleportSwapped && this.pendingTeleportState) {
+        this.startBattle(this.pendingTeleportState, this.pendingTeleportNode);
+        this.townTeleportSwapped = true;
+      }
+      this.pendingTeleportState = null;
+      this.pendingTeleportNode = null;
+      this.restoreAllUnitRigTransforms();
+    }
+
     if (prevMode === 'ascension') {
       const node = this.pendingVictoryNode;
       this.pendingVictoryNode = null;
@@ -300,6 +376,145 @@ export class GameEngine {
       sound.playVictory();
       this.callbacks.onNodeVictory(node);
     }
+  }
+
+  private restoreAllUnitRigTransforms(): void {
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead) continue;
+      const baseScale = UNIT_STATS[u.kind].scale;
+      u.rig.root.scale.set(baseScale, baseScale, baseScale);
+      u.rig.root.position.set(u.x, u.dropHeight ?? 0, u.z);
+      u.rig.weaponPivot.rotation.x = 0;
+    }
+  }
+
+  /**
+   * Plays a dramatic 2-phase Town-to-Town Teleportation Animation showing the Necromancer
+   * and their entire undead horde warping out of the previous arena and materializing in the next town!
+   */
+  public teleportToBattle(state: CampaignState, node: CampaignNode | null): void {
+    if (!node) {
+      this.startBattle(state, null);
+      return;
+    }
+
+    const hasDeparture = Boolean(this.player && !this.player.dead);
+    this.input.resetAll();
+    this.running = true;
+    this.paused = false;
+    this.battleEnded = false;
+    this.pendingTeleportState = state;
+    this.pendingTeleportNode = node;
+    this.townTeleportHasDeparture = hasDeparture;
+    this.townTeleportSwapped = false;
+
+    const totalDur = (hasDeparture ? TOWN_TELEPORT_DEPART_SEC : 0) + TOWN_TELEPORT_ARRIVE_SEC;
+    if (!hasDeparture) {
+      this.startBattle(state, node);
+      this.townTeleportSwapped = true;
+      this.hideHordeForArrivalBeam();
+    }
+
+    this.cutsceneMode = 'town_teleport';
+    this.cutsceneDuration = totalDur;
+    this.cutsceneTimer = totalDur;
+    this.cutsceneVfxTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'town_teleport',
+      speaker: node.name,
+      role: `🌀 Horde Teleportation · Realm ${state.realmLevel}`,
+      quote: hasDeparture
+        ? `"A necrotic rift opens beneath your legion — teleporting your Necromancer and undead horde to ${node.name}!"`
+        : `"Emerald lightning splits the sky as your Necromancer and undead horde materialize in ${node.name}!"`,
+      accentColor: '#b994ff',
+    };
+
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    this.arena.setTargetZoom(16.5);
+    this.arena.setSpotlight(true, px, pz, 0x9b5de5);
+    this.spawnRingVfx(px, pz, 6.2, 0x9b5de5, 0.9);
+    this.spawnRingVfx(px, pz, 4.2, PALETTE.necroGlow, 0.75);
+    sound.playTownTeleport();
+  }
+
+  private hideHordeForArrivalBeam(): void {
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead || u.faction !== 'player') continue;
+      const baseScale = UNIT_STATS[u.kind].scale;
+      u.rig.root.scale.set(baseScale * 0.12, baseScale * 2.4, baseScale * 0.12);
+      u.rig.root.position.set(u.x, 2.8, u.z);
+    }
+  }
+
+  /**
+   * Launches the full 3D town-themed Dark Market Bazaar scene inside the live ArenaScene,
+   * reusing the current town's existing environment, weather & voxel character assets.
+   */
+  public enterShopScene(state: CampaignState, items: ShopItem[], initialIndex = 0): ShopTownThemeConfig {
+    this.clearArena();
+    const ctx = resolveShopTownContext(state);
+    this.arena.setEnvironmentTheme(ctx.theme, ctx.isCastle);
+    this.arena.reticleGroup.visible = false;
+    this.shopScene = new ShopScene3D(this.arena.scene, ctx, state, items, initialIndex);
+    this.running = true;
+    this.paused = true;
+    this.arena.setTargetZoom(18.2);
+    sound.setMusicTheme(ctx.theme);
+    sound.setMusicMood('title');
+    return ctx;
+  }
+
+  public isShopSceneActive(): boolean {
+    return this.shopScene !== null;
+  }
+
+  public selectShopBooth(index: number): void {
+    this.shopScene?.setSelectedIndex(index);
+  }
+
+  public pickShopBoothAtScreen(clientX: number, clientY: number): number | null {
+    if (!this.shopScene) return null;
+    const ground = this.arena.screenToGround(clientX, clientY);
+    return this.shopScene.pickBoothAtGround(ground.x, ground.z);
+  }
+
+  public celebrateShopPurchase(index: number): void {
+    if (!this.shopScene) return;
+    const pos = this.shopScene.getBoothPosition(index);
+    if (!pos) return;
+    this.arena.addShake(0.28);
+    this.spawnRingVfx(pos.x, pos.z, 3.8, 0xffd166, 0.7);
+    this.spawnRingVfx(pos.x, pos.z, 2.8, pos.accentHex, 0.55);
+    this.spawnBurstParticles(pos.x, 1.8, pos.z, 0xffd166, 18, 5.8);
+    this.spawnBurstParticles(pos.x, 1.5, pos.z, pos.accentHex, 12, 4.6);
+    this.spawnFloatText(pos.x, 3.4, pos.z, 'PURCHASED!', '#ffe07a');
+  }
+
+  public getShopBoothScreenAnchors(): Array<{ index: number; sx: number; sy: number }> {
+    if (!this.shopScene) return [];
+    const out: Array<{ index: number; sx: number; sy: number }> = [];
+    const count = this.shopScene.getBoothCount();
+    for (let i = 0; i < count; i++) {
+      const pos = this.shopScene.getBoothPosition(i);
+      if (!pos) continue;
+      const { sx, sy } = this.arena.worldToScreen(pos.x, 3.55, pos.z);
+      out.push({ index: i, sx, sy });
+    }
+    return out;
+  }
+
+  public exitShopScene(): void {
+    if (this.shopScene) {
+      this.shopScene.dispose();
+      this.shopScene = null;
+    }
+    this.arena.reticleGroup.visible = true;
+    this.arena.setSpotlight(false);
+    this.arena.setTargetZoom(25.5);
+    sound.setMusicTheme('default');
   }
 
   /**
@@ -514,7 +729,7 @@ export class GameEngine {
 
     if (state.mode === 'skirmish') {
       this.totalWaves = 999;
-      this.spawnDefenderRing(18, 4, 3, 5, 13.5);
+      this.spawnDefenderRing(18, 4, 3, 5, this.arena.arenaRadius + 3.5);
       this.callbacks.onBanner('MILESTONE 1 SKIRMISH — 20 SKELETONS VS 30 DEFENDERS');
     } else if (node) {
       this.totalWaves =
@@ -582,18 +797,28 @@ export class GameEngine {
     this.titleFireLight = null;
     this.titleFireActive = false;
 
+    if (this.shopScene) {
+      this.shopScene.dispose();
+      this.shopScene = null;
+    }
+    this.arena.reticleGroup.visible = true;
     this.arena.shieldGroup.visible = false;
     this.arena.setSpotlight(false);
     this.arena.setTargetZoom(25.5);
     this.cutsceneMode = 'none';
     this.cutsceneEventId = null;
     this.cutsceneFocusUnit = null;
+    this.dragonCutsceneUnit = null;
+    this.dragonCutsceneVictim = null;
+    this.dragonCutsceneLanded = false;
+    this.dragonCutsceneRoastStarted = false;
+    this.dragonCutsceneVictimRoasted = false;
     this.grid.clear();
   }
 
   private spawnUnit(kind: UnitKind, faction: Faction, x: number, z: number): Unit {
     const base = UNIT_STATS[kind];
-    const rig = buildUnitRig(kind, base.scale);
+    const rig = buildUnitRig(kind, base.scale, faction);
     rig.root.position.set(x, 0, z);
     this.arena.scene.add(rig.root);
 
@@ -605,6 +830,10 @@ export class GameEngine {
       royalGold: this.campaignState?.royalGold ?? 0,
       isCampaign: this.campaignState?.mode === 'campaign',
     });
+
+    const flying = isFlyingKind(kind);
+    const spawnedOutside =
+      faction !== 'player' && Math.hypot(x, z) > this.arena.arenaRadius - base.radius - 0.5;
 
     const unit: Unit = {
       id: this.nextId++,
@@ -635,6 +864,16 @@ export class GameEngine {
       stunTimer: 0,
       betrayedTimer: 0,
       specialTimer: 2.5 + Math.random() * 2,
+      enteringArena: spawnedOutside,
+      isFlying: flying,
+      flyHeight: flying ? (kind === 'flying_demon' ? 2.15 : 1.65) : undefined,
+      teleportCooldown: 3.2 + Math.random() * 2.5,
+      chargeCooldown: 1.8 + Math.random() * 2.4,
+      chargeTimer: 0,
+      strafeDir: Math.random() < 0.5 ? 1 : -1,
+      strafeTimer: 1.6 + Math.random() * 1.8,
+      rivalSummonTimer: 4.5,
+      squirrelSummonTimer: 5.5,
       dead: false,
       rig,
     };
@@ -644,12 +883,69 @@ export class GameEngine {
     return unit;
   }
 
+  private spawnCanopySquirrels(count: number, focusX?: number, focusZ?: number): Unit | null {
+    const baseA = Math.random() * Math.PI * 2;
+    let lead: Unit | null = null;
+    for (let s = 0; s < count; s++) {
+      let sx: number;
+      let sz: number;
+      if (focusX !== undefined && focusZ !== undefined) {
+        const a = baseA + (s / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+        const r = 3.5 + Math.random() * 5.0;
+        sx = focusX + Math.cos(a) * r;
+        sz = focusZ + Math.sin(a) * r;
+        const limit = this.arena.arenaRadius - 2.0;
+        const d = Math.hypot(sx, sz);
+        if (d > limit) {
+          sx = (sx / d) * limit;
+          sz = (sz / d) * limit;
+        }
+      } else {
+        const a = baseA + (s / Math.max(1, count)) * Math.PI * 1.8 + (Math.random() - 0.5) * 0.35;
+        const r = 22 + Math.random() * 7.5;
+        sx = Math.cos(a) * r;
+        sz = Math.sin(a) * r;
+      }
+      const sq = this.spawnUnit('squirrel', 'enemy', sx, sz);
+      sq.dropHeight = 7.5 + Math.random() * 4.0;
+      sq.dropVy = -2.4;
+      if (!lead) lead = sq;
+      this.spawnBurstParticles(sx, 6.5, sz, 0x4ca64c, 5, 3.8);
+    }
+    return lead;
+  }
+
+  private spawnRivalHorde(centerX: number, centerZ: number, count: number): void {
+    const kinds: UnitKind[] = [
+      'skeleton',
+      'skeleton',
+      'skeleton_archer',
+      'skeleton_mage',
+      'skeleton',
+      'skeleton_archer',
+      'skeleton_mage',
+      'skeleton_brute',
+    ];
+    for (let i = 0; i < count; i++) {
+      const a = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.35;
+      const dist = 2.0 + (i % 3) * 1.1;
+      const sx = centerX + Math.cos(a) * dist;
+      const sz = centerZ + Math.sin(a) * dist;
+      const kind = kinds[i % kinds.length];
+      const minion = this.spawnUnit(kind, 'enemy', sx, sz);
+      minion.isRivalMinion = true;
+      // Rival skeletons spawn off-screen with their master or right inside the ring when summoned
+      minion.enteringArena = Math.hypot(sx, sz) > this.arena.arenaRadius - minion.radius - 0.5;
+      this.spawnRingVfx(sx, sz, 1.35, 0xff3864, 0.4);
+    }
+  }
+
   private spawnDefenderRing(
     militia: number,
     knights: number,
     clerics: number,
     mages: number,
-    radius = 24,
+    radius = this.arena.arenaRadius + 6.0,
     archers = 0,
     crossbowmen = 0,
     giants = 0
@@ -665,15 +961,16 @@ export class GameEngine {
 
     const total = list.length;
     const baseAngle = Math.random() * Math.PI * 2;
+    const offscreenBase = Math.max(radius, computeOffscreenSpawnRadius(this.arena.arenaRadius, 0));
 
     for (let i = 0; i < total; i++) {
       const kind = list[i];
       const a = baseAngle + (i / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
-      // Place ranged defenders behind frontline melee & giants
+      // Place ranged defenders slightly behind frontline melee & giants as they charge in from off-screen
       const isRanged =
         kind === 'mage' || kind === 'cleric' || kind === 'archer' || kind === 'crossbowman';
-      const extraR = isRanged ? 2.6 : kind === 'knight' || kind === 'giant' ? -0.7 : 0.4;
-      const r = Math.min(this.arena.arenaRadius - 1.8, radius + extraR);
+      const extraR = isRanged ? 2.8 : kind === 'knight' || kind === 'giant' ? 0.2 : 1.0;
+      const r = offscreenBase + extraR + Math.random() * 2.4;
       this.spawnUnit(kind, 'enemy', Math.cos(a) * r, Math.sin(a) * r);
     }
   }
@@ -694,16 +991,60 @@ export class GameEngine {
       counts.knights,
       counts.clerics,
       counts.mages,
-      24.5,
+      computeOffscreenSpawnRadius(this.arena.arenaRadius, 0),
       counts.archers,
       counts.crossbowmen,
       counts.giants
     );
+
+    // Theme-specific creatures & off-screen flying enemies (Bats in Temples, Flying Demons in Mountains,
+    // Imps & Wolves in Forests, Chickens in Neutral Towns, and elite Rival Necromancer acolytes!)
+    const extras = computeThemedWaveExtras({
+      theme: this.activeNode.townTheme,
+      tier: this.activeNode.tier,
+      waveIndex: this.waveIndex,
+      realmLevel: this.campaignState?.realmLevel ?? 1,
+      difficulty: this.campaignState?.difficulty ?? 'standard',
+      isRivalEvent: this.activeNode.specialEvent === 'rival_necromancer',
+    });
+
+    const spawnOffscreenPack = (kind: UnitKind, qty: number, isFlying = false): void => {
+      if (qty <= 0) return;
+      const packAngle = Math.random() * Math.PI * 2;
+      for (let i = 0; i < qty; i++) {
+        const a = packAngle + (i - (qty - 1) / 2) * 0.22 + (Math.random() - 0.5) * 0.14;
+        const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, Math.random() * 4.0, isFlying);
+        this.spawnUnit(kind, 'enemy', Math.cos(a) * r, Math.sin(a) * r);
+      }
+    };
+
+    spawnOffscreenPack('bat', extras.bats, true);
+    spawnOffscreenPack('flying_demon', extras.flyingDemons, true);
+    spawnOffscreenPack('imp', extras.imps, false);
+    spawnOffscreenPack('wolf', extras.wolves, false);
+    spawnOffscreenPack('chicken', extras.chickens, false);
+
+    if (extras.rivalAcolytes > 0) {
+      const a = Math.random() * Math.PI * 2;
+      const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 2.0);
+      const rx = Math.cos(a) * r;
+      const rz = Math.sin(a) * r;
+      const rival = this.spawnUnit('rival_necromancer', 'enemy', rx, rz);
+      rival.bossName = 'Rival Bone Acolyte';
+      rival.hp = Math.round(rival.maxHp * 0.58);
+      rival.maxHp = rival.hp;
+      rival.rivalMaxSpellTier = 1;
+      this.spawnRivalHorde(rx, rz, 4);
+      sound.playRivalNecroArrival();
+      this.callbacks.onBanner('💀 A RIVAL NECROMANCER MARCHES IN WITH THEIR HORDE!');
+    }
+
     telemetry.log('wave_spawn', {
       waveIndex: this.waveIndex,
       totalWaves: this.totalWaves,
       royalGold: Math.round(rg),
       counts,
+      extras,
     });
     this.callbacks.onBanner(
       rg >= 75
@@ -714,10 +1055,173 @@ export class GameEngine {
     );
   }
 
+  /**
+   * Selects a living town NPC inside the arena (or spawns a doomed town guard if none
+   * are currently inside the circle) so an arriving Dragon always has a visible victim
+   * to swoop down on and roast during its arrival cutscene!
+   */
+  private selectOrSpawnDragonVictim(): Unit {
+    const preferredOrder: Partial<Record<UnitKind, number>> = {
+      militia: 0,
+      chicken: 1,
+      archer: 2,
+      crossbowman: 3,
+      knight: 4,
+      mage: 5,
+    };
+    const maxDist = this.arena.arenaRadius * 0.86;
+    let best: Unit | null = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (
+        u.dead ||
+        u.faction !== 'enemy' ||
+        u.isBoss ||
+        u.isFlying ||
+        u.enteringArena ||
+        isDragonBossKind(u.kind)
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(u.x, u.z);
+      if (dist > maxDist) continue;
+      const prio = preferredOrder[u.kind] ?? 6;
+      const score = prio * 10 + dist;
+      if (score < bestScore) {
+        bestScore = score;
+        best = u;
+      }
+    }
+
+    if (best) return best;
+
+    // No NPC currently inside the arena — spawn a doomed town defender inside the circle
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    const awayAngle = Math.hypot(px, pz) > 1 ? Math.atan2(-pz, -px) : Math.random() * Math.PI * 2;
+    const jitter = (Math.random() - 0.5) * 0.9;
+    const r = Math.min(this.arena.arenaRadius * 0.45, 7.2);
+    const vx = Math.cos(awayAngle + jitter) * r;
+    const vz = Math.sin(awayAngle + jitter) * r;
+    const victimKind: UnitKind = Math.random() < 0.55 ? 'militia' : 'knight';
+    const victim = this.spawnUnit(victimKind, 'enemy', vx, vz);
+    victim.enteringArena = false;
+    victim.rig.root.position.set(vx, 0, vz);
+    return victim;
+  }
+
+  /**
+   * Dramatic 4-phase Dragon arrival cutscene:
+   * 1) Dragon swoops in from high off-screen, 2) slams down in a seismic landing,
+   * 3) blasts an elemental breath stream roasting a panicked NPC victim to ash,
+   * 4) rears up and roars toward the Necromancer before battle resumes.
+   */
+  private startDragonArrivalCutscene(dragon: Unit, isRogue: boolean): void {
+    const element: DragonElement =
+      dragon.kind === 'dragon_ice'
+        ? 'ice'
+        : dragon.kind === 'dragon_lightning'
+          ? 'lightning'
+          : 'fire';
+    const victim = this.selectOrSpawnDragonVictim();
+
+    // Place landing zone ~4.8 units from the doomed NPC, clamped safely inside the arena
+    let dirX = victim.x;
+    let dirZ = victim.z;
+    let dirLen = Math.hypot(dirX, dirZ);
+    if (dirLen < 0.5) {
+      const a = Math.random() * Math.PI * 2;
+      dirX = Math.cos(a);
+      dirZ = Math.sin(a);
+      dirLen = 1;
+    }
+    const nx = dirX / dirLen;
+    const nz = dirZ / dirLen;
+    const roastGap = 4.9;
+    let landX = victim.x + nx * roastGap;
+    let landZ = victim.z + nz * roastGap;
+    const maxLandR = Math.max(4, this.arena.arenaRadius - 3.6);
+    const landR = Math.hypot(landX, landZ);
+    if (landR > maxLandR) {
+      // Approach from opposite side toward center if victim is near the rim
+      landX = victim.x - nx * roastGap;
+      landZ = victim.z - nz * roastGap;
+    }
+
+    // Start dragon high off-screen along the approach vector
+    const approachX = landX - victim.x;
+    const approachZ = landZ - victim.z;
+    const approachLen = Math.max(0.01, Math.hypot(approachX, approachZ));
+    const ax = approachX / approachLen;
+    const az = approachZ / approachLen;
+    const startX = landX + ax * 21;
+    const startZ = landZ + az * 21;
+
+    dragon.x = startX;
+    dragon.z = startZ;
+    dragon.enteringArena = false;
+    dragon.facing = Math.atan2(landX - startX, landZ - startZ);
+    dragon.rig.root.position.set(startX, 14.5, startZ);
+    dragon.rig.body.rotation.y = dragon.facing;
+
+    this.dragonCutsceneUnit = dragon;
+    this.dragonCutsceneVictim = victim;
+    this.dragonCutsceneElement = element;
+    this.dragonCutsceneStartPos = { x: startX, z: startZ };
+    this.dragonCutsceneLandPos = { x: landX, z: landZ };
+    this.dragonCutsceneVictimPos = { x: victim.x, z: victim.z };
+    this.dragonCutsceneLanded = false;
+    this.dragonCutsceneRoastStarted = false;
+    this.dragonCutsceneVictimRoasted = false;
+
+    this.cutsceneMode = 'dragon_arrival';
+    this.cutsceneEventId = isRogue ? 'dragon_intrusion' : null;
+    this.cutsceneFocusUnit = dragon;
+    this.cutsceneFocusPos = { x: landX, z: landZ };
+    this.cutsceneDuration = DRAGON_ARRIVAL_TOTAL_SEC;
+    this.cutsceneTimer = DRAGON_ARRIVAL_TOTAL_SEC;
+    this.cutsceneVfxTimer = 0;
+
+    if (isRogue) {
+      const info = getSpecialEventCutscene('dragon_intrusion', {
+        dragonElement: element,
+        bossName: dragon.bossName,
+      });
+      this.cutsceneSpotlightHex = info.spotlightHex;
+      this.cutsceneBanner = {
+        mode: 'special_event',
+        speaker: info.speaker,
+        role: info.role,
+        quote: info.quote,
+        accentColor: info.accentColor,
+      };
+    } else {
+      const info = getBossDialogue(dragon.kind, dragon.bossName ?? 'Ancient Dragon');
+      this.cutsceneSpotlightHex = info.colorHex;
+      this.cutsceneBanner = {
+        mode: 'boss_intro',
+        speaker: dragon.bossName ?? 'Ancient Dragon',
+        role: info.role,
+        quote: info.quote,
+        accentColor: info.colorCss,
+      };
+      sound.setMusicMood('boss');
+    }
+
+    this.input.resetAll();
+    this.arena.setTargetZoom(16.2);
+    this.arena.setSpotlight(true, landX, landZ, this.cutsceneSpotlightHex);
+    this.spawnRingVfx(landX, landZ, 4.4, this.cutsceneSpotlightHex, 1.4);
+    this.spawnFloatText(victim.x, 2.3, victim.z, 'DRAGON!!', '#ffe07a');
+    sound.playDragonIntrusion();
+  }
+
   private startBossIntroCutscene(boss: Unit): void {
     const info = getBossDialogue(boss.kind, boss.bossName ?? 'Champion');
     this.cutsceneMode = 'boss_intro';
-    this.cutsceneDuration = 3.8;
+    this.cutsceneDuration = 5.8;
     this.cutsceneTimer = this.cutsceneDuration;
     this.cutsceneBanner = {
       mode: 'boss_intro',
@@ -762,7 +1266,7 @@ export class GameEngine {
 
   private startAscensionCutscene(node: CampaignNode | null): void {
     this.cutsceneMode = 'ascension';
-    this.cutsceneDuration = 3.4;
+    this.cutsceneDuration = 5.2;
     this.cutsceneTimer = this.cutsceneDuration;
     this.ascensionFlameTimer = 0;
     this.pendingVictoryNode = node;
@@ -812,14 +1316,23 @@ export class GameEngine {
             : 'dragon_fire';
     } else if (this.activeNode.specialEvent === 'arcane_uprising') {
       bossKind = 'arcane_archmage';
+    } else if (this.activeNode.specialEvent === 'rival_necromancer') {
+      bossKind = 'rival_necromancer';
+    } else if (this.activeNode.specialEvent === 'forest_squirrels') {
+      bossKind = 'squirrel_king';
     }
 
     const angle = Math.random() * Math.PI * 2;
-    const r = 21;
+    const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5);
+    const bx = Math.cos(angle) * r;
+    const bz = Math.sin(angle) * r;
 
-    const boss = this.spawnUnit(bossKind, 'enemy', Math.cos(angle) * r, Math.sin(angle) * r);
+    const boss = this.spawnUnit(bossKind, 'enemy', bx, bz);
     boss.isBoss = true;
     boss.bossName = this.activeNode.bossName;
+    if (bossKind === 'rival_necromancer') {
+      boss.rivalMaxSpellTier = 2;
+    }
     this.activeBoss = boss;
     this.bossSpawnedAtSec = this.battleElapsed;
     telemetry.log('boss_spawn', {
@@ -829,20 +1342,58 @@ export class GameEngine {
       realmLevel: this.campaignState.realmLevel,
     });
 
+    if (bossKind === 'rival_necromancer') {
+      // Rival Necromancer arrives commanding their own crimson skeleton horde!
+      this.spawnRivalHorde(bx, bz, 8);
+      sound.playRivalNecroArrival();
+      this.arena.addShake(0.55);
+      sound.setMusicMood('boss');
+      this.startSpecialEventCutscene('rival_necromancer', boss, bx, bz, {
+        bossName: boss.bossName,
+      });
+      telemetry.log('special_event_trigger', {
+        event: 'rival_necromancer',
+        nodeId: this.activeNode.id,
+        bossName: boss.bossName,
+      });
+      return;
+    }
+
+    if (bossKind === 'squirrel_king') {
+      // Squirrel King leaps down flanked by a royal guard of frenzied canopy squirrels!
+      const royalGuard = computeSquirrelEventWaveCount(
+        this.campaignState.realmLevel,
+        this.campaignState.difficulty,
+        true
+      );
+      this.spawnCanopySquirrels(royalGuard, bx, bz);
+      sound.playSquirrelChitter();
+      sound.playBossHorn();
+      this.arena.addShake(0.55);
+      this.startBossIntroCutscene(boss);
+      return;
+    }
+
     // Royal / Lair escort (with Archers, Crossbowmen, Extra Mages & Elite Giant on Castles)
     this.spawnDefenderRing(
       isKing ? 8 : 5,
       isKing ? 4 : 2,
       isKing ? 2 : 1,
       isKing ? 5 : 2 + Math.min(2, this.activeNode.tier),
-      23.5,
+      computeOffscreenSpawnRadius(this.arena.arenaRadius, 2.0),
       isKing ? 3 : 2,
       isKing ? 2 : 1,
       isKing ? 1 : 0
     );
 
+    if (isDragon) {
+      this.arena.addShake(0.45);
+      this.startDragonArrivalCutscene(boss, false);
+      return;
+    }
+
     sound.playBossHorn();
-    this.arena.addShake(bossKind === 'omniking' ? 0.85 : isDragon ? 0.65 : 0.45);
+    this.arena.addShake(bossKind === 'omniking' ? 0.85 : 0.45);
     this.startBossIntroCutscene(boss);
   }
 
@@ -855,8 +1406,19 @@ export class GameEngine {
     }
 
     if (this.paused) {
-      // Gentle idle turntable + roaring 3D fire animation on title screen
       this.battleElapsed += clampedDt;
+
+      // Live interactive 3D Town-Themed Dark Market Bazaar!
+      if (this.shopScene) {
+        const cam = this.shopScene.update(clampedDt);
+        this.arena.setSpotlight(true, cam.spotlightX, cam.spotlightZ, cam.spotlightHex);
+        this.vfx.updateAll(clampedDt);
+        this.arena.updateCamera(cam.camX, cam.camZ, clampedDt, 0.9);
+        this.arena.render();
+        return;
+      }
+
+      // Gentle idle turntable + roaring 3D fire animation on title screen
       if (this.titleFireActive) {
         if (this.titleFireLight) {
           this.titleFireLight.intensity = 44 + Math.sin(this.battleElapsed * 9.5) * 10;
@@ -958,6 +1520,21 @@ export class GameEngine {
             this.spawnRingVfx(fx, fz, 4.5 + (elapsed % 1.2) * 2.5, 0xff2e68, 0.45);
             this.spawnBurstParticles(fx, 1.4, fz, 0xdf58ff, 5, 4.6);
           }
+        } else if (this.cutsceneEventId === 'rival_necromancer' && focusU) {
+          // Rival Necromancer hovers in crimson necrotic flames as their rival skeleton legion rises!
+          if (pRef) {
+            focusU.facing = Math.atan2(pRef.x - focusU.x, pRef.z - focusU.z);
+            focusU.rig.body.rotation.y = focusU.facing;
+          }
+          focusU.rig.root.position.y = 0.35 + Math.sin(elapsed * 4.8) * 0.2;
+          focusU.rig.weaponPivot.rotation.x = -0.85;
+          camY = 1.3;
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.24;
+            this.spawnRingVfx(fx, fz, 3.8 + (elapsed % 1.4) * 3.0, 0xff3864, 0.5);
+            this.spawnBurstParticles(fx, 1.3, fz, Math.random() > 0.4 ? 0xff3864 : 0xc864ff, 6, 4.8);
+          }
         } else if (this.cutsceneEventId === 'forest_squirrels') {
           // Dramatic canopy ambush reveal: falling leaves & squirrels mid-drop from the tree line!
           camY = 2.2;
@@ -1020,10 +1597,307 @@ export class GameEngine {
           }
         }
         this.arena.updateCamera(pRef.x, pRef.z, clampedDt, riseY * 0.65);
+      } else if (this.cutsceneMode === 'town_teleport') {
+        const tp = computeTownTeleportPhase(elapsed, this.townTeleportHasDeparture);
+
+        if (tp.phase === 'depart') {
+          // Phase 1: Necromancer & entire horde spiral up into violet-emerald teleport beams!
+          const p = tp.progress;
+          const easeIn = p * p;
+          const centerX = pRef?.x ?? 0;
+          const centerZ = pRef?.z ?? 0;
+          for (let i = 0; i < this.units.length; i++) {
+            const u = this.units[i];
+            if (u.dead || u.faction !== 'player') continue;
+            const baseScale = UNIT_STATS[u.kind].scale;
+            const horiz = Math.max(0.08, 1 - easeIn * 0.9);
+            const vert = 1 + easeIn * 1.95;
+            u.rig.root.scale.set(baseScale * horiz, baseScale * vert, baseScale * horiz);
+            u.rig.root.position.set(u.x, easeIn * 3.8, u.z);
+            u.rig.body.rotation.y += clampedDt * (4.5 + p * 8.0);
+            if (u.kind === 'necromancer') {
+              u.rig.weaponPivot.rotation.x = -0.95;
+            }
+          }
+
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.1;
+            const ringR = Math.max(1.2, 6.2 * (1 - p * 0.65));
+            this.spawnRingVfx(centerX, centerZ, ringR, p > 0.5 ? 0x78e08f : 0x9b5de5, 0.35);
+            this.spawnBurstParticles(
+              centerX + (Math.random() - 0.5) * 5.2,
+              0.8 + p * 2.5,
+              centerZ + (Math.random() - 0.5) * 5.2,
+              Math.random() > 0.45 ? 0xb994ff : PALETTE.necroGlow,
+              5,
+              4.6
+            );
+          }
+
+          this.arena.setSpotlight(true, centerX, centerZ, 0x9b5de5);
+          this.arena.updateCamera(centerX, centerZ, clampedDt, easeIn * 1.5);
+        } else if (tp.phase === 'arrive') {
+          // Swap the 3D arena to the next town right at the flash boundary!
+          if (!this.townTeleportSwapped && this.pendingTeleportState) {
+            this.townTeleportSwapped = true;
+            const targetState = this.pendingTeleportState;
+            const targetNode = this.pendingTeleportNode;
+            this.startBattle(targetState, targetNode);
+            // Re-enter town_teleport cutscene for the arrival materialization half!
+            this.cutsceneMode = 'town_teleport';
+            this.cutsceneDuration = tp.totalDuration;
+            this.cutsceneTimer = Math.max(0.05, tp.totalDuration - elapsed);
+            this.cutsceneBanner = {
+              mode: 'town_teleport',
+              speaker: targetNode?.name ?? 'Next Town',
+              role: `🌀 Horde Materializing · Realm ${targetState.realmLevel}`,
+              quote: `"The rift erupts in ${targetNode?.name ?? 'the town'} — your Necromancer and full undead horde step forth for conquest!"`,
+              accentColor: '#78e08f',
+            };
+            this.hideHordeForArrivalBeam();
+            this.arena.addShake(0.38);
+            this.arena.setTargetZoom(25.5);
+            this.arena.setSpotlight(true, 0, 0, PALETTE.necroGlow);
+            this.spawnRingVfx(0, 0, 7.5, 0x9b5de5, 0.7);
+            this.spawnRingVfx(0, 0, 5.2, PALETTE.necroGlow, 0.65);
+            this.spawnBurstParticles(0, 1.4, 0, PALETTE.necroGlow, 24, 7.2);
+            sound.playTeleport();
+          }
+
+          // Phase 2: Necromancer, Lieutenants & Skeleton Horde materialize down out of portal beams!
+          const p = tp.progress;
+          const easeOut = 1 - (1 - p) * (1 - p);
+          for (let i = 0; i < this.units.length; i++) {
+            const u = this.units[i];
+            if (u.dead || u.faction !== 'player') continue;
+            const stagger = u.kind === 'necromancer' ? 0 : Math.min(0.32, (i % 7) * 0.045);
+            const localP = Math.max(0, Math.min(1, (p - stagger) / Math.max(0.15, 1 - stagger)));
+            const localEase = 1 - (1 - localP) * (1 - localP);
+            const baseScale = UNIT_STATS[u.kind].scale;
+            const horiz = 0.12 + localEase * 0.88;
+            const vert = 2.4 - localEase * 1.4;
+            u.rig.root.scale.set(baseScale * horiz, baseScale * vert, baseScale * horiz);
+            u.rig.root.position.set(u.x, (1 - localEase) * 2.8, u.z);
+            u.rig.body.rotation.y += clampedDt * (1 - localEase) * 8.0;
+          }
+
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.12;
+            const a = Math.random() * Math.PI * 2;
+            const r = Math.random() * 4.5;
+            this.spawnRingVfx(Math.cos(a) * r, Math.sin(a) * r, 1.4 + easeOut * 1.2, PALETTE.necroGlow, 0.35);
+            this.spawnBurstParticles(
+              Math.cos(a) * r,
+              0.7 + (1 - easeOut) * 2.0,
+              Math.sin(a) * r,
+              Math.random() > 0.4 ? PALETTE.necroGlow : 0xb994ff,
+              4,
+              4.2
+            );
+          }
+
+          const arrX = this.player?.x ?? 0;
+          const arrZ = this.player?.z ?? 0;
+          this.arena.setSpotlight(true, arrX, arrZ, PALETTE.necroGlow);
+          this.arena.updateCamera(arrX, arrZ, clampedDt, (1 - easeOut) * 1.2);
+        }
+      } else if (this.cutsceneMode === 'dragon_arrival' && this.dragonCutsceneUnit) {
+        const dr = computeDragonArrivalPhase(elapsed);
+        const dragon = this.dragonCutsceneUnit;
+        const victim = this.dragonCutsceneVictim;
+        const el = this.dragonCutsceneElement;
+        const elColor = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff6b24;
+        const landX = this.dragonCutsceneLandPos.x;
+        const landZ = this.dragonCutsceneLandPos.z;
+        const vx = victim && !victim.dead ? victim.x : this.dragonCutsceneVictimPos.x;
+        const vz = victim && !victim.dead ? victim.z : this.dragonCutsceneVictimPos.z;
+
+        // Articulated wing flapping throughout all arrival phases
+        if (dragon.rig.leftWing && dragon.rig.rightWing) {
+          const amp = dr.phase === 'fly_in' ? 0.68 : dr.phase === 'roast' ? 0.42 : 0.56;
+          const flap = Math.sin(elapsed * dr.wingFlapFreq) * amp;
+          dragon.rig.leftWing.rotation.z = flap;
+          dragon.rig.rightWing.rotation.z = -flap;
+        }
+
+        if (dr.phase === 'fly_in') {
+          const ease = 1 - Math.pow(1 - dr.progress, 1.5);
+          dragon.x = this.dragonCutsceneStartPos.x + (landX - this.dragonCutsceneStartPos.x) * ease;
+          dragon.z = this.dragonCutsceneStartPos.z + (landZ - this.dragonCutsceneStartPos.z) * ease;
+          dragon.facing = Math.atan2(landX - this.dragonCutsceneStartPos.x, landZ - this.dragonCutsceneStartPos.z);
+          dragon.rig.root.position.set(dragon.x, dr.dragonY, dragon.z);
+          dragon.rig.body.rotation.y = dragon.facing;
+          dragon.rig.body.rotation.x = dr.pitchRad;
+          dragon.rig.weaponPivot.rotation.x = 0.14;
+
+          // Panicked NPC looks up at the swooping dragon and trembles
+          if (victim && !victim.dead) {
+            victim.facing = Math.atan2(dragon.x - victim.x, dragon.z - victim.z);
+            victim.rig.body.rotation.y = victim.facing;
+            victim.rig.root.position.set(
+              victim.x + Math.sin(elapsed * 34) * 0.06,
+              0,
+              victim.z + Math.cos(elapsed * 29) * 0.06
+            );
+          }
+
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.12;
+            this.spawnBurstParticles(dragon.x, dr.dragonY + 1.2, dragon.z, elColor, 5, 5.2);
+            if (dr.progress > 0.45) {
+              this.spawnRingVfx(landX, landZ, 2.8 + (1 - dr.progress) * 3.0, elColor, 0.38);
+            }
+          }
+
+          const camX = dragon.x * 0.55 + landX * 0.45;
+          const camZ = dragon.z * 0.55 + landZ * 0.45;
+          this.arena.setTargetZoom(16.2 - dr.progress * 2.4);
+          this.arena.setSpotlight(true, landX, landZ, elColor);
+          this.arena.updateCamera(camX, camZ, clampedDt, Math.min(4.2, dr.dragonY * 0.35 + 0.8));
+        } else if (dr.phase === 'land') {
+          if (!this.dragonCutsceneLanded) {
+            this.dragonCutsceneLanded = true;
+            dragon.x = landX;
+            dragon.z = landZ;
+            dragon.rig.root.position.set(landX, 0, landZ);
+            this.arena.addShake(0.88);
+            this.arena.setTargetZoom(13.2);
+            sound.playDragonLanding();
+            this.spawnRingVfx(landX, landZ, 6.8, elColor, 0.78);
+            this.spawnRingVfx(landX, landZ, 4.4, 0xd8c3a5, 0.55);
+            this.spawnBurstParticles(landX, 0.7, landZ, elColor, 24, 7.6);
+            this.spawnBurstParticles(landX, 0.4, landZ, 0xa89880, 16, 5.8);
+            if (victim && !victim.dead) {
+              this.spawnFloatText(victim.x, 2.3, victim.z, 'NOOO!!', '#ff7b7b');
+            }
+          }
+
+          // Dragon swivels toward victim and inhales / rears neck back before breathing
+          const toVictim = Math.atan2(vz - dragon.z, vx - dragon.x);
+          dragon.facing = Math.atan2(vx - dragon.x, vz - dragon.z);
+          dragon.rig.body.rotation.y = dragon.facing;
+          dragon.rig.body.rotation.x = dr.pitchRad;
+          dragon.rig.weaponPivot.rotation.x = -0.36 * dr.progress;
+
+          if (victim && !victim.dead) {
+            // Terrified NPC tries to backpedal a tiny step away
+            const fleeX = Math.cos(toVictim);
+            const fleeZ = Math.sin(toVictim);
+            const nextX = victim.x + fleeX * 0.75 * clampedDt;
+            const nextZ = victim.z + fleeZ * 0.75 * clampedDt;
+            if (Math.hypot(nextX, nextZ) < this.arena.arenaRadius - 2.2) {
+              victim.x = nextX;
+              victim.z = nextZ;
+              this.dragonCutsceneVictimPos = { x: victim.x, z: victim.z };
+            }
+            victim.rig.body.rotation.y = Math.atan2(dragon.x - victim.x, dragon.z - victim.z);
+            victim.rig.root.position.set(
+              victim.x + Math.sin(elapsed * 42) * 0.08,
+              0,
+              victim.z + Math.cos(elapsed * 37) * 0.08
+            );
+          }
+
+          const midX = (dragon.x + vx) * 0.5;
+          const midZ = (dragon.z + vz) * 0.5;
+          this.arena.setSpotlight(true, vx, vz, elColor);
+          this.arena.updateCamera(midX, midZ, clampedDt, 1.0);
+        } else if (dr.phase === 'roast') {
+          if (!this.dragonCutsceneRoastStarted) {
+            this.dragonCutsceneRoastStarted = true;
+            sound.playDragonRoast(el);
+            this.arena.addShake(0.52);
+          }
+
+          dragon.facing = Math.atan2(vx - dragon.x, vz - dragon.z);
+          dragon.rig.body.rotation.y = dragon.facing;
+          dragon.rig.body.rotation.x = dr.pitchRad;
+          dragon.rig.weaponPivot.rotation.x = 0.26;
+
+          const snoutDist = 1.9;
+          const mouthX = dragon.x + Math.sin(dragon.facing) * snoutDist;
+          const mouthZ = dragon.z + Math.cos(dragon.facing) * snoutDist;
+
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.11;
+            this.vfx.spawnDragonBreathStream(mouthX, 2.15, mouthZ, vx, 0.85, vz, el);
+            if (el === 'fire') {
+              this.spawnFirePillarVfx(vx, vz, 1.35, Math.random() > 0.35 ? 0xff5a18 : 0xffcc44, 4.2);
+              this.spawnBurstParticles(vx, 0.9, vz, 0xff8c2b, 7, 5.2);
+            } else if (el === 'ice') {
+              this.spawnIceSpiresVfx(vx, vz, 1.1, 4);
+              this.spawnBurstParticles(vx, 0.9, vz, 0xbef4ff, 7, 5.0);
+            } else {
+              this.spawnLightningArc(mouthX, mouthZ, vx, vz, 0xc094ff, true);
+              this.spawnBurstParticles(vx, 0.9, vz, 0xd8b4ff, 7, 5.6);
+            }
+          }
+
+          if (victim && !victim.dead && !this.dragonCutsceneVictimRoasted) {
+            // Victim convulses and visibly chars under the dragon's breath!
+            const s = UNIT_STATS[victim.kind].scale;
+            const shrink = Math.max(0.45, 1 - dr.progress * 0.7);
+            victim.rig.root.scale.set(s, s * shrink, s);
+            victim.rig.root.position.set(
+              victim.x + Math.sin(elapsed * 55) * 0.14,
+              0,
+              victim.z + Math.cos(elapsed * 51) * 0.14
+            );
+            for (const mesh of victim.rig.hitFlashMeshes) {
+              const mat = mesh.material as THREE.MeshStandardMaterial;
+              mat.color.setHex(dr.progress < 0.25 ? elColor : 0x261a18);
+              mat.emissive.setHex(dr.progress < 0.3 ? elColor : 0x4a1608);
+              mat.emissiveIntensity = dr.progress < 0.3 ? 1.8 : 0.7;
+            }
+
+            if (dr.progress >= 0.45) {
+              this.dragonCutsceneVictimRoasted = true;
+              this.arena.addShake(0.45);
+              this.spawnRingVfx(vx, vz, 3.6, elColor, 0.62);
+              this.spawnBurstParticles(vx, 1.0, vz, elColor, 20, 6.6);
+              this.spawnBurstParticles(vx, 0.8, vz, 0x2a2222, 16, 4.4);
+              const roastLabel =
+                el === 'ice' ? 'FROZEN SOLID!' : el === 'lightning' ? 'VAPORIZED!' : 'ROASTED!';
+              const roastCss =
+                el === 'ice' ? '#9cf0ff' : el === 'lightning' ? '#df9cff' : '#ff9436';
+              this.spawnFloatText(vx, 2.5, vz, roastLabel, roastCss);
+              victim.rig.root.visible = false;
+              this.killUnit(victim);
+            }
+          }
+
+          const midX = dragon.x * 0.45 + vx * 0.55;
+          const midZ = dragon.z * 0.45 + vz * 0.55;
+          this.arena.setSpotlight(true, vx, vz, elColor);
+          this.arena.updateCamera(midX, midZ, clampedDt, 1.0);
+        } else {
+          // Phase 4: 'roar' — Dragon turns proudly toward the Necromancer as ash rises from the victim
+          if (pRef) {
+            dragon.facing = Math.atan2(pRef.x - dragon.x, pRef.z - dragon.z);
+            dragon.rig.body.rotation.y = dragon.facing;
+          }
+          dragon.rig.body.rotation.x = dr.pitchRad;
+          dragon.rig.weaponPivot.rotation.x = -0.24 * Math.sin(dr.progress * Math.PI);
+
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.18;
+            this.spawnBurstParticles(vx, 0.5, vz, 0x3a3232, 3, 2.2);
+            this.spawnBurstParticles(dragon.x, 1.6, dragon.z, elColor, 4, 4.6);
+          }
+
+          this.arena.setSpotlight(true, dragon.x, dragon.z, elColor);
+          this.arena.updateCamera(dragon.x, dragon.z, clampedDt, 1.25);
+        }
       }
 
       this.updateParticles(clampedDt);
       this.updateTransients(clampedDt);
+      this.vfx.updateFloatingTexts(clampedDt);
       this.arena.render();
 
       if (this.cutsceneTimer <= 0) {
@@ -1374,7 +2248,8 @@ export class GameEngine {
     ) {
       this.bountyHunterSpawned = true;
       const a = Math.random() * Math.PI * 2;
-      const bh = this.spawnUnit('champion', 'enemy', Math.cos(a) * 22, Math.sin(a) * 22);
+      const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5);
+      const bh = this.spawnUnit('champion', 'enemy', Math.cos(a) * r, Math.sin(a) * r);
       bh.bossName = 'Royal Bounty Hunter';
       bh.hp = Math.round(bh.maxHp * 0.72);
       bh.maxHp = bh.hp;
@@ -1394,22 +2269,16 @@ export class GameEngine {
       const dKind: UnitKind =
         el === 'ice' ? 'dragon_ice' : el === 'lightning' ? 'dragon_lightning' : 'dragon_fire';
       const a = Math.random() * Math.PI * 2;
-      const rx = Math.cos(a) * 24;
-      const rz = Math.sin(a) * 24;
+      const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 1.5);
+      const rx = Math.cos(a) * r;
+      const rz = Math.sin(a) * r;
       const rogue = this.spawnUnit(dKind, 'wild', rx, rz);
       rogue.isRogueDragon = true;
       rogue.bossName = `Rogue ${el.charAt(0).toUpperCase() + el.slice(1)} Intruder`;
       rogue.hp = Math.round(rogue.maxHp * 0.85);
       rogue.maxHp = rogue.hp;
-      sound.playDragonIntrusion();
-      this.arena.addShake(0.6);
-      this.spawnRingVfx(rx, rz, 6.2, el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff6b24, 0.75);
-      this.spawnBurstParticles(rx, 1.8, rz, 0xffb830, 22, 6.8);
       this.callbacks.onBanner('🥚 ROGUE DRAGON INTRUSION — 3-WAY CHAOS!');
-      this.startSpecialEventCutscene('dragon_intrusion', rogue, rx, rz, {
-        dragonElement: el,
-        bossName: rogue.bossName,
-      });
+      this.startDragonArrivalCutscene(rogue, true);
       telemetry.log('special_event_trigger', {
         event: 'dragon_intrusion',
         nodeId: this.activeNode.id,
@@ -1417,32 +2286,24 @@ export class GameEngine {
       });
     }
 
-    // Special Event 2: Forest Squirrels leap down from the canopy trees in ambush waves!
+    // Special Event 2: Forest Squirrels leap down from the canopy trees in heavier, faster ambush waves!
     if (
       this.activeNode?.specialEvent === 'forest_squirrels' &&
-      this.squirrelAmbushCount < 4
+      this.squirrelAmbushCount < 5
     ) {
       this.squirrelAmbushTimer -= dt;
       if (this.squirrelAmbushTimer <= 0) {
         this.squirrelAmbushCount++;
-        this.squirrelAmbushTimer = 11.5;
-        const count = 4 + Math.min(3, Math.floor((this.campaignState.realmLevel + 1) / 3));
-        const baseA = Math.random() * Math.PI * 2;
-        let leadSquirrel: Unit | null = null;
-        for (let s = 0; s < count; s++) {
-          const a = baseA + (s / count) * Math.PI * 1.4 + (Math.random() - 0.5) * 0.35;
-          const r = 24 + Math.random() * 4.5;
-          const sx = Math.cos(a) * r;
-          const sz = Math.sin(a) * r;
-          const sq = this.spawnUnit('squirrel', 'enemy', sx, sz);
-          sq.dropHeight = 7.5 + Math.random() * 3.5;
-          sq.dropVy = -2.2;
-          if (!leadSquirrel) leadSquirrel = sq;
-          this.spawnBurstParticles(sx, 6.5, sz, 0x4ca64c, 6, 3.8);
-        }
+        this.squirrelAmbushTimer = 8.5;
+        const count = computeSquirrelEventWaveCount(
+          this.campaignState.realmLevel,
+          this.campaignState.difficulty,
+          false
+        );
+        const leadSquirrel = this.spawnCanopySquirrels(count);
         sound.playSquirrelChitter();
         if (this.squirrelAmbushCount === 1) {
-          this.callbacks.onBanner('🐿 FOREST AMBUSH — SQUIRRELS LEAP FROM THE TREES!');
+          this.callbacks.onBanner(`🐿 FOREST AMBUSH — ${count} SQUIRRELS RAIN FROM THE TREES!`);
           if (leadSquirrel) {
             this.startSpecialEventCutscene(
               'forest_squirrels',
@@ -1456,6 +2317,8 @@ export class GameEngine {
             nodeId: this.activeNode.id,
             count,
           });
+        } else {
+          this.callbacks.onBanner(`🐿 CANOPY WAVE ${this.squirrelAmbushCount} — ${count} MORE SQUIRRELS LEAP DOWN!`);
         }
       }
     }
@@ -1491,7 +2354,7 @@ export class GameEngine {
       }
     }
 
-    // Dynamic music intensity stepping: battle -> miniboss (Bear / Giant / Bounty Hunter) -> boss
+    // Dynamic music intensity stepping: battle -> miniboss (Bear / Giant / Bounty Hunter / Rival Acolyte) -> boss
     const hasMainBoss = Boolean(this.activeBoss && !this.activeBoss.dead);
     const hasMiniBoss =
       !hasMainBoss &&
@@ -1501,6 +2364,7 @@ export class GameEngine {
           (u.kind === 'bear' ||
             u.kind === 'giant' ||
             u.isRogueDragon === true ||
+            (u.kind === 'rival_necromancer' && !u.isBoss) ||
             (u.kind === 'champion' && !u.isBoss))
       );
     const desiredMood: 'battle' | 'miniboss' | 'boss' = hasMainBoss
@@ -1536,7 +2400,7 @@ export class GameEngine {
       this.bossReinforceTimer -= dt;
       if (this.bossReinforceTimer <= 0 && livingEnemies <= 7) {
         this.bossReinforceTimer = 12.5;
-        this.spawnDefenderRing(5, 1, 0, 1, 24.5, 1, 0, 0);
+        this.spawnDefenderRing(5, 1, 0, 1, computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5), 1, 0, 0);
       }
     } else if (this.activeBoss && this.activeBoss.dead && livingEnemies <= 2) {
       // Node conquered!
@@ -1726,7 +2590,9 @@ export class GameEngine {
           1 + (tier - 1) * 0.28,
           homingRate,
           homingRange,
-          prefId
+          prefId,
+          undefined,
+          true
         );
       }
 
@@ -1746,7 +2612,8 @@ export class GameEngine {
           14.0,
           64.0,
           null,
-          3.4
+          3.4,
+          true
         );
         this.spawnFloatText(player.x, 2.3, player.z, 'SEEKER ROCKET!', '#ffb830');
       }
@@ -2012,6 +2879,18 @@ export class GameEngine {
       const atkRate = u.slowTimer > 0 ? 0.6 : 1.0;
       if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt * atkRate);
       if (u.specialTimer > 0) u.specialTimer = Math.max(0, u.specialTimer - dt);
+      if ((u.teleportCooldown ?? 0) > 0) u.teleportCooldown = Math.max(0, (u.teleportCooldown ?? 0) - dt);
+      if ((u.chargeCooldown ?? 0) > 0) u.chargeCooldown = Math.max(0, (u.chargeCooldown ?? 0) - dt);
+      if ((u.chargeTimer ?? 0) > 0) u.chargeTimer = Math.max(0, (u.chargeTimer ?? 0) - dt);
+      if ((u.rivalSummonTimer ?? 0) > 0) u.rivalSummonTimer = Math.max(0, (u.rivalSummonTimer ?? 0) - dt);
+      if ((u.squirrelSummonTimer ?? 0) > 0) {
+        u.squirrelSummonTimer = Math.max(0, (u.squirrelSummonTimer ?? 0) - dt);
+      }
+      u.strafeTimer = (u.strafeTimer ?? 2.0) - dt;
+      if (u.strafeTimer <= 0) {
+        u.strafeTimer = 1.6 + Math.random() * 1.9;
+        u.strafeDir = (u.strafeDir ?? 1) * -1;
+      }
 
       // Lone Bear Rule: if a Bear is alive and there are NO other Bears alive, it attacks BOTH player & town NPCs!
       const isLoneBear = u.kind === 'bear' && livingBears <= 1;
@@ -2108,7 +2987,7 @@ export class GameEngine {
           const bDmg = Math.round(u.damage * 1.15);
           if (u.kind === 'ally_dragon_fire') {
             const baseA = Math.atan2(breathTarget.z - u.z, breathTarget.x - u.x);
-            sound.playFirestorm();
+            sound.playHordeSpell('fire', false);
             for (let k = -1; k <= 1; k++) {
               const a = baseA + k * 0.34;
               const bx = u.x + Math.cos(a) * 5.2;
@@ -2127,7 +3006,7 @@ export class GameEngine {
           } else if (u.kind === 'ally_dragon_ice') {
             const bx = breathTarget.x;
             const bz = breathTarget.z;
-            sound.playFrostNova();
+            sound.playHordeSpell('ice', false);
             this.spawnRingVfx(bx, bz, 4.6, 0x6ec9f0, 0.55);
             this.spawnBurstParticles(bx, 0.5, bz, 0x9ee8ff, 14, 4.5);
             this.spawnLingeringBlizzard(bx, bz, 4.4, 3.4, Math.round(bDmg * 0.3), 4.0, 0x6ec9f0);
@@ -2139,7 +3018,7 @@ export class GameEngine {
               }
             }
           } else {
-            sound.playLightning();
+            sound.playHordeSpell('lightning', false);
             const hits = this.grid
               .queryRadius(breathTarget.x, breathTarget.z, 7.5, [])
               .filter((foe) => foe.faction !== 'player' && !foe.dead)
@@ -2172,7 +3051,7 @@ export class GameEngine {
           u.swingAnim = 1.0;
           this.spawnRingVfx(u.x, u.z, 3.6, PALETTE.stoneGlow, 0.5);
           this.arena.addShake(0.25);
-          sound.playHit(true);
+          sound.playHit(true, true);
           for (const e of foes) {
             e.stunTimer = Math.max(e.stunTimer, 1.4);
             this.damageUnit(e, 26, '#87e5f5');
@@ -2432,6 +3311,119 @@ export class GameEngine {
         }
       }
 
+      // Enemy Mages, Rare Archmage & Rival Necromancer can Teleport when pressured!
+      if (
+        (u.kind === 'mage' || u.kind === 'arcane_archmage' || u.kind === 'rival_necromancer') &&
+        !u.enteringArena &&
+        (u.teleportCooldown ?? 0) <= 0
+      ) {
+        const threat = u.targetId ? this.unitMap.get(u.targetId) : player;
+        const nearestThreatDist =
+          threat && !threat.dead ? Math.hypot(threat.x - u.x, threat.z - u.z) : Infinity;
+        const playerDist =
+          player && !player.dead ? Math.hypot(player.x - u.x, player.z - u.z) : Infinity;
+        const closestThreat = playerDist < nearestThreatDist ? player : threat;
+        const minDist = Math.min(nearestThreatDist, playerDist);
+        const triggerDist = u.kind === 'mage' ? 6.2 : 5.2;
+        if (closestThreat && !closestThreat.dead && minDist <= triggerDist) {
+          this.performEnemyMageTeleport(u, closestThreat);
+        }
+      }
+
+      // Rival Necromancer Boss / Elite: casts Tier 2 or below spells AND raises/summons their own undead horde!
+      if (u.kind === 'rival_necromancer' && !u.enteringArena) {
+        if ((u.rivalSummonTimer ?? 0) <= 0) {
+          const maxMinions = u.isBoss ? 8 : 4;
+          let livingRivalMinions = 0;
+          for (let k = 0; k < this.units.length; k++) {
+            if (!this.units[k].dead && this.units[k].isRivalMinion) livingRivalMinions++;
+          }
+          if (livingRivalMinions < maxMinions) {
+            u.rivalSummonTimer = u.isBoss ? 10.5 : 13.5;
+            u.swingAnim = 1.0;
+            const toRaise = Math.min(u.isBoss ? 3 : 2, maxMinions - livingRivalMinions);
+            // Steal nearby fallen corpses if available, otherwise conjure fresh rival skeletons!
+            let raised = 0;
+            for (let cIdx = this.corpses.length - 1; cIdx >= 0 && raised < toRaise; cIdx--) {
+              const c = this.corpses[cIdx];
+              if (!c.raised && !c.exploded && Math.hypot(c.x - u.x, c.z - u.z) <= 14) {
+                c.raised = true;
+                this.arena.scene.remove(c.mesh);
+                this.corpses.splice(cIdx, 1);
+                const rKind: UnitKind =
+                  raised === 0 ? 'skeleton' : raised === 1 ? 'skeleton_archer' : 'skeleton_mage';
+                const m = this.spawnUnit(rKind, 'enemy', c.x, c.z);
+                m.isRivalMinion = true;
+                this.spawnRingVfx(c.x, c.z, 1.5, 0xff3864, 0.45);
+                raised++;
+              }
+            }
+            if (raised < toRaise) {
+              this.spawnRivalHorde(u.x, u.z, toRaise - raised);
+            }
+            this.spawnRingVfx(u.x, u.z, 4.2, 0xff3864, 0.55);
+            this.spawnFloatText(u.x, 2.8, u.z, 'RAISE RIVAL HORDE!', '#ff4d6d');
+            sound.playRaiseSkeleton();
+          } else {
+            u.rivalSummonTimer = 5.0;
+          }
+        }
+
+        if (u.specialTimer <= 0 && player && !player.dead) {
+          this.castRivalNecroSpell(u, player);
+        }
+      }
+
+      // Squirrel King Boss: endlessly summons new squirrels from the canopy as long as he lives + Acorn/Tail moves!
+      if (u.kind === 'squirrel_king' && !u.enteringArena) {
+        if ((u.squirrelSummonTimer ?? 0) <= 0) {
+          u.squirrelSummonTimer = 7.5;
+          const livingSquirrels = this.countKind('squirrel');
+          if (livingSquirrels < 24) {
+            const summonQty = Math.min(
+              24 - livingSquirrels,
+              computeSquirrelEventWaveCount(
+                this.campaignState?.realmLevel ?? 1,
+                this.campaignState?.difficulty ?? 'standard',
+                true
+              )
+            );
+            this.spawnCanopySquirrels(summonQty, u.x, u.z);
+            u.swingAnim = 1.0;
+            sound.playSquirrelChitter();
+            this.spawnRingVfx(u.x, u.z, 4.6, 0xffb824, 0.55);
+            this.spawnFloatText(u.x, 3.1, u.z, `SUMMON ${summonQty} SQUIRRELS!`, '#ffd166');
+            this.callbacks.onBanner(`🐿 ${u.bossName?.toUpperCase() ?? 'SQUIRREL KING'} SUMMONS ${summonQty} SQUIRRELS!`);
+          }
+        }
+
+        if (u.specialTimer <= 0 && player && !player.dead) {
+          u.swingAnim = 1.0;
+          const sMove = this.omniCycleIdx++ % 2;
+          if (sMove === 0) {
+            // Move 1: Giant Acorn Bombardment around the Necromancer!
+            u.specialTimer = 4.6;
+            this.spawnFloatText(u.x, 3.1, u.z, 'ACORN BARRAGE!', '#ffb824');
+            for (let k = 0; k < 4; k++) {
+              this.spawnTelegraphAoE(
+                player.x + (Math.random() - 0.5) * 9.5,
+                player.z + (Math.random() - 0.5) * 9.5,
+                2.7,
+                1.0 + k * 0.16,
+                Math.round(u.damage * 1.05),
+                'enemy',
+                0xd99632
+              );
+            }
+          } else {
+            // Move 2: Frenzied Tail Cyclone around the Squirrel King!
+            u.specialTimer = 4.8;
+            this.spawnFloatText(u.x, 3.1, u.z, 'TAIL CYCLONE!', '#ffd166');
+            this.spawnTelegraphAoE(u.x, u.z, 5.2, 1.15, Math.round(u.damage * 1.2), 'enemy', 0xffb824);
+          }
+        }
+      }
+
       // Rare Temple Archmage Boss: casts "UPRISING" to temporarily turn player skeletons against you!
       if (u.kind === 'arcane_archmage' && u.specialTimer <= 0) {
         const targetPos = player && !player.dead ? player : u;
@@ -2634,6 +3626,19 @@ export class GameEngine {
           // Exact spec formula: Score = BasePriority / (Distance^2 * (1 + AssignedAttackers))
           let score = cand.threatPriority / (distSq * (1 + cand.assignedAttackers));
 
+          // Flying enemies (Bats & Flying Demons) dive aggressively toward the Necromancer!
+          if (u.isFlying && cand.kind === 'necromancer') {
+            score *= 8.5;
+          }
+          // Hostile / rival skeleton warriors love charging the player!
+          if (
+            (u.kind === 'skeleton' || u.kind === 'skeleton_brute') &&
+            (u.faction === 'enemy' || u.betrayedTimer > 0) &&
+            cand.kind === 'necromancer'
+          ) {
+            score *= 4.0;
+          }
+
           // Small hysteresis bonus for keeping current target to prevent jitter
           if (cand.id === u.targetId) score *= 1.18;
 
@@ -2671,12 +3676,13 @@ export class GameEngine {
       let steerX = 0;
       let steerZ = 0;
 
-      // 1. Separation (strong short-range repulsion via Spatial Hash neighbors)
+      // 1. Separation (strong short-range repulsion via Spatial Hash neighbors; flyers only separate from flyers)
       const sepRadius = u.radius * 2.55;
       const neighbors = this.grid.queryRadius(u.x, u.z, sepRadius, this.neighborScratch);
       for (let n = 0; n < neighbors.length; n++) {
         const other = neighbors[n];
         if (other.id === u.id || other.dead) continue;
+        if (Boolean(u.isFlying) !== Boolean(other.isFlying)) continue;
         const dx = u.x - other.x;
         const dz = u.z - other.z;
         const dist = Math.hypot(dx, dz);
@@ -2690,6 +3696,15 @@ export class GameEngine {
             steerX += (Math.random() - 0.5) * 3;
             steerZ += (Math.random() - 0.5) * 3;
           }
+        }
+      }
+
+      // 1b. Off-screen Entry Steering: units spawned outside the circle run/fly straight into the arena!
+      if (u.enteringArena) {
+        const distFromCenter = Math.hypot(u.x, u.z);
+        if (distFromCenter > 0.1) {
+          steerX += (-u.x / distFromCenter) * 3.1;
+          steerZ += (-u.z / distFromCenter) * 3.1;
         }
       }
 
@@ -2719,53 +3734,134 @@ export class GameEngine {
         }
       }
 
-      // 3. Goal / Combat engagement
+      // 3. Goal / Combat engagement (with Skeleton Warrior Charge & Ranged Strafe-and-Move!)
       let attackingNow = false;
+      let moveWhileAttacking = false;
+      let chargeSpeedBoost = 1.0;
+
+      const isSkelWarrior = u.kind === 'skeleton' || u.kind === 'skeleton_brute';
+      const isStrafingRanged =
+        u.kind === 'skeleton_archer' ||
+        u.kind === 'skeleton_mage' ||
+        u.kind === 'apprentice_fire' ||
+        u.kind === 'apprentice_ice' ||
+        u.kind === 'apprentice_lightning' ||
+        u.kind === 'imp' ||
+        u.kind === 'flying_demon' ||
+        u.kind === 'rival_necromancer';
+
       if (bestTarget && !(u.faction === 'player' && this.recallTimer > 0)) {
         const dx = bestTarget.x - u.x;
         const dz = bestTarget.z - u.z;
         const dist = Math.hypot(dx, dz);
         const effectiveRange = u.attackRange + bestTarget.radius;
 
-        if (dist <= effectiveRange) {
+        // Skeleton Warriors (and Wolves) trigger a distance Charge burst toward their target!
+        if (
+          (isSkelWarrior || u.kind === 'wolf') &&
+          !u.enteringArena &&
+          (u.chargeTimer ?? 0) <= 0 &&
+          (u.chargeCooldown ?? 0) <= 0 &&
+          dist >= 4.5 &&
+          dist <= 13.5
+        ) {
+          u.chargeTimer = u.kind === 'wolf' ? 0.85 : 1.15;
+          u.chargeCooldown = (u.kind === 'wolf' ? 4.2 : 5.4) + Math.random() * 2.2;
+          u.chargeDirX = dx / Math.max(0.01, dist);
+          u.chargeDirZ = dz / Math.max(0.01, dist);
+          this.spawnBurstParticles(
+            u.x,
+            0.35,
+            u.z,
+            u.faction === 'enemy' ? 0xff4d6d : PALETTE.bone,
+            5,
+            3.2
+          );
+        }
+
+        const isCharging = (u.chargeTimer ?? 0) > 0;
+        if (isCharging) {
+          chargeSpeedBoost = u.kind === 'wolf' ? 1.7 : 1.95;
+          steerX += (dx / Math.max(0.01, dist)) * 3.4;
+          steerZ += (dz / Math.max(0.01, dist)) * 3.4;
+          if (Math.random() < dt * 12) {
+            this.spawnBurstParticles(
+              u.x,
+              0.25,
+              u.z,
+              u.faction === 'enemy' ? 0xff4d6d : PALETTE.boneDark,
+              1,
+              1.6
+            );
+          }
+        }
+
+        // Units entering from off-screen run inside the arena circle before stopping to shoot!
+        const insideForAttack = !u.enteringArena || dist <= 2.4;
+
+        if (dist <= effectiveRange && insideForAttack) {
           attackingNow = true;
           u.facing = Math.atan2(dx, dz);
 
-          // Ranged units (enemy & friendly archers/healers/cultists) kite slightly if foes get too close
-          if (
+          const invD = 1 / Math.max(0.1, dist);
+          const nx = dx * invD;
+          const nz = dz * invD;
+
+          if (isStrafingRanged) {
+            // Skeleton Archers, Skeleton Mages, Cultists, Imps, Flying Demons & Rival Necros
+            // shoot from a distance AND continuously strafe / kite while moving!
+            moveWhileAttacking = true;
+            const sDir = u.strafeDir ?? 1;
+            steerX += -nz * sDir * 1.45;
+            steerZ += nx * sDir * 1.45;
+            if (dist < 6.0) {
+              steerX -= nx * 1.4;
+              steerZ -= nz * 1.4;
+            } else if (dist > effectiveRange * 0.88) {
+              steerX += nx * 0.65;
+              steerZ += nz * 0.65;
+            }
+          } else if (
             (u.kind === 'mage' ||
               u.kind === 'cleric' ||
               u.kind === 'archer' ||
               u.kind === 'crossbowman' ||
-              u.kind === 'skeleton_archer' ||
-              u.kind === 'skeleton_healer' ||
-              u.kind === 'apprentice_fire' ||
-              u.kind === 'apprentice_ice' ||
-              u.kind === 'apprentice_lightning') &&
+              u.kind === 'skeleton_healer') &&
             dist < 4.8
           ) {
-            steerX -= (dx / Math.max(0.1, dist)) * 1.15;
-            steerZ -= (dz / Math.max(0.1, dist)) * 1.15;
+            steerX -= nx * 1.15;
+            steerZ -= nz * 1.15;
+          } else if (isSkelWarrior) {
+            // Skeleton warriors keep agile flanking motion while fighting!
+            moveWhileAttacking = true;
+            const sDir = u.strafeDir ?? 1;
+            steerX += -nz * sDir * 0.75;
+            steerZ += nx * sDir * 0.75;
           }
 
           if (u.attackTimer <= 0) {
             this.performUnitAttack(u, bestTarget);
           }
-        } else {
-          steerX += (dx / dist) * 1.9;
-          steerZ += (dz / dist) * 1.9;
+        } else if (!isCharging) {
+          steerX += (dx / Math.max(0.01, dist)) * 1.9;
+          steerZ += (dz / Math.max(0.01, dist)) * 1.9;
         }
       }
 
       // Apply steering to velocity
       const slowMult = u.slowTimer > 0 ? 0.5 : 1.0;
-      const speedCap = u.speed * slowMult * (this.recallTimer > 0 && u.faction === 'player' ? 1.45 : 1.0);
+      const speedCap =
+        u.speed *
+        slowMult *
+        chargeSpeedBoost *
+        (this.recallTimer > 0 && u.faction === 'player' ? 1.45 : 1.0);
       const steerLen = Math.hypot(steerX, steerZ);
 
       let desiredVx = 0;
       let desiredVz = 0;
       if (steerLen > 0.05) {
-        const factor = attackingNow ? Math.min(0.45, steerLen) : Math.min(1, steerLen);
+        const maxFactor = attackingNow ? (moveWhileAttacking ? 0.85 : 0.45) : 1.0;
+        const factor = Math.min(maxFactor, steerLen);
         desiredVx = (steerX / steerLen) * speedCap * factor;
         desiredVz = (steerZ / steerLen) * speedCap * factor;
       }
@@ -2783,6 +3879,147 @@ export class GameEngine {
     }
   }
 
+  private performEnemyMageTeleport(mage: Unit, threat: Unit): void {
+    const isBossCaster = mage.kind === 'arcane_archmage' || mage.kind === 'rival_necromancer';
+    mage.teleportCooldown = isBossCaster ? 8.5 + Math.random() * 2.5 : 6.8 + Math.random() * 2.6;
+
+    const blinkColor =
+      mage.kind === 'rival_necromancer'
+        ? 0xff3864
+        : mage.kind === 'arcane_archmage'
+          ? 0xdf58ff
+          : PALETTE.mageGlow;
+
+    // Departure VFX
+    this.spawnRingVfx(mage.x, mage.z, 1.8, blinkColor, 0.42);
+    this.spawnBurstParticles(mage.x, 1.0, mage.z, blinkColor, 12, 4.8);
+
+    // Blink 7.5–11.5m away from the threat while staying cleanly inside the arena circle!
+    const awayAngle = Math.atan2(mage.z - threat.z, mage.x - threat.x) + (Math.random() - 0.5) * 1.3;
+    const blinkDist = 7.5 + Math.random() * 4.0;
+    let nx = mage.x + Math.cos(awayAngle) * blinkDist;
+    let nz = mage.z + Math.sin(awayAngle) * blinkDist;
+    const limit = this.arena.arenaRadius - mage.radius - 3.2;
+    const rNow = Math.hypot(nx, nz);
+    if (rNow > limit) {
+      // If fleeing outward would hit the wall, blink laterally across the arena instead
+      const crossAngle = Math.atan2(-mage.z, -mage.x) + (Math.random() - 0.5) * 1.2;
+      nx = mage.x + Math.cos(crossAngle) * blinkDist;
+      nz = mage.z + Math.sin(crossAngle) * blinkDist;
+      const r2 = Math.hypot(nx, nz);
+      if (r2 > limit) {
+        nx = (nx / r2) * limit;
+        nz = (nz / r2) * limit;
+      }
+    }
+
+    mage.x = nx;
+    mage.z = nz;
+    mage.vx = 0;
+    mage.vz = 0;
+    mage.enteringArena = false;
+
+    // Arrival VFX
+    this.spawnRingVfx(mage.x, mage.z, 2.1, blinkColor, 0.48);
+    this.spawnBurstParticles(mage.x, 1.0, mage.z, 0xffffff, 10, 4.4);
+    this.spawnFloatText(mage.x, 2.2, mage.z, 'BLINK', '#d49eff');
+    sound.playHordeTeleport();
+  }
+
+  private castRivalNecroSpell(caster: Unit, target: Unit): void {
+    const maxTier: 1 | 2 = caster.rivalMaxSpellTier ?? (caster.isBoss ? 2 : 1);
+    const { spellId, tier } = pickRivalNecroSpell(this.omniCycleIdx++, maxTier);
+    const spec = getSpellTierSpec(spellId, tier);
+    const tierTag = tier === 2 ? 'II' : 'I';
+    const powerScale = caster.isBoss ? 0.52 : 0.36;
+    const dmg = Math.max(12, Math.round(spec.baseDamage * powerScale));
+
+    caster.swingAnim = 1.0;
+    caster.specialTimer = caster.isBoss ? 4.4 : 5.4;
+
+    if (spellId === 'magic_missile') {
+      // Rival Magic Missile (Tier I = 1 bolt, Tier II = 2 spread bolts)
+      const dx = target.x - caster.x;
+      const dz = target.z - caster.z;
+      const baseA = Math.atan2(dz, dx);
+      const bolts = spec.bolts ?? 1;
+      for (let b = 0; b < bolts; b++) {
+        const offset = (b - (bolts - 1) / 2) * 0.16;
+        const a = baseA + offset;
+        this.spawnProjectile(
+          caster.x + Math.cos(a) * 0.8,
+          caster.z + Math.sin(a) * 0.8,
+          Math.cos(a) * 16.5,
+          Math.sin(a) * 16.5,
+          Math.max(11, Math.round(caster.damage * (tier === 2 ? 0.72 : 0.62))),
+          'enemy',
+          0xff3864,
+          0.44,
+          0,
+          1.15,
+          tier === 2 ? 3.2 : 0,
+          tier === 2 ? 11.0 : 0
+        );
+      }
+      sound.playHordeSpell('missile', true);
+      this.spawnFloatText(caster.x, 2.8, caster.z, `MISSILE ${tierTag}`, '#ff5ca8');
+    } else if (spellId === 'firestorm') {
+      // Rival Firestorm (Tier I: 3.8m, Tier II: 5.0m telegraphed inferno!)
+      const radius = spec.aoeRadius ?? 3.8;
+      this.spawnTelegraphAoE(
+        target.x,
+        target.z,
+        radius,
+        tier === 2 ? 1.35 : 1.15,
+        Math.round(dmg * 0.65),
+        'enemy',
+        0xff5a18,
+        'fireball'
+      );
+      this.spawnFloatText(caster.x, 2.8, caster.z, `FIRESTORM ${tierTag}!`, '#ff7b29');
+    } else if (spellId === 'frost_nova') {
+      // Rival Blizzard Nova (Tier I: 4.2m, Tier II: 5.4m chilling telegraphed frost blast!)
+      const radius = Math.min(5.4, spec.aoeRadius ?? 4.2);
+      this.spawnTelegraphAoE(
+        target.x,
+        target.z,
+        radius,
+        tier === 2 ? 1.3 : 1.1,
+        Math.round(dmg * 0.72),
+        'enemy',
+        0x6ec9f0
+      );
+      this.spawnFloatText(caster.x, 2.8, caster.z, `FROST NOVA ${tierTag}!`, '#7ce8ff');
+    } else {
+      // Rival Chain Lightning (Tier I: 4 bounces, Tier II: 6 forked bounces across player horde!)
+      const maxHops = tier === 2 ? 6 : 4;
+      const visited = new Set<number>([target.id]);
+      let fromX = caster.x;
+      let fromZ = caster.z;
+      let cur: Unit | null = target;
+      sound.playHordeSpell('lightning', true);
+      this.spawnFloatText(caster.x, 2.8, caster.z, `CHAIN VOLT ${tierTag}!`, '#c68aff');
+      for (let hop = 0; hop < maxHops && cur && !cur.dead; hop++) {
+        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0xc68aff, tier === 2);
+        this.spawnBurstParticles(cur.x, 0.9, cur.z, 0xc68aff, 5, 3.6);
+        const hopDmg = Math.max(8, Math.round(dmg * (cur.kind === 'necromancer' ? 0.55 : 0.7) * (1 - hop * 0.08)));
+        this.damageUnit(cur, hopDmg, '#cfa6ff');
+        fromX = cur.x;
+        fromZ = cur.z;
+        const nxt: Unit | undefined = this.grid
+          .queryRadius(cur.x, cur.z, 6.2, [])
+          .filter((n) => n.faction === 'player' && !n.dead && !visited.has(n.id))
+          .sort((a, b) => Math.hypot(a.x - fromX, a.z - fromZ) - Math.hypot(b.x - fromX, b.z - fromZ))[0];
+        if (nxt) {
+          visited.add(nxt.id);
+          cur = nxt;
+        } else {
+          cur = null;
+        }
+      }
+    }
+  }
+
   private performUnitAttack(attacker: Unit, target: Unit): void {
     attacker.attackTimer = attacker.attackCooldown;
     attacker.swingAnim = 1.0;
@@ -2791,18 +4028,108 @@ export class GameEngine {
       const dx = target.x - attacker.x;
       const dz = target.z - attacker.z;
       const len = Math.max(0.01, Math.hypot(dx, dz));
-      const betrayed = attacker.betrayedTimer > 0;
+      const hostile = attacker.faction === 'enemy' || attacker.betrayedTimer > 0;
       this.spawnProjectile(
         attacker.x,
         attacker.z,
         (dx / len) * 16.5,
         (dz / len) * 16.5,
         attacker.damage,
-        betrayed ? 'enemy' : 'player',
-        betrayed ? 0xff2e68 : PALETTE.necroGlow,
+        hostile ? 'enemy' : 'player',
+        hostile ? 0xff3864 : PALETTE.necroGlow,
         0.34,
         0,
         0.82
+      );
+      return;
+    }
+
+    if (attacker.kind === 'skeleton_mage') {
+      // Skeleton Mage throws blazing Fireballs from a distance (with fireball splash + Burn)!
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      const hostile = attacker.faction === 'enemy' || attacker.betrayedTimer > 0;
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 14.2,
+        (dz / len) * 14.2,
+        attacker.damage,
+        hostile ? 'enemy' : 'player',
+        0xff6b24,
+        0.44,
+        0,
+        1.15,
+        0,
+        0,
+        null,
+        1.95
+      );
+      sound.playHordeSpell('fire', true);
+      return;
+    }
+
+    if (attacker.kind === 'imp') {
+      // Forest Imp slings fast darting ember-thorn bolts from range!
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 14.0,
+        (dz / len) * 14.0,
+        attacker.damage,
+        'enemy',
+        0xff8c32,
+        0.34,
+        0,
+        0.88
+      );
+      return;
+    }
+
+    if (attacker.kind === 'flying_demon') {
+      // Mountain Flying Demon launches scorching aerial hellbolts toward the player!
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 15.2,
+        (dz / len) * 15.2,
+        attacker.damage,
+        'enemy',
+        0xff5a18,
+        0.42,
+        0,
+        1.1,
+        0,
+        0,
+        null,
+        1.65
+      );
+      return;
+    }
+
+    if (attacker.kind === 'rival_necromancer') {
+      // Basic Rival Necromancer bolt (Tier I necrotic missile between main spells)
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 15.8,
+        (dz / len) * 15.8,
+        Math.round(attacker.damage * 0.7),
+        'enemy',
+        0xff3864,
+        0.4,
+        0,
+        1.0
       );
       return;
     }
@@ -2834,7 +4161,7 @@ export class GameEngine {
       this.spawnRingVfx(target.x, target.z, radius, 0xe8612c, 0.45);
       this.spawnFirePillarVfx(target.x, target.z, radius * 0.42, 0xff6b24, 3.2);
       this.spawnBurstParticles(target.x, 0.45, target.z, 0xff7b29, 12, 4.8);
-      sound.playFirestorm();
+      sound.playHordeSpell('fire', true);
       const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
       for (const foe of hits) {
         if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
@@ -2851,7 +4178,7 @@ export class GameEngine {
       this.spawnRingVfx(target.x, target.z, radius, 0x6ec9f0, 0.48);
       this.spawnBurstParticles(target.x, 0.45, target.z, 0x8ce8ff, 12, 4.0);
       this.spawnLingeringBlizzard(target.x, target.z, radius * 0.9, 2.2, Math.max(8, Math.round(spellDmg * 0.28)), 3.2, 0x6ec9f0);
-      sound.playFrostNova();
+      sound.playHordeSpell('ice', true);
       const hits = this.grid.queryRadius(target.x, target.z, radius + 1.2, []);
       for (const foe of hits) {
         if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
@@ -2868,7 +4195,7 @@ export class GameEngine {
       let fromX = attacker.x;
       let fromZ = attacker.z;
       let cur: Unit | null = target;
-      sound.playLightning();
+      sound.playHordeSpell('lightning', true);
       for (let hop = 0; hop < 4 && cur && !cur.dead; hop++) {
         this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0x8af0ff, false);
         this.spawnBurstParticles(cur.x, 0.85, cur.z, 0x8af0ff, 5, 3.2);
@@ -2960,8 +4287,14 @@ export class GameEngine {
       return;
     }
 
-    // Melee strike
-    this.damageUnit(target, attacker.damage);
+    // Melee strike (Skeleton Warriors deal bonus charged strike damage at the end of a Charge!)
+    let meleeDamage = attacker.damage;
+    if ((attacker.chargeTimer ?? 0) > 0) {
+      meleeDamage = Math.round(attacker.damage * 1.35);
+      attacker.chargeTimer = 0;
+      this.spawnBurstParticles(target.x, 0.9, target.z, attacker.faction === 'enemy' ? 0xff4d6d : 0xffe484, 7, 4.2);
+    }
+    this.damageUnit(target, meleeDamage);
 
     // Blood Golem vampiric life-leech
     if (attacker.kind === 'golem_blood') {
@@ -2992,10 +4325,11 @@ export class GameEngine {
       if (isDragon) this.arena.addShake(0.14);
     }
 
-    // Heavy cleave for Elite Giants, Forest Bears, Dragons, Champions & Kings
+    // Heavy cleave for Elite Giants, Forest Bears, Squirrel King, Dragons, Champions & Kings
     if (
       attacker.kind === 'giant' ||
       attacker.kind === 'bear' ||
+      attacker.kind === 'squirrel_king' ||
       attacker.kind === 'champion' ||
       attacker.kind === 'dragon_fire' ||
       attacker.kind === 'dragon_ice' ||
@@ -3087,7 +4421,17 @@ export class GameEngine {
     if (u.faction === 'enemy' || u.faction === 'wild') {
       this.campaignState.totalKills++;
       this.battleKills++;
-      this.spawnBurstParticles(u.x, 0.6, u.z, u.faction === 'wild' ? 0xd98632 : 0x8f1d21, 9, 4.2);
+      this.spawnBurstParticles(
+        u.x,
+        u.isFlying ? (u.flyHeight ?? 1.6) : 0.6,
+        u.z,
+        u.kind === 'chicken' ? 0xf5f0e6 : u.faction === 'wild' ? 0xd98632 : 0x8f1d21,
+        u.kind === 'chicken' ? 14 : 9,
+        4.2
+      );
+      if (u.kind === 'chicken') {
+        this.spawnFloatText(u.x, 1.8, u.z, 'BAWK!', '#fff3d1');
+      }
 
       // Stolen Gold drops for the Dark Market!
       if (this.campaignState.mode === 'campaign') {
@@ -3102,6 +4446,10 @@ export class GameEngine {
           goldLabel = '+65g ROGUE DRAGON!';
           this.campaignState.dragonsSlain++;
           sound.playCoin();
+        } else if (u.kind === 'rival_necromancer' && !u.isBoss) {
+          goldGain = 30;
+          goldLabel = '+30g RIVAL NECRO!';
+          sound.playCoin();
         } else if (u.kind === 'champion' && !u.isBoss) {
           // Royal Bounty Hunter slain: steals gold & cuts Royal Gold Pool!
           goldGain = 35;
@@ -3111,6 +4459,8 @@ export class GameEngine {
         } else if (u.kind === 'giant') {
           goldGain = 15;
           goldLabel = '+15g';
+        } else if (u.kind === 'chicken') {
+          goldGain = 2;
         } else if (u.isBoss) {
           const isKing =
             u.kind === 'king' ||
@@ -3122,7 +4472,13 @@ export class GameEngine {
             u.kind === 'dragon_fire' ||
             u.kind === 'dragon_ice' ||
             u.kind === 'dragon_lightning';
-          goldGain = isKing ? 90 : isDragon ? 55 : 30;
+          goldGain = isKing
+            ? 90
+            : isDragon
+              ? 55
+              : u.kind === 'rival_necromancer' || u.kind === 'squirrel_king'
+                ? 50
+                : 30;
           goldLabel = `+${goldGain}g PLUNDER`;
           sound.playCoin();
         } else if (Math.random() < 0.18) {
@@ -3251,7 +4607,15 @@ export class GameEngine {
         c.raised = true;
         skeletonCount++;
         if (this.campaignState) this.campaignState.corpsesRaised++;
-        const nextKind = this.pickNextSkeletonKind();
+        // Allow up to 2 friendly fireball-throwing Skeleton Mages once the player has >= 8 skeletons,
+        // while keeping the wide-pyramid hierarchy dominant!
+        const friendlySkelMages = this.units.filter(
+          (u) => !u.dead && u.faction === 'player' && u.kind === 'skeleton_mage'
+        ).length;
+        const nextKind: UnitKind =
+          skeletonCount >= 8 && friendlySkelMages < 2 && skeletonCount % 6 === 0
+            ? 'skeleton_mage'
+            : this.pickNextSkeletonKind();
         this.spawnUnit(nextKind, 'player', c.x, c.z);
         this.spawnRingVfx(c.x, c.z, 1.25, PALETTE.necroGlow, 0.35);
         this.spawnBurstParticles(c.x, 0.3, c.z, PALETTE.necroGlow, 7, 3.2);
@@ -3283,7 +4647,8 @@ export class GameEngine {
     homingRate = 0,
     homingRange = 0,
     preferredTargetId: number | null = null,
-    splashRadius?: number
+    splashRadius?: number,
+    fromPlayer = false
   ): void {
     const mat = new THREE.MeshBasicMaterial({ color });
     const mesh = new THREE.Mesh(projectileGeo, mat);
@@ -3307,6 +4672,7 @@ export class GameEngine {
       homingRange,
       preferredTargetId,
       splashRadius,
+      fromPlayer,
       hitIds: new Set<number>(),
       mesh,
     });
@@ -3375,12 +4741,20 @@ export class GameEngine {
           const dist = Math.hypot(u.x - p.x, u.z - p.z);
           if (dist <= u.radius + p.radius) {
             p.hitIds.add(u.id);
+            const isFireProj = p.color === 0xff6b24 || p.color === 0xff5a18;
+            if (isFireProj) {
+              u.burnTimer = Math.max(u.burnTimer, 2.8);
+            }
             this.damageUnit(u, p.damage);
             this.spawnBurstParticles(p.x, 0.85, p.z, p.color, p.splashRadius ? 16 : 6, p.splashRadius ? 6.5 : 3.8);
             if (p.splashRadius) {
               this.spawnRingVfx(p.x, p.z, p.splashRadius, 0xff9436, 0.45);
-              this.arena.addShake(0.24);
-              sound.playFirestorm();
+              if (p.fromPlayer) {
+                this.arena.addShake(0.24);
+                sound.playFirestorm();
+              } else {
+                sound.playHordeSpell('fire', true);
+              }
               const splashHits = this.grid.queryRadius(p.x, p.z, p.splashRadius + 1.2, []);
               for (const sUnit of splashHits) {
                 if (
@@ -3389,11 +4763,14 @@ export class GameEngine {
                   sUnit.id !== u.id &&
                   Math.hypot(sUnit.x - p.x, sUnit.z - p.z) <= p.splashRadius + sUnit.radius
                 ) {
+                  if (isFireProj) {
+                    sUnit.burnTimer = Math.max(sUnit.burnTimer, 2.6);
+                  }
                   this.damageUnit(sUnit, Math.round(p.damage * 0.75), '#ffb830');
                 }
               }
             } else {
-              sound.playHit(false);
+              sound.playHit(false, !p.fromPlayer);
             }
             if (p.pierceLeft > 0) {
               p.pierceLeft--;
@@ -3594,9 +4971,14 @@ export class GameEngine {
       rig.root.position.set(u.x, u.dropHeight ?? 0, u.z);
       rig.body.rotation.y = u.facing;
 
-      // Chunky pixel-art walk bob & leg stride
+      // Chunky pixel-art walk bob & leg stride (Flying enemies hover high above their ground shadow!)
       const speed = Math.hypot(u.vx, u.vz);
-      if (speed > 0.25) {
+      if (u.isFlying) {
+        const hoverY = (u.flyHeight ?? 1.7) + Math.sin(this.battleElapsed * 6.5 + u.id) * 0.22;
+        rig.body.position.y = hoverY;
+        rig.leftLeg.rotation.x = 0.25;
+        rig.rightLeg.rotation.x = -0.15;
+      } else if (speed > 0.25) {
         u.walkPhase += dt * (7.5 + speed * 1.1);
         rig.body.position.y = Math.abs(Math.sin(u.walkPhase)) * 0.1;
         rig.leftLeg.rotation.x = Math.sin(u.walkPhase) * 0.55;
@@ -3615,9 +4997,13 @@ export class GameEngine {
         rig.weaponPivot.rotation.x = 0;
       }
 
-      // Dragon wing-flapping animation
+      // Wing-flapping animation (Bats rapid flutter, Chickens flap, Flying Demons & Dragons beat powerfully)
       if (rig.leftWing && rig.rightWing) {
-        const flap = Math.sin(this.battleElapsed * 5.2 + u.id) * 0.42;
+        const flapRate =
+          u.kind === 'bat' ? 14.5 : u.kind === 'chicken' ? 11.5 : u.kind === 'flying_demon' ? 7.8 : 5.2;
+        const flapAmp =
+          u.kind === 'bat' ? 0.72 : u.kind === 'chicken' ? 0.42 : u.kind === 'flying_demon' ? 0.54 : 0.42;
+        const flap = Math.sin(this.battleElapsed * flapRate + u.id) * flapAmp;
         rig.leftWing.rotation.z = flap;
         rig.rightWing.rotation.z = -flap;
       }
@@ -3663,11 +5049,14 @@ export class GameEngine {
         }
       }
 
-      // Overhead mini HP bar (billboarded toward camera, visible only when injured)
+      // Overhead mini HP bar (billboarded toward camera, visible only when injured & not main Boss)
       if (rig.hpBarBg && rig.hpBarFill) {
-        const damaged = u.hp < u.maxHp;
+        const damaged = !u.isBoss && u.hp < u.maxHp;
         rig.hpBarBg.visible = damaged;
         if (damaged) {
+          if (u.isFlying) {
+            rig.hpBarBg.position.y = (u.flyHeight ?? 1.7) + 1.45;
+          }
           rig.hpBarBg.quaternion.copy(camQuat);
           const ratio = Math.max(0.01, u.hp / u.maxHp);
           rig.hpBarFill.scale.x = ratio;
@@ -3725,6 +5114,13 @@ export class GameEngine {
   private clampToArena(u: Unit): void {
     const limit = this.arena.arenaRadius - u.radius - 0.35;
     const dist = Math.hypot(u.x, u.z);
+    if (u.enteringArena) {
+      // Allow off-screen enemies to run/fly into the arena; once inside, lock them in the ring!
+      if (dist <= limit - 0.8) {
+        u.enteringArena = false;
+      }
+      return;
+    }
     if (dist > limit) {
       u.x = (u.x / dist) * limit;
       u.z = (u.z / dist) * limit;
@@ -3816,11 +5212,7 @@ export class GameEngine {
     }
 
     const skeletonBreakdown = this.getSkeletonBreakdown();
-    const skeletonCount =
-      skeletonBreakdown.basic +
-      skeletonBreakdown.archer +
-      skeletonBreakdown.healer +
-      skeletonBreakdown.brute;
+    const skeletonCount = this.countAllSkeletons();
 
     const isSkirmish = this.campaignState?.mode === 'skirmish';
     const nodeTitle = isSkirmish
