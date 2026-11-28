@@ -1668,38 +1668,32 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
     )
   );
 
-  const selected: ShopItem[] = [];
-  const usedStores = new Set<ShopStoreId>();
-
-  // When Royal Gold >= 50% (or Smuggler was already bought at this town), keep the Smuggler store in slot 0
-  if (state.royalGold >= 50 || boughtStores.has('store_smuggler')) {
-    const sabotage = fullCatalog.find((it) => getShopStoreId(it.id) === 'store_smuggler');
-    if (sabotage) {
-      selected.push(sabotage);
-      usedStores.add('store_smuggler');
-    }
-  }
-
-  // Deterministic seeded Fisher-Yates shuffle of remaining stores so all 5 merchants are always distinct
-  const remaining = fullCatalog.filter((it) => !usedStores.has(getShopStoreId(it.id)));
+  // Deterministic seeded Fisher-Yates shuffle over the FULL catalog so store order never shifts mid-visit!
+  const shuffled = [...fullCatalog];
   let rng = seed || 1337;
-  for (let i = remaining.length - 1; i > 0; i--) {
+  for (let i = shuffled.length - 1; i > 0; i--) {
     rng = Math.imul(rng ^ (rng >>> 15), 2246822519) >>> 0;
     const j = rng % (i + 1);
-    const tmp = remaining[i];
-    remaining[i] = remaining[j];
-    remaining[j] = tmp;
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
   }
-  for (const candidate of remaining) {
-    if (selected.length >= SHOP_ITEMS_PER_VISIT) break;
-    const storeId = getShopStoreId(candidate.id);
-    if (!usedStores.has(storeId)) {
-      selected.push(candidate);
-      usedStores.add(storeId);
+
+  const selected = shuffled.slice(0, SHOP_ITEMS_PER_VISIT);
+
+  // When Royal Gold >= 50% (or Smuggler was already bought here), guarantee Smuggler is among the 5 booths
+  // without perturbing the other 4 booths!
+  if (
+    (state.royalGold >= 50 || boughtStores.has('store_smuggler')) &&
+    !selected.some((it) => getShopStoreId(it.id) === 'store_smuggler')
+  ) {
+    const sabotage = shuffled.find((it) => getShopStoreId(it.id) === 'store_smuggler');
+    if (sabotage && selected.length > 0) {
+      selected[selected.length - 1] = sabotage;
     }
   }
 
-  return selected.slice(0, SHOP_ITEMS_PER_VISIT).map((item) =>
+  return selected.map((item) =>
     boughtStores.has(getShopStoreId(item.id))
       ? { ...item, disabledReason: 'Sold Out (1 per store per town)' }
       : item
