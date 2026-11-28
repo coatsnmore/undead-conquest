@@ -990,14 +990,103 @@ body {
   letter-spacing: 0.05em;
 }
 
-/* Pause Modal with Embedded Progress Map */
+/* Pause Modal with Live King Portrait & Embedded Progress Map */
 .pause-modal {
-  width: min(980px, 95vw);
+  width: min(1060px, 96vw);
   max-height: 92vh;
-  padding: 22px 26px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.pause-body {
+  display: grid;
+  grid-template-columns: 228px 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.king-portrait-card {
+  background: linear-gradient(180deg, rgba(24, 18, 26, 0.96) 0%, rgba(11, 9, 14, 0.98) 100%);
+  border: 2px solid var(--border-gold);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+}
+
+.king-portrait-card.el-fire {
+  border-color: #ff6b24;
+  box-shadow: inset 0 0 18px rgba(255, 107, 36, 0.22), 0 0 18px rgba(255, 90, 30, 0.24);
+}
+
+.king-portrait-card.el-ice {
+  border-color: #6ec9f0;
+  box-shadow: inset 0 0 18px rgba(110, 201, 240, 0.22), 0 0 18px rgba(90, 200, 255, 0.24);
+}
+
+.king-portrait-card.el-lightning {
+  border-color: #b78cff;
+  box-shadow: inset 0 0 18px rgba(183, 140, 255, 0.22), 0 0 18px rgba(170, 120, 255, 0.24);
+}
+
+.king-portrait-card.el-omni {
+  border-color: #ffe07a;
+  box-shadow: inset 0 0 22px rgba(255, 224, 122, 0.28), 0 0 22px rgba(255, 200, 80, 0.34);
+}
+
+.king-portrait-frame {
+  width: 200px;
+  height: 220px;
+  border: 1px solid rgba(255, 224, 154, 0.35);
+  overflow: hidden;
+  background: #0d0a10;
+  position: relative;
+}
+
+.king-portrait-canvas {
+  display: block;
+  width: 200px;
+  height: 220px;
+}
+
+.king-portrait-eyebrow {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.king-portrait-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f4e6c8;
+  line-height: 1.25;
+}
+
+.king-portrait-badge {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.king-portrait-meta {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.pause-map-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 
 .pause-actions {

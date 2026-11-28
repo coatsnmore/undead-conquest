@@ -7,6 +7,7 @@ import {
   TOWN_THEME_META,
 } from '../campaign/mapGen';
 import type { MenuGamepadEvent } from '../core/input';
+import { KingPortraitRenderer } from './kingPortrait';
 import {
   ROMAN_TIER,
   SPELL_DEFS,
@@ -48,17 +49,26 @@ export class OverlayManager {
   private openedAt = 0;
   private focusIndex = 0;
   private padStatusEl: HTMLElement | null = null;
+  private portraitRenderer: KingPortraitRenderer | null = null;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly callbacks: OverlayCallbacks
   ) {}
 
+  private disposePortrait(): void {
+    if (this.portraitRenderer) {
+      this.portraitRenderer.dispose();
+      this.portraitRenderer = null;
+    }
+  }
+
   private canInteract(): boolean {
     return performance.now() - this.openedAt >= 350;
   }
 
   private markOpened(isPause = false): void {
+    this.disposePortrait();
     this.isOpen = true;
     this.isPauseOpen = isPause;
     this.openedAt = performance.now();
@@ -67,6 +77,7 @@ export class OverlayManager {
   }
 
   public hide(): void {
+    this.disposePortrait();
     this.isOpen = false;
     this.isPauseOpen = false;
     this.padStatusEl = null;
@@ -169,14 +180,14 @@ export class OverlayManager {
       mapSectionHtml = `
         <div class="realm-progress-wrap" style="margin:0">
           <div class="realm-progress-head">
-            <span>Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName} (${kingMeta.icon} ${state.activeKingName})</span>
+            <span>Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName}</span>
             <span>${progressPct}% to Omniking</span>
           </div>
           <div class="realm-progress-track">
             <div class="realm-progress-fill" style="width:${progressPct}%"></div>
           </div>
         </div>
-        <div class="map-canvas-wrap" id="pause-map-stage" style="height:290px">
+        <div class="map-canvas-wrap" id="pause-map-stage" style="height:282px">
           <svg class="map-svg">${linesSvg.join('')}</svg>
         </div>
       `;
@@ -190,6 +201,14 @@ export class OverlayManager {
         </div>
       `;
     }
+
+    const kingFlavor: Record<string, string> = {
+      fire: 'Commands sweeping infernal flame rings & scorched legions.',
+      ice: 'Unleashes freezing permafrost blizzards across the citadel.',
+      lightning: 'Calls down rapid multi-strike storm bolts from the clouds.',
+      omni: 'Masters Fire, Ice & Storm atop the Eternal Throne (Level 20).',
+    };
+    const enemyHpBonus = Math.round((state.realmLevel - 1) * 24);
 
     this.root.innerHTML = `
       <div class="overlay-backdrop">
@@ -210,7 +229,27 @@ export class OverlayManager {
             </div>
           </div>
 
-          ${mapSectionHtml}
+          <div class="pause-body">
+            <div class="king-portrait-card el-${state.activeKingElement}">
+              <div class="king-portrait-eyebrow">Region Sovereign</div>
+              <div class="king-portrait-frame">
+                <canvas class="king-portrait-canvas" id="pause-king-canvas" width="200" height="220"></canvas>
+              </div>
+              <div class="king-portrait-name">${state.activeKingName}</div>
+              <div class="king-portrait-badge" style="color:${kingMeta.color}">
+                ${kingMeta.icon} ${kingMeta.label} · Realm ${state.realmLevel}
+              </div>
+              <div class="king-portrait-meta">
+                ${kingFlavor[state.activeKingElement] ?? ''}${
+                  enemyHpBonus > 0 ? `<br/><strong style="color:#ff9466">+${enemyHpBonus}% Realm Scaling</strong>` : ''
+                }
+              </div>
+            </div>
+
+            <div class="pause-map-col">
+              ${mapSectionHtml}
+            </div>
+          </div>
 
           <div class="pause-actions">
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
@@ -223,6 +262,12 @@ export class OverlayManager {
         </div>
       </div>
     `;
+
+    // Spin up live animated 3D closeup King portrait!
+    const portraitCanvas = this.root.querySelector('#pause-king-canvas') as HTMLCanvasElement | null;
+    if (portraitCanvas) {
+      this.portraitRenderer = new KingPortraitRenderer(portraitCanvas, state.activeKingElement);
+    }
 
     // Populate embedded read-only progress map nodes
     const stage = this.root.querySelector('#pause-map-stage');
