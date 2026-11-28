@@ -296,6 +296,106 @@ export function isDragonBossKind(kind: UnitKind): boolean {
   return kind === 'dragon_fire' || kind === 'dragon_ice' || kind === 'dragon_lightning';
 }
 
+export function isAllyDragonKind(kind: UnitKind): boolean {
+  return (
+    kind === 'ally_dragon_fire' ||
+    kind === 'ally_dragon_ice' ||
+    kind === 'ally_dragon_lightning'
+  );
+}
+
+/**
+ * Tuning constants for Friendly Undead Dragon Lieutenants' Sky-Swoop Fly-Dash ability.
+ */
+export const ALLY_DRAGON_FLY_DASH = {
+  durationSec: 0.78,
+  cooldownSec: 7.2,
+  minRange: 5.5,
+  maxRange: 17.5,
+  peakAltitude: 3.4,
+  impactRadius: 4.4,
+  damageMult: 1.55,
+  trailDamageMult: 0.55,
+} as const;
+
+/**
+ * Pure deterministic aerial trajectory curve for a Friendly Dragon's Fly-Dash swoop:
+ * rises smoothly to peakAltitude mid-flight, noses upward on takeoff and downward on slam.
+ */
+export function computeFlyDashArc(progress: number): {
+  altitude: number;
+  pitchRad: number;
+  wingFlapRate: number;
+} {
+  const p = Math.max(0, Math.min(1, progress));
+  return {
+    altitude: Math.sin(p * Math.PI) * ALLY_DRAGON_FLY_DASH.peakAltitude,
+    pitchRad: -Math.cos(p * Math.PI) * 0.34,
+    wingFlapRate: 12.5,
+  };
+}
+
+/**
+ * Tuning constants for Rogue Intruder Dragons (Special Event: Dragon Egg Intrusion):
+ * Significantly tougher than standard lair dragons, faster special cadence, and armed
+ * with a colossal 10.2m telegraphed Cataclysm AoE affecting both player & townsfolk.
+ */
+export const ROGUE_DRAGON_TUNING = {
+  hpMult: 1.38,
+  damageMult: 1.24,
+  speedMult: 1.12,
+  specialCooldownScale: 0.82,
+  megaAoeRadius: 10.2,
+  megaAoeDelaySec: 1.55,
+  megaAoeDamageMult: 1.48,
+  goldBounty: 95,
+} as const;
+
+/**
+ * Computes an unobstructed boss spawn point that is BOTH:
+ * 1) Strictly inside the structure-free open arena clearing (radius <= arenaRadius - 7.0)
+ *    and biased away from the (+x, +z) isometric camera foreground so NO perimeter cottages,
+ *    trees, windmills, watchtowers, or castle walls ever block the camera's view of the boss.
+ * 2) Maximally distant ("further away") from the player's current position (>= 15m away).
+ */
+export function computeClearBossSpawnPos(
+  arenaRadius: number,
+  playerX: number,
+  playerZ: number,
+  jitterRad = 0
+): { x: number; z: number } {
+  const clearRadius = Math.max(12, arenaRadius - 7.2); // 24.8m inside 32m arena -> 7+ meters clear of all perimeter structures!
+  // Isometric camera sits at (+26, +31, +26); angles in the back hemisphere (-x / -z) have zero foreground structures
+  const candidateAngles = [
+    -Math.PI * 0.75, // straight back-center (-x, -z)
+    -Math.PI * 0.92, // upper-left (-x, slight -z)
+    -Math.PI * 0.58, // upper-right (slight -x, -z)
+    Math.PI * 0.88,  // far left (-x, slight +z)
+    -Math.PI * 0.38, // far right (+x, -z)
+  ];
+
+  let bestX = Math.cos(-Math.PI * 0.75) * clearRadius;
+  let bestZ = Math.sin(-Math.PI * 0.75) * clearRadius;
+  let bestScore = -Infinity;
+
+  for (const baseA of candidateAngles) {
+    const a = baseA + jitterRad;
+    const cx = Math.cos(a) * clearRadius;
+    const cz = Math.sin(a) * clearRadius;
+    const distToPlayer = Math.hypot(cx - playerX, cz - playerZ);
+    // Favor points far from the player AND well clear of the (+x, +z) foreground edge
+    const camClarityBonus = -(cx + cz) * 0.22;
+    const score = distToPlayer + camClarityBonus;
+    if (score > bestScore) {
+      bestScore = score;
+      bestX = cx;
+      bestZ = cz;
+    }
+  }
+
+  return { x: bestX, z: bestZ };
+}
+
 /**
  * Pure deterministic phase calculator for the Dragon Fly-In, Landing & NPC Roasting Cutscene:
  * 1. 'fly_in' — Dragon swoops in from high off-screen toward the arena landing zone

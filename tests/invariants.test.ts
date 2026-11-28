@@ -7,6 +7,9 @@ import {
   createInitialCampaignState,
   generateKingdomMap,
   generateRegionAtlas,
+  getShopStoreId,
+  recordShopPurchase,
+  SHOP_ITEMS_PER_VISIT,
 } from '../src/campaign/mapGen';
 import {
   buildLocationTerrainSvg,
@@ -47,6 +50,7 @@ import {
 } from '../src/scene/ambientWorldSpec';
 import {
   getShopBoothArchetype,
+  getShopBoothSlotsForCount,
   getShopMarketCrowdPlan,
   resolveShopTownContext,
   SHOP_BOOTH_SLOTS,
@@ -61,7 +65,10 @@ import {
 } from '../src/sim/audio';
 import { HAZARD_TUNING } from '../src/sim/hazards';
 import {
+  ALLY_DRAGON_FLY_DASH,
+  computeClearBossSpawnPos,
   computeDragonArrivalPhase,
+  computeFlyDashArc,
   computeOffscreenSpawnRadius,
   computeTownTeleportPhase,
   computeUnitScaling,
@@ -69,9 +76,11 @@ import {
   DRAGON_ARRIVAL_TOTAL_SEC,
   getBossDialogue,
   getRoyalGoldAlert,
+  isAllyDragonKind,
   isDragonBossKind,
   isValidCombatTarget,
   pickNextSkeletonKind,
+  ROGUE_DRAGON_TUNING,
   TOWN_TELEPORT_ARRIVE_SEC,
   TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
@@ -253,19 +262,55 @@ describe('Campaign & Progression Invariants', () => {
     assert.equal(state.spellLevels.firestorm, tierBefore + 1);
   });
 
-  it('Dark Market shop disables Bribe Tax Collectors at 0% Royal Gold and enables above 0%', () => {
+  it('Dark Market shop stocks strictly 5 merchants per town, each selling 1 item per town & guarantees Sabotage at >=50% Royal Gold', () => {
     const state = createInitialCampaignState('campaign', 'standard');
     state.royalGold = 0;
     const itemsAtZero = buildShopItems(state);
-    assert.equal(itemsAtZero.length, 6);
-    const bribeZero = itemsAtZero.find((i) => i.id === 'shop_sabotage')!;
-    assert.ok(bribeZero.disabledReason);
+    assert.equal(itemsAtZero.length, SHOP_ITEMS_PER_VISIT);
+    assert.equal(itemsAtZero.length, 5);
+
+    // Buying 1 item from a merchant marks that booth Sold Out at this town; advancing towns stocks 5 fresh merchants
+    const firstItem = itemsAtZero[0];
+    recordShopPurchase(state, firstItem.id);
+    const afterBuy = buildShopItems(state);
+    assert.equal(afterBuy.length, 5);
+    assert.ok(afterBuy.find((i) => i.id === firstItem.id)?.disabledReason?.includes('Sold Out'));
+
+    state.currentNodeId = state.nodes[0].id;
+    const nextTownItems = buildShopItems(state);
+    assert.equal(nextTownItems.length, 5);
+    assert.ok(nextTownItems.every((i) => !i.disabledReason?.includes('Sold Out')));
 
     state.royalGold = 60;
     const bribeHigh = buildShopItems(state).find((i) => i.id === 'shop_sabotage')!;
+    assert.ok(bribeHigh, 'Bribe Tax Collectors must appear among the 5 merchants when Royal Gold >= 50%');
     assert.equal(bribeHigh.disabledReason, undefined);
     bribeHigh.apply(state);
+    recordShopPurchase(state, bribeHigh.id);
     assert.equal(state.royalGold, 42);
+    // Even after Royal Gold drops below 50%, the Smuggler store remains Sold Out instead of swapping in a 6th store!
+    const afterBribe = buildShopItems(state);
+    assert.equal(afterBribe.length, 5);
+    assert.ok(afterBribe.find((i) => i.id === 'shop_sabotage')?.disabledReason?.includes('Sold Out'));
+
+    // Dynamic-ID stores (Grimoires switching spells & Foundry switching Golem->Fortify) still strictly sell 1 item per town!
+    assert.equal(getShopStoreId('shop_spell_firestorm'), getShopStoreId('shop_spell_frost_nova'));
+    assert.equal(getShopStoreId('shop_forge_golem'), getShopStoreId('shop_fortify_lieutenants'));
+    const freshTown = state.nodes[1] ?? state.nodes[0];
+    state.currentNodeId = `${freshTown.id}_store_cap_test`;
+    state.royalGold = 10;
+    const storeTestItems = buildShopItems(state);
+    assert.equal(storeTestItems.length, 5);
+    for (const it of storeTestItems) {
+      it.apply(state);
+      recordShopPurchase(state, it.id);
+    }
+    const afterBuyingAll5 = buildShopItems(state);
+    assert.equal(afterBuyingAll5.length, 5);
+    assert.ok(
+      afterBuyingAll5.every((it) => it.disabledReason?.includes('Sold Out')),
+      'Buying 1 item from each of the 5 merchants must mark ALL 5 Sold Out for this town (even when spell/golem IDs change!)'
+    );
   });
 });
 
@@ -803,9 +848,17 @@ describe('Mountain Town & Special Events Invariants', () => {
 
     const shopState = createInitialCampaignState('campaign', 'standard');
     const shopItems = buildShopItems(shopState);
-    assert.equal(shopItems.length, 6);
+    assert.equal(shopItems.length, 5, 'Each Dark Market must feature 5 merchants');
+    const fiveSlots = getShopBoothSlotsForCount(shopItems.length);
+    assert.equal(fiveSlots.length, 5);
+    assert.equal(fiveSlots[2].screenOrderX, 0, '5-merchant shop must center its middle booth symmetrically');
+    for (let i = 1; i < fiveSlots.length; i++) {
+      assert.ok(fiveSlots[i].screenOrderX > fiveSlots[i - 1].screenOrderX);
+      const d = Math.hypot(fiveSlots[i].x - fiveSlots[i - 1].x, fiveSlots[i].z - fiveSlots[i - 1].z);
+      assert.ok(d >= 4.0, `Adjacent 5-merchant booths ${i - 1} and ${i} must have generous spacing`);
+    }
     const boothKinds = new Set(shopItems.map((it) => getShopBoothArchetype(it.id).propKind));
-    assert.equal(boothKinds.size, 6, 'Every Dark Market shop option must map to its own distinct booth archetype');
+    assert.equal(boothKinds.size, 5, 'All 5 Dark Market merchants must map to distinct booth archetypes');
 
     // Resolves every town theme accurately from the player's current town node
     const allTownThemes = ['neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning', 'omni'] as const;
@@ -945,5 +998,43 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.ok(gatesSvg.includes('tree-graveyard-gates'), 'Talent tree backdrop must include graveyard gates behind the tree');
     const shovelSvg = buildTalentTreeShovelSvg(TALENT_TREE_CANVAS.soilY);
     assert.ok(shovelSvg.includes('tree-abandoned-shovel'), 'Talent tree ground must include an empty shovel');
+
+    // 15. Friendly Undead Dragon Sky-Swoop Fly-Dash special ability invariants
+    assert.equal(isAllyDragonKind('ally_dragon_fire'), true);
+    assert.equal(isAllyDragonKind('ally_dragon_ice'), true);
+    assert.equal(isAllyDragonKind('ally_dragon_lightning'), true);
+    assert.equal(isAllyDragonKind('dragon_fire'), false);
+    assert.ok(ALLY_DRAGON_FLY_DASH.maxRange > ALLY_DRAGON_FLY_DASH.minRange);
+    assert.ok(ALLY_DRAGON_FLY_DASH.damageMult > 1.2);
+
+    const dashLaunch = computeFlyDashArc(0);
+    const dashApex = computeFlyDashArc(0.5);
+    const dashLand = computeFlyDashArc(1);
+    assert.ok(Math.abs(dashLaunch.altitude) < 0.01 && dashLaunch.pitchRad < 0, 'Fly-dash launches from ground pitching upward');
+    assert.ok(dashApex.altitude >= ALLY_DRAGON_FLY_DASH.peakAltitude - 0.05, 'Fly-dash reaches aerial peak mid-swoop');
+    assert.ok(Math.abs(dashLand.altitude) < 0.01 && dashLand.pitchRad > 0, 'Fly-dash slams back down pitching nose-down');
+
+    // 16. Apex Rogue Dragon difficulty & colossal Large AoE ability invariants
+    assert.ok(ROGUE_DRAGON_TUNING.hpMult >= 1.35, 'Rogue Dragons must be substantially tougher than standard lair dragons');
+    assert.ok(ROGUE_DRAGON_TUNING.damageMult >= 1.2, 'Rogue Dragons must hit harder');
+    assert.ok(ROGUE_DRAGON_TUNING.megaAoeRadius >= 9.5, 'Rogue Dragons must have a massive Large AoE ability');
+    assert.ok(ROGUE_DRAGON_TUNING.megaAoeDamageMult >= 1.4);
+
+    // 17. Unobstructed, distant Boss spawn placement invariants (strictly inside arena, clear of structures & far from player)
+    const testPlayerPositions: Array<[number, number]> = [
+      [0, 0],
+      [-12, -12],
+      [14, 14],
+      [-18, 8],
+      [10, -15],
+    ];
+    for (const [px, pz] of testPlayerPositions) {
+      const sp = computeClearBossSpawnPos(32, px, pz, 0);
+      const rFromCenter = Math.hypot(sp.x, sp.z);
+      const distFromPlayer = Math.hypot(sp.x - px, sp.z - pz);
+      assert.ok(rFromCenter <= 25.5, `Boss spawn must stay inside open clearing away from perimeter structures (r=${rFromCenter.toFixed(1)})`);
+      assert.ok(distFromPlayer >= 18.0, `Boss must spawn far away from player (dist=${distFromPlayer.toFixed(1)})`);
+      assert.ok(sp.x + sp.z < 12, 'Boss spawn must stay clear of (+x,+z) foreground structures blocking the isometric camera');
+    }
   });
 });

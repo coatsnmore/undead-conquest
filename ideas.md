@@ -27,6 +27,12 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- change it to 5 merchants in the dark market, but each sells 1 item.
+- stores in the shop should only sell 1 item each per town
+- put a limit on shop items. only 3 items per shop.
+- spawn bosses further away so we can definitely see them without structures in front of them.
+- make the rogue dragons harder and have a large AEO ability
+- friendly dragons should be able to fly dash as a special ability
 - fix "hic sunt dracones" on map, its off the map, expand the whole map so all of the illustrations fit within in it. put the compass on the map. put all the background images on the map. the map ona  table. the table on a floor. a chair nearby. and a roaring fire in the background. the map should take most the of the screen space.
 - make the markets more dynamic; add other NPCs, dogs, horses, carts, etc. milling about in the background
 - put the graveyard fence and gate to all the way in the background and distant in the fog

@@ -4,7 +4,7 @@ import type { ShopItem } from '../campaign/mapGen';
 import type { CampaignState, UnitVisualRig } from '../types';
 import {
   getShopBoothArchetype,
-  SHOP_BOOTH_SLOTS,
+  getShopBoothSlotsForCount,
   SHOP_PLAZA_CENTER,
   type ShopBoothPropKind,
   type ShopTownThemeConfig,
@@ -82,9 +82,9 @@ export class ShopScene3D {
     this.crowd = new ShopMarketCrowd(townContext);
     this.root.add(this.crowd.group);
 
-    const count = Math.min(items.length, SHOP_BOOTH_SLOTS.length);
-    for (let i = 0; i < count; i++) {
-      const slot = SHOP_BOOTH_SLOTS[i];
+    const slots = getShopBoothSlotsForCount(items.length);
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
       const item = items[i];
       const built = this.buildBooth(i, slot.x, slot.z, item, townContext, state);
       this.booths.push(built);
@@ -229,8 +229,13 @@ export class ShopScene3D {
     vendorRig.root.position.set(-0.28, 0.22, -0.45);
     group.add(vendorRig.root);
 
-    // 7. Specialized Floating Display Relic / Wares on the Counter
+    // 7. Specialized Floating Display Relic / Wares on the Counter (hidden once Sold Out!)
+    const isSoldOut = Boolean(item.disabledReason?.startsWith('Sold Out'));
     const { display, baseY } = this.buildBoothDisplayProps(group, arch.propKind, arch.accentHex);
+    if (isSoldOut) {
+      display.visible = false;
+      lanternLight.intensity = 4;
+    }
 
     // 8. Ground Selection Ring in front of the booth
     const selectRing = new THREE.Mesh(

@@ -1465,8 +1465,61 @@ export interface ShopItem {
   apply: (state: CampaignState) => void;
 }
 
+export const SHOP_ITEMS_PER_VISIT = 5;
+
+export type ShopStoreId =
+  | 'store_ossuary'
+  | 'store_grimoire'
+  | 'store_foundry'
+  | 'store_apothecary'
+  | 'store_armory'
+  | 'store_smuggler';
+
+/**
+ * Maps any Dark Market ShopItem ID (including dynamic spell-tier or golem/fortify items)
+ * to its canonical store booth ID so each store strictly sells at most 1 item per town!
+ */
+export function getShopStoreId(itemId: string): ShopStoreId {
+  if (itemId.startsWith('shop_ossuary')) return 'store_ossuary';
+  if (itemId.startsWith('shop_spell')) return 'store_grimoire';
+  if (itemId.startsWith('shop_forge_golem') || itemId.startsWith('shop_fortify_lieutenants')) {
+    return 'store_foundry';
+  }
+  if (itemId.startsWith('shop_phylactery')) return 'store_apothecary';
+  if (itemId.startsWith('shop_shield')) return 'store_armory';
+  return 'store_smuggler';
+}
+
+export function getShopLocationKey(state: CampaignState): string {
+  return `${state.realmLevel}:${state.currentRegionId ?? 'r0'}:${state.currentNodeId ?? 'entry'}`;
+}
+
+export function recordShopPurchase(state: CampaignState, itemId: string): void {
+  const key = getShopLocationKey(state);
+  const storeId = getShopStoreId(itemId);
+  if (!state.shopPurchasesByLocation) {
+    state.shopPurchasesByLocation = {};
+  }
+  const bought = state.shopPurchasesByLocation[key] ?? [];
+  if (!bought.includes(storeId)) {
+    bought.push(storeId);
+    state.shopPurchasesByLocation[key] = bought;
+  }
+}
+
+function hashShopKey(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
 /**
  * Dark Market inventory where the Necromancer spends Stolen Gold between battles.
+ * Limited strictly to 5 curated merchants per town visit, each selling 1 item per town
+ * (deterministic per town so closing and reopening never rerolls stock; conquering a new town refreshes stock).
  */
 export function buildShopItems(state: CampaignState): ShopItem[] {
   const upgradeable = SPELL_ORDER.filter((id) => (state.spellLevels[id] ?? 1) < 3).sort(
@@ -1550,7 +1603,7 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
           },
         };
 
-  return [
+  const fullCatalog: ShopItem[] = [
     {
       id: 'shop_ossuary',
       icon: '💀',
@@ -1604,4 +1657,51 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
       },
     },
   ];
+
+  // Deterministically curate exactly 3 stores per town shop visit — each store sells strictly 1 item per town!
+  const shopKey = getShopLocationKey(state);
+  const seed = hashShopKey(shopKey);
+  const rawBought = state.shopPurchasesByLocation?.[shopKey] ?? [];
+  const boughtStores = new Set<ShopStoreId>(
+    rawBought.map((entry) =>
+      entry.startsWith('store_') ? (entry as ShopStoreId) : getShopStoreId(entry)
+    )
+  );
+
+  const selected: ShopItem[] = [];
+  const usedStores = new Set<ShopStoreId>();
+
+  // When Royal Gold >= 50% (or Smuggler was already bought at this town), keep the Smuggler store in slot 0
+  if (state.royalGold >= 50 || boughtStores.has('store_smuggler')) {
+    const sabotage = fullCatalog.find((it) => getShopStoreId(it.id) === 'store_smuggler');
+    if (sabotage) {
+      selected.push(sabotage);
+      usedStores.add('store_smuggler');
+    }
+  }
+
+  // Deterministic seeded Fisher-Yates shuffle of remaining stores so all 5 merchants are always distinct
+  const remaining = fullCatalog.filter((it) => !usedStores.has(getShopStoreId(it.id)));
+  let rng = seed || 1337;
+  for (let i = remaining.length - 1; i > 0; i--) {
+    rng = Math.imul(rng ^ (rng >>> 15), 2246822519) >>> 0;
+    const j = rng % (i + 1);
+    const tmp = remaining[i];
+    remaining[i] = remaining[j];
+    remaining[j] = tmp;
+  }
+  for (const candidate of remaining) {
+    if (selected.length >= SHOP_ITEMS_PER_VISIT) break;
+    const storeId = getShopStoreId(candidate.id);
+    if (!usedStores.has(storeId)) {
+      selected.push(candidate);
+      usedStores.add(storeId);
+    }
+  }
+
+  return selected.slice(0, SHOP_ITEMS_PER_VISIT).map((item) =>
+    boughtStores.has(getShopStoreId(item.id))
+      ? { ...item, disabledReason: 'Sold Out (1 per store per town)' }
+      : item
+  );
 }

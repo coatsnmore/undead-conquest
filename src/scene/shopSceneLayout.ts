@@ -62,6 +62,52 @@ export const SHOP_BOOTH_SLOTS: readonly ShopBoothSlot[] = BOOTH_SCREEN_ARCS.map(
   screenOrderX: s,
 }));
 
+/**
+ * Symmetrical 3-booth crescent slots centered cleanly across the bazaar plaza
+ * for the 3-item-per-shop limit (Left, Center, Right).
+ */
+const THREE_BOOTH_SCREEN_ARCS: ReadonlyArray<{ s: number; u: number }> = [
+  { s: -6.4, u: 3.5 },
+  { s: 0.0, u: 5.5 },
+  { s: 6.4, u: 3.5 },
+];
+
+export const SHOP_THREE_BOOTH_SLOTS: readonly ShopBoothSlot[] = THREE_BOOTH_SCREEN_ARCS.map(
+  ({ s, u }, index) => ({
+    index,
+    x: +((s - u) * INV_SQRT2).toFixed(2),
+    z: +((-s - u) * INV_SQRT2).toFixed(2),
+    screenOrderX: s,
+  })
+);
+
+/**
+ * Symmetrical 5-booth crescent slots centered cleanly across the bazaar plaza
+ * for the 5-merchant Dark Market (each merchant sells 1 item per town).
+ */
+const FIVE_BOOTH_SCREEN_ARCS: ReadonlyArray<{ s: number; u: number }> = [
+  { s: -8.6, u: 2.1 },
+  { s: -4.4, u: 4.7 },
+  { s: 0.0, u: 5.7 },
+  { s: 4.4, u: 4.7 },
+  { s: 8.6, u: 2.1 },
+];
+
+export const SHOP_FIVE_BOOTH_SLOTS: readonly ShopBoothSlot[] = FIVE_BOOTH_SCREEN_ARCS.map(
+  ({ s, u }, index) => ({
+    index,
+    x: +((s - u) * INV_SQRT2).toFixed(2),
+    z: +((-s - u) * INV_SQRT2).toFixed(2),
+    screenOrderX: s,
+  })
+);
+
+export function getShopBoothSlotsForCount(count: number): readonly ShopBoothSlot[] {
+  if (count <= 3) return SHOP_THREE_BOOTH_SLOTS.slice(0, Math.max(0, count));
+  if (count <= 5) return SHOP_FIVE_BOOTH_SLOTS.slice(0, count);
+  return SHOP_BOOTH_SLOTS.slice(0, Math.min(count, SHOP_BOOTH_SLOTS.length));
+}
+
 export const SHOP_PLAZA_CENTER = { x: 1.55, z: 1.55 } as const;
 
 const THEME_CONFIGS: Record<TownTheme, Omit<ShopTownThemeConfig, 'townName' | 'isCastle'>> = {

@@ -817,6 +817,14 @@ export interface Unit {
   chargeCooldown?: number;
   chargeDirX?: number;
   chargeDirZ?: number;
+  flyDashTimer?: number;
+  flyDashDuration?: number;
+  flyDashCooldown?: number;
+  flyDashStartX?: number;
+  flyDashStartZ?: number;
+  flyDashTargetX?: number;
+  flyDashTargetZ?: number;
+  flyDashHitIds?: number[];
   strafeDir?: number;
   strafeTimer?: number;
   rivalSummonTimer?: number;
@@ -989,6 +997,8 @@ export interface CampaignState {
   totalDamageDealt: number;
   runTimeSeconds: number;
   conqueredRegions: string[];
+  /** Tracks purchased Dark Market item IDs per town shop key so each shop stocks 3 limited items. */
+  shopPurchasesByLocation?: Record<string, string[]>;
 }
 
 export interface RewardOption {

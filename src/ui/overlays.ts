@@ -1861,6 +1861,7 @@ export class OverlayManager {
           </div>
 
           <div class="shop-scene-stats">
+            <div>Stock: <strong style="color:#78e08f">${items.filter((it) => !it.disabledReason?.startsWith('Sold Out')).length} / ${items.length}</strong></div>
             <div>Stolen Gold: <strong style="color:#ffd166;font-size:15px">🪙 ${Math.floor(state.stolenGold)}g</strong></div>
             <div>Royal Pool: <strong style="color:${state.royalGold >= 75 ? '#e05246' : state.royalGold >= 50 ? '#ff9f43' : '#d4a644'}">${Math.floor(state.royalGold)}%</strong></div>
             <div>Skeletons: <strong>${state.startingSkeletons} / ${state.skeletonCap}</strong></div>
@@ -1954,6 +1955,7 @@ export class OverlayManager {
 
     items.forEach((item, idx) => {
       const arch = getShopBoothArchetype(item.id);
+      const isSoldOut = Boolean(item.disabledReason?.startsWith('Sold Out'));
       const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
       const tag = document.createElement('button');
       tag.type = 'button';
@@ -1962,7 +1964,7 @@ export class OverlayManager {
       tag.innerHTML = `
         <span class="shop-booth-tag-icon">${item.icon}</span>
         <span class="shop-booth-tag-name">${arch.boothLabel}</span>
-        <span class="shop-booth-tag-price ${canAfford ? '' : 'unaffordable'}">🪙 ${item.cost}g</span>
+        <span class="shop-booth-tag-price ${canAfford ? '' : 'unaffordable'}">${isSoldOut ? '✓ SOLD' : `🪙 ${item.cost}g`}</span>
       `;
       tag.addEventListener('mouseenter', () => {
         if (selectedIndex !== idx) {

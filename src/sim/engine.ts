@@ -9,16 +9,21 @@ import type { ShopItem } from '../campaign/mapGen';
 import { sound } from './audio';
 import { HazardSystem } from './hazards';
 import {
+  ALLY_DRAGON_FLY_DASH,
+  computeClearBossSpawnPos,
   computeDragonArrivalPhase,
+  computeFlyDashArc,
   computeOffscreenSpawnRadius,
   computeTownTeleportPhase,
   computeUnitScaling,
   DRAGON_ARRIVAL_TOTAL_SEC,
   getBossDialogue,
   getRoyalGoldAlert,
+  isAllyDragonKind,
   isDragonBossKind,
   isValidCombatTarget,
   pickNextSkeletonKind,
+  ROGUE_DRAGON_TUNING,
   TOWN_TELEPORT_ARRIVE_SEC,
   TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
@@ -870,6 +875,8 @@ export class GameEngine {
       teleportCooldown: 3.2 + Math.random() * 2.5,
       chargeCooldown: 1.8 + Math.random() * 2.4,
       chargeTimer: 0,
+      flyDashCooldown: 2.4 + Math.random() * 1.8,
+      flyDashTimer: 0,
       strafeDir: Math.random() < 0.5 ? 1 : -1,
       strafeTimer: 1.6 + Math.random() * 1.8,
       rivalSummonTimer: 4.5,
@@ -1322,12 +1329,17 @@ export class GameEngine {
       bossKind = 'squirrel_king';
     }
 
-    const angle = Math.random() * Math.PI * 2;
-    const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5);
-    const bx = Math.cos(angle) * r;
-    const bz = Math.sin(angle) * r;
+    // Spawn bosses far from the player AND strictly inside the unobstructed open clearing
+    // (away from the +x/+z camera foreground so no cottages, trees, or towers ever block sight!)
+    const { x: bx, z: bz } = computeClearBossSpawnPos(
+      this.arena.arenaRadius,
+      this.player?.x ?? 0,
+      this.player?.z ?? 0,
+      (Math.random() - 0.5) * 0.22
+    );
 
     const boss = this.spawnUnit(bossKind, 'enemy', bx, bz);
+    boss.enteringArena = false;
     boss.isBoss = true;
     boss.bossName = this.activeNode.bossName;
     if (bossKind === 'rival_necromancer') {
@@ -2247,9 +2259,14 @@ export class GameEngine {
       this.battleElapsed >= 10
     ) {
       this.bountyHunterSpawned = true;
-      const a = Math.random() * Math.PI * 2;
-      const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5);
-      const bh = this.spawnUnit('champion', 'enemy', Math.cos(a) * r, Math.sin(a) * r);
+      const { x: bhx, z: bhz } = computeClearBossSpawnPos(
+        this.arena.arenaRadius,
+        this.player?.x ?? 0,
+        this.player?.z ?? 0,
+        (Math.random() - 0.5) * 0.26
+      );
+      const bh = this.spawnUnit('champion', 'enemy', bhx, bhz);
+      bh.enteringArena = false;
       bh.bossName = 'Royal Bounty Hunter';
       bh.hp = Math.round(bh.maxHp * 0.72);
       bh.maxHp = bh.hp;
@@ -2258,7 +2275,7 @@ export class GameEngine {
       this.callbacks.onBanner('ROYAL GOLD ≥75% — BOUNTY HUNTER AMBUSH!');
     }
 
-    // Special Event 1: Rogue Dragon Intrusion (3-way chaos: Dragon fights player & town, and both fight back!)
+    // Special Event 1: Rogue Dragon Intrusion (tougher apex intruder with massive 10.2m Cataclysm AoE!)
     if (
       this.activeNode?.specialEvent === 'dragon_intrusion' &&
       !this.rogueDragonSpawned &&
@@ -2274,10 +2291,12 @@ export class GameEngine {
       const rz = Math.sin(a) * r;
       const rogue = this.spawnUnit(dKind, 'wild', rx, rz);
       rogue.isRogueDragon = true;
-      rogue.bossName = `Rogue ${el.charAt(0).toUpperCase() + el.slice(1)} Intruder`;
-      rogue.hp = Math.round(rogue.maxHp * 0.85);
+      rogue.bossName = `Apex Rogue ${el.charAt(0).toUpperCase() + el.slice(1)} Wyrm`;
+      rogue.hp = Math.round(rogue.maxHp * ROGUE_DRAGON_TUNING.hpMult);
       rogue.maxHp = rogue.hp;
-      this.callbacks.onBanner('🥚 ROGUE DRAGON INTRUSION — 3-WAY CHAOS!');
+      rogue.damage = Math.round(rogue.damage * ROGUE_DRAGON_TUNING.damageMult);
+      rogue.speed = +(rogue.speed * ROGUE_DRAGON_TUNING.speedMult).toFixed(2);
+      this.callbacks.onBanner('🥚 APEX ROGUE DRAGON INTRUSION — BEWARE ITS CATACLYSM NOVA!');
       this.startDragonArrivalCutscene(rogue, true);
       telemetry.log('special_event_trigger', {
         event: 'dragon_intrusion',
@@ -2882,9 +2901,106 @@ export class GameEngine {
       if ((u.teleportCooldown ?? 0) > 0) u.teleportCooldown = Math.max(0, (u.teleportCooldown ?? 0) - dt);
       if ((u.chargeCooldown ?? 0) > 0) u.chargeCooldown = Math.max(0, (u.chargeCooldown ?? 0) - dt);
       if ((u.chargeTimer ?? 0) > 0) u.chargeTimer = Math.max(0, (u.chargeTimer ?? 0) - dt);
+      if ((u.flyDashCooldown ?? 0) > 0) {
+        u.flyDashCooldown = Math.max(0, (u.flyDashCooldown ?? 0) - dt);
+      }
       if ((u.rivalSummonTimer ?? 0) > 0) u.rivalSummonTimer = Math.max(0, (u.rivalSummonTimer ?? 0) - dt);
       if ((u.squirrelSummonTimer ?? 0) > 0) {
         u.squirrelSummonTimer = Math.max(0, (u.squirrelSummonTimer ?? 0) - dt);
+      }
+
+      // Active Friendly Undead Dragon Sky-Swoop Fly-Dash!
+      if ((u.flyDashTimer ?? 0) > 0) {
+        const dur = u.flyDashDuration ?? ALLY_DRAGON_FLY_DASH.durationSec;
+        u.flyDashTimer = Math.max(0, (u.flyDashTimer ?? 0) - dt);
+        const progress = Math.min(1, 1 - u.flyDashTimer / Math.max(0.05, dur));
+        const ease = progress < 0.5
+          ? 2 * progress * progress
+          : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+
+        const sx = u.flyDashStartX ?? u.x;
+        const sz = u.flyDashStartZ ?? u.z;
+        const tx = u.flyDashTargetX ?? u.x;
+        const tz = u.flyDashTargetZ ?? u.z;
+        const prevX = u.x;
+        const prevZ = u.z;
+        u.x = sx + (tx - sx) * ease;
+        u.z = sz + (tz - sz) * ease;
+        u.vx = (u.x - prevX) / Math.max(0.001, dt);
+        u.vz = (u.z - prevZ) / Math.max(0.001, dt);
+        u.facing = Math.atan2(tx - sx, tz - sz);
+
+        const el = u.kind === 'ally_dragon_ice' ? 'ice' : u.kind === 'ally_dragon_lightning' ? 'lightning' : 'fire';
+        const elHex = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff6b24;
+        const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#cfa6ff' : '#ff8647';
+        const arc = computeFlyDashArc(progress);
+
+        // Stream elemental wing embers across the sky during the fly-dash
+        if (Math.random() < dt * 26) {
+          this.spawnBurstParticles(u.x, arc.altitude + 0.9, u.z, elHex, 3, 4.6);
+        }
+
+        // Fly-over strafe damage to enemies directly beneath the swooping dragon (once per enemy)
+        const hitIds = u.flyDashHitIds ?? (u.flyDashHitIds = []);
+        const trailDmg = Math.round(u.damage * ALLY_DRAGON_FLY_DASH.trailDamageMult);
+        const under = this.grid.queryRadius(u.x, u.z, 2.8, this.targetScratch);
+        for (const foe of under) {
+          if (foe.dead || foe.faction === 'player' || hitIds.includes(foe.id)) continue;
+          if (Math.hypot(foe.x - u.x, foe.z - u.z) <= 2.4 + foe.radius) {
+            hitIds.push(foe.id);
+            if (el === 'fire') foe.burnTimer = Math.max(foe.burnTimer, 3.0);
+            else if (el === 'ice') foe.slowTimer = Math.max(foe.slowTimer, 3.2);
+            else foe.stunTimer = Math.max(foe.stunTimer, 0.45);
+            this.damageUnit(foe, trailDmg, elCss);
+          }
+        }
+
+        // Heavy Elemental Dive-Slam Impact upon landing!
+        if (u.flyDashTimer <= 0) {
+          u.x = tx;
+          u.z = tz;
+          u.vx = 0;
+          u.vz = 0;
+          u.swingAnim = 1.0;
+          u.flyDashHitIds = [];
+          const slamDmg = Math.round(u.damage * ALLY_DRAGON_FLY_DASH.damageMult);
+          const slamR = ALLY_DRAGON_FLY_DASH.impactRadius;
+          this.arena.addShake(0.22);
+          sound.playHordeSpell(el, false);
+          this.spawnRingVfx(tx, tz, slamR, elHex, 0.6);
+          this.spawnRingVfx(tx, tz, slamR * 0.65, 0xffe484, 0.45);
+          this.spawnBurstParticles(tx, 0.8, tz, elHex, 18, 6.4);
+
+          if (el === 'fire') {
+            this.spawnFirePillarVfx(tx, tz, 1.8, 0xff5a18, 4.4);
+          } else if (el === 'ice') {
+            this.spawnIceSpiresVfx(tx, tz, slamR * 0.72, 6);
+          }
+
+          const slamHits = this.grid.queryRadius(tx, tz, slamR + 1.2, []);
+          for (const foe of slamHits) {
+            if (foe.dead || foe.faction === 'player') continue;
+            const dFoe = Math.hypot(foe.x - tx, foe.z - tz);
+            if (dFoe <= slamR + foe.radius) {
+              if (el === 'fire') {
+                foe.burnTimer = Math.max(foe.burnTimer, 4.5);
+              } else if (el === 'ice') {
+                foe.slowTimer = Math.max(foe.slowTimer, 4.5);
+              } else {
+                foe.stunTimer = Math.max(foe.stunTimer, 0.7);
+                this.spawnLightningArc(tx, tz, foe.x, foe.z, 0x8af0ff, true);
+              }
+              this.damageUnit(foe, slamDmg, elCss);
+              // Gentle crater knockback for non-boss foes
+              if (!foe.dead && !foe.isBoss && dFoe > 0.05) {
+                const push = 1.65;
+                foe.x += ((foe.x - tx) / dFoe) * push;
+                foe.z += ((foe.z - tz) / dFoe) * push;
+              }
+            }
+          }
+        }
+        continue;
       }
       u.strafeTimer = (u.strafeTimer ?? 2.0) - dt;
       if (u.strafeTimer <= 0) {
@@ -2965,6 +3081,57 @@ export class GameEngine {
           this.spawnBurstParticles(revived.x, 0.8, revived.z, 0x78e08f, 18, 5.2);
           sound.playRaiseSkeleton();
           this.callbacks.onBanner(`HEALER REVIVED ${rec.name.toUpperCase()}!`);
+        }
+      }
+
+      // Friendly Undead Dragon Special Ability: Sky-Swoop Fly-Dash onto distant enemy targets!
+      if (isAllyDragonKind(u.kind) && (u.flyDashCooldown ?? 0) <= 0 && (u.flyDashTimer ?? 0) <= 0) {
+        let dashTarget = u.targetId ? this.unitMap.get(u.targetId) ?? null : null;
+        const targetDist =
+          dashTarget && !dashTarget.dead && dashTarget.faction !== 'player'
+            ? Math.hypot(dashTarget.x - u.x, dashTarget.z - u.z)
+            : -1;
+        if (
+          targetDist < ALLY_DRAGON_FLY_DASH.minRange ||
+          targetDist > ALLY_DRAGON_FLY_DASH.maxRange
+        ) {
+          dashTarget = null;
+          const scan = this.grid.queryRadius(u.x, u.z, ALLY_DRAGON_FLY_DASH.maxRange, this.targetScratch);
+          let bestDist = Infinity;
+          for (const cand of scan) {
+            if (cand.dead || cand.faction === 'player' || cand.enteringArena) continue;
+            const d = Math.hypot(cand.x - u.x, cand.z - u.z);
+            if (d >= ALLY_DRAGON_FLY_DASH.minRange && d < bestDist) {
+              bestDist = d;
+              dashTarget = cand;
+            }
+          }
+        }
+
+        if (dashTarget && !dashTarget.dead) {
+          const clampR = this.arena.arenaRadius - 1.8;
+          const tMag = Math.hypot(dashTarget.x, dashTarget.z);
+          const tx = tMag > clampR ? (dashTarget.x / tMag) * clampR : dashTarget.x;
+          const tz = tMag > clampR ? (dashTarget.z / tMag) * clampR : dashTarget.z;
+
+          u.flyDashStartX = u.x;
+          u.flyDashStartZ = u.z;
+          u.flyDashTargetX = tx;
+          u.flyDashTargetZ = tz;
+          u.flyDashDuration = ALLY_DRAGON_FLY_DASH.durationSec;
+          u.flyDashTimer = ALLY_DRAGON_FLY_DASH.durationSec;
+          u.flyDashCooldown = ALLY_DRAGON_FLY_DASH.cooldownSec + Math.random() * 1.4;
+          u.flyDashHitIds = [];
+          u.targetId = dashTarget.id;
+
+          const el = u.kind === 'ally_dragon_ice' ? 'ice' : u.kind === 'ally_dragon_lightning' ? 'lightning' : 'fire';
+          const elHex = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff6b24;
+          const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#cfa6ff' : '#ff9447';
+          sound.playHordeSpell(el, false);
+          this.spawnRingVfx(u.x, u.z, 3.2, elHex, 0.45);
+          this.spawnBurstParticles(u.x, 1.2, u.z, elHex, 14, 5.4);
+          this.spawnFloatText(u.x, 2.9, u.z, 'SKY DASH!', elCss);
+          continue;
         }
       }
 
@@ -3497,12 +3664,62 @@ export class GameEngine {
               : u;
         const aoeFaction: Faction = u.faction === 'wild' ? 'wild' : 'enemy';
         u.swingAnim = 1.0;
-        const dMove = this.omniCycleIdx++ % 3;
+        const isRogue = u.isRogueDragon === true;
+        const cdScale = isRogue ? ROGUE_DRAGON_TUNING.specialCooldownScale : 1.0;
+        const dMove = this.omniCycleIdx++ % (isRogue ? 4 : 3);
 
-        if (u.kind === 'dragon_fire') {
+        // Signature Apex Rogue Dragon Large AoE Ability (10.2m colossal telegraphed cataclysm!)
+        if (isRogue && dMove === 3) {
+          const el = u.kind === 'dragon_ice' ? 'ice' : u.kind === 'dragon_lightning' ? 'lightning' : 'fire';
+          const elHex = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff5a18;
+          const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#d4a6ff' : '#ff7b29';
+          const megaLabel =
+            el === 'ice'
+              ? 'ABSOLUTE ZERO NOVA!'
+              : el === 'lightning'
+                ? 'APOCALYPSE TEMPEST!'
+                : 'WYRM CATACLYSM!';
+          u.specialTimer = 5.8 * cdScale;
+          const megaDmg = Math.round(u.damage * ROGUE_DRAGON_TUNING.megaAoeDamageMult);
+          const megaR = ROGUE_DRAGON_TUNING.megaAoeRadius;
+          const megaDelay = ROGUE_DRAGON_TUNING.megaAoeDelaySec;
+
+          this.arena.addShake(0.48);
+          sound.playDragonRoast(el);
+          this.spawnFloatText(u.x, 4.1, u.z, megaLabel, elCss);
+          this.callbacks.onBanner(`🔥 ${u.bossName?.toUpperCase() ?? 'ROGUE DRAGON'} — ${megaLabel}`);
+          this.spawnRingVfx(u.x, u.z, megaR, elHex, megaDelay * 0.9);
+          this.spawnBurstParticles(u.x, 2.2, u.z, elHex, 24, 7.2);
+
+          // Primary colossal 10.2m shockwave centered on the Rogue Dragon
+          this.spawnTelegraphAoE(u.x, u.z, megaR, megaDelay, megaDmg, aoeFaction, elHex);
+
+          // Secondary outer ring of 6 elemental eruptions fanning out around the blast perimeter!
+          for (let k = 0; k < 6; k++) {
+            const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.5;
+            const ox = u.x + Math.cos(a) * (megaR * 0.72);
+            const oz = u.z + Math.sin(a) * (megaR * 0.72);
+            this.spawnTelegraphAoE(
+              ox,
+              oz,
+              3.4,
+              megaDelay + 0.12 + (k % 2) * 0.14,
+              Math.round(u.damage * 0.95),
+              aoeFaction,
+              elHex
+            );
+            if (el === 'fire') {
+              this.spawnFirePillarVfx(ox, oz, 1.3, 0xff5a18, 4.6);
+            } else if (el === 'ice') {
+              this.spawnIceSpiresVfx(ox, oz, 1.8, 3);
+            } else {
+              this.spawnLightningArc(u.x, u.z, ox, oz, 0xc094ff, true);
+            }
+          }
+        } else if (u.kind === 'dragon_fire') {
           if (dMove === 0) {
             // Move 1: Sweeping triple Flame Breath cone
-            u.specialTimer = 4.8;
+            u.specialTimer = 4.8 * cdScale;
             const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
             for (let k = -1; k <= 1; k++) {
               const a = baseA + k * 0.36;
@@ -3511,7 +3728,7 @@ export class GameEngine {
             }
           } else if (dMove === 1) {
             // Move 2: Magma Meteor Rain (5 craters)
-            u.specialTimer = 5.0;
+            u.specialTimer = 5.0 * cdScale;
             this.spawnFloatText(u.x, 3.8, u.z, 'MAGMA METEORS!', '#ff8a47');
             for (let k = 0; k < 5; k++) {
               this.spawnTelegraphAoE(
@@ -3526,17 +3743,17 @@ export class GameEngine {
             }
           } else {
             // Move 3: Infernal Wing Buffet around Dragon
-            u.specialTimer = 4.8;
+            u.specialTimer = 4.8 * cdScale;
             this.spawnTelegraphAoE(u.x, u.z, 6.4, 1.2, u.damage, aoeFaction, 0xff6b24);
           }
         } else if (u.kind === 'dragon_ice') {
           if (dMove === 0) {
             // Move 1: Wide Glacial Blizzard
-            u.specialTimer = 5.0;
+            u.specialTimer = 5.0 * cdScale;
             this.spawnTelegraphAoE(targetPos.x, targetPos.z, 5.4, 1.25, u.damage, aoeFaction, 0x6ec9f0);
           } else if (dMove === 1) {
             // Move 2: Frost Spike Line (4 cascading blasts)
-            u.specialTimer = 4.8;
+            u.specialTimer = 4.8 * cdScale;
             this.spawnFloatText(u.x, 3.8, u.z, 'GLACIAL SPIKES!', '#7beeff');
             const dx = targetPos.x - u.x;
             const dz = targetPos.z - u.z;
@@ -3554,13 +3771,13 @@ export class GameEngine {
             }
           } else {
             // Move 3: Permafrost Nova around Dragon
-            u.specialTimer = 5.0;
+            u.specialTimer = 5.0 * cdScale;
             this.spawnTelegraphAoE(u.x, u.z, 6.6, 1.25, u.damage, aoeFaction, 0x6ec9f0);
           }
         } else {
           if (dMove === 0) {
             // Move 1: Triple rapid Storm Strikes
-            u.specialTimer = 4.2;
+            u.specialTimer = 4.2 * cdScale;
             for (let k = 0; k < 3; k++) {
               this.spawnTelegraphAoE(
                 targetPos.x + (Math.random() - 0.5) * 8.5,
@@ -3574,7 +3791,7 @@ export class GameEngine {
             }
           } else if (dMove === 1) {
             // Move 2: Thunder Cross (5-bolt X formation around target!)
-            u.specialTimer = 4.6;
+            u.specialTimer = 4.6 * cdScale;
             this.spawnFloatText(u.x, 3.8, u.z, 'THUNDER CROSS!', '#cfa6ff');
             const offsets = [
               [0, 0],
@@ -3588,7 +3805,7 @@ export class GameEngine {
             }
           } else {
             // Move 3: Tempest Surge around Dragon
-            u.specialTimer = 4.5;
+            u.specialTimer = 4.5 * cdScale;
             this.spawnTelegraphAoE(u.x, u.z, 6.2, 1.15, u.damage, aoeFaction, 0xb78cff);
           }
         }
@@ -4442,8 +4659,8 @@ export class GameEngine {
           goldLabel = '+25g BEAR BOUNTY';
           sound.playCoin();
         } else if (u.isRogueDragon) {
-          goldGain = 65;
-          goldLabel = '+65g ROGUE DRAGON!';
+          goldGain = ROGUE_DRAGON_TUNING.goldBounty;
+          goldLabel = `+${ROGUE_DRAGON_TUNING.goldBounty}g APEX DRAGON!`;
           this.campaignState.dragonsSlain++;
           sound.playCoin();
         } else if (u.kind === 'rival_necromancer' && !u.isBoss) {
@@ -4968,12 +5185,23 @@ export class GameEngine {
       }
 
       const { rig } = u;
-      rig.root.position.set(u.x, u.dropHeight ?? 0, u.z);
+      const isFlyDashing = (u.flyDashTimer ?? 0) > 0;
+      const flyDashProgress = isFlyDashing
+        ? Math.min(1, 1 - (u.flyDashTimer ?? 0) / Math.max(0.05, u.flyDashDuration ?? ALLY_DRAGON_FLY_DASH.durationSec))
+        : 0;
+      const flyDashArc = isFlyDashing ? computeFlyDashArc(flyDashProgress) : null;
+
+      rig.root.position.set(u.x, flyDashArc ? flyDashArc.altitude : (u.dropHeight ?? 0), u.z);
       rig.body.rotation.y = u.facing;
+      rig.body.rotation.x = flyDashArc ? flyDashArc.pitchRad : 0;
 
       // Chunky pixel-art walk bob & leg stride (Flying enemies hover high above their ground shadow!)
       const speed = Math.hypot(u.vx, u.vz);
-      if (u.isFlying) {
+      if (isFlyDashing) {
+        rig.body.position.y = 0;
+        rig.leftLeg.rotation.x = 0.45;
+        rig.rightLeg.rotation.x = 0.45;
+      } else if (u.isFlying) {
         const hoverY = (u.flyHeight ?? 1.7) + Math.sin(this.battleElapsed * 6.5 + u.id) * 0.22;
         rig.body.position.y = hoverY;
         rig.leftLeg.rotation.x = 0.25;
@@ -4999,10 +5227,24 @@ export class GameEngine {
 
       // Wing-flapping animation (Bats rapid flutter, Chickens flap, Flying Demons & Dragons beat powerfully)
       if (rig.leftWing && rig.rightWing) {
-        const flapRate =
-          u.kind === 'bat' ? 14.5 : u.kind === 'chicken' ? 11.5 : u.kind === 'flying_demon' ? 7.8 : 5.2;
-        const flapAmp =
-          u.kind === 'bat' ? 0.72 : u.kind === 'chicken' ? 0.42 : u.kind === 'flying_demon' ? 0.54 : 0.42;
+        const flapRate = flyDashArc
+          ? flyDashArc.wingFlapRate
+          : u.kind === 'bat'
+            ? 14.5
+            : u.kind === 'chicken'
+              ? 11.5
+              : u.kind === 'flying_demon'
+                ? 7.8
+                : 5.2;
+        const flapAmp = flyDashArc
+          ? 0.68
+          : u.kind === 'bat'
+            ? 0.72
+            : u.kind === 'chicken'
+              ? 0.42
+              : u.kind === 'flying_demon'
+                ? 0.54
+                : 0.42;
         const flap = Math.sin(this.battleElapsed * flapRate + u.id) * flapAmp;
         rig.leftWing.rotation.z = flap;
         rig.rightWing.rotation.z = -flap;

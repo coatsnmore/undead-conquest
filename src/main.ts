@@ -7,6 +7,7 @@ import {
   createInitialCampaignState,
   enterRegion,
   KING_ELEMENT_META,
+  recordShopPurchase,
   type ShopItem,
 } from './campaign/mapGen';
 import { InputManager } from './core/input';
@@ -338,6 +339,7 @@ const overlays = new OverlayManager(overlayRoot, {
     if (campaignState.stolenGold < item.cost || item.disabledReason) return;
     campaignState.stolenGold -= item.cost;
     item.apply(campaignState);
+    recordShopPurchase(campaignState, item.id);
     sound.playCoin();
     telemetry.log('shop_buy', { id: item.id, cost: item.cost, goldLeft: Math.round(campaignState.stolenGold) });
     saveCampaignSnapshot(store, campaignState);
