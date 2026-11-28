@@ -1,6 +1,6 @@
 # Undead Conquest (`necro-survival`)
 
-*You are the Undeadd and you must Conquer the world...*
+*You are the Undead and you must Conquer the world...*
 
 A gritty 2.5D isometric dark-fantasy horde auto-battler built with **Vite, TypeScript, and Three.js** — featuring **zero external assets** (100% procedural flat-shaded voxel 3D rigs, Canvas ground textures, particle VFX, and theme-dynamic Web Audio music & SFX).
 
