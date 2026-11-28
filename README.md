@@ -1,5 +1,7 @@
 # Undead Conquest (`necro-survival`)
 
+*You are the Undaed and you must Conquer the world...*
+
 A gritty 2.5D isometric dark-fantasy horde auto-battler built with **Vite, TypeScript, and Three.js** — featuring **zero external assets** (100% procedural flat-shaded voxel 3D rigs, Canvas ground textures, particle VFX, and theme-dynamic Web Audio music & SFX).
 
 Command a rising legion of skeletons, cultivate persistent Undead Dragons, Golems, and Cultist Apprentices, raid towns across a branching **10-Realm Atlas**, unlock a persistent **10-Branch Talent Tree**, and dethrone **The Omniking**.
