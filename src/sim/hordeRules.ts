@@ -341,15 +341,247 @@ export function computeFlyDashArc(progress: number): {
  * with a colossal 10.2m telegraphed Cataclysm AoE affecting both player & townsfolk.
  */
 export const ROGUE_DRAGON_TUNING = {
-  hpMult: 1.38,
-  damageMult: 1.24,
-  speedMult: 1.12,
-  specialCooldownScale: 0.82,
-  megaAoeRadius: 10.2,
-  megaAoeDelaySec: 1.55,
-  megaAoeDamageMult: 1.48,
+  hpMult: 1.42,
+  damageMult: 1.28,
+  speedMult: 1.14,
+  specialCooldownScale: 0.78,
+  megaAoeRadius: 11.4,
+  megaAoeDelaySec: 1.6,
+  megaAoeDamageMult: 1.55,
   goldBounty: 95,
 } as const;
+
+/**
+ * Scaled-up signature attack radii & damage multipliers for Bosses, Dragons, Kings, and the Omniking.
+ * Kings & the Omniking wield truly massive screen-dominating sovereign AoEs.
+ */
+export const BOSS_ATTACK_TUNING = {
+  champion: { slamRadius: 5.0, whirlwindRadius: 7.4, cleaveRadius: 3.1, damageMult: 1.22 },
+  squirrelKing: { cycloneRadius: 7.0, acornRadius: 3.2, cleaveRadius: 3.1 },
+  archmage: { barrageCount: 5, barrageRadius: 3.6, fallbackRadius: 5.6 },
+  dragon: {
+    fireBreathRadius: 4.6,
+    fireMeteorRadius: 4.0,
+    fireWingBuffetRadius: 8.8,
+    iceBlizzardRadius: 7.8,
+    iceSpikeRadius: 3.8,
+    iceNovaRadius: 9.0,
+    lightningStrikeRadius: 3.7,
+    lightningCrossRadius: 3.8,
+    lightningSurgeRadius: 8.6,
+    cleaveRadius: 3.6,
+    novaDamageMult: 1.25,
+  },
+  king: {
+    fireCataclysmRadius: 11.5,
+    fireCrownRadius: 4.6,
+    fireRingPillarRadius: 4.2,
+    iceWinterRadius: 11.8,
+    iceLanceRadius: 4.0,
+    iceBastionRadius: 9.2,
+    lightningMaelstromRadius: 11.6,
+    lightningVolleyRadius: 3.8,
+    lightningRingRadius: 4.0,
+    classicLargeRadius: 11.2,
+    outerFlareRadius: 4.2,
+    cataclysmDamageMult: 1.5,
+    cleaveRadius: 3.8,
+  },
+  omniking: {
+    cataclysmRadius: 13.5,
+    outerEruptionCount: 8,
+    outerEruptionRadius: 4.6,
+    flameCrownCount: 6,
+    flameCrownRadius: 4.8,
+    glacialLanceCount: 6,
+    glacialLanceRadius: 4.2,
+    stormVolleyCount: 8,
+    stormVolleyRadius: 4.0,
+    cataclysmDamageMult: 1.6,
+    cleaveRadius: 4.4,
+  },
+} as const;
+
+export interface BossCrownSpec {
+  tier: 'circlet' | 'coronet' | 'draconic' | 'sovereign' | 'giant_omnicrown';
+  crownScale: number;
+  bandWidth: number;
+  bandHeight: number;
+  spireCount: number;
+  maxSpireHeight: number;
+}
+
+/**
+ * Varied-size crowns for ALL bosses & dragons — scaling cleanly from Town Champions
+ * through Special Bosses, Dragons, Grand Elemental Kings, up to the GIANT Omniking Crown!
+ */
+export const BOSS_CROWN_SPECS: Readonly<
+  Partial<Record<UnitKind, BossCrownSpec>>
+> = {
+  champion: {
+    tier: 'circlet',
+    crownScale: 0.78,
+    bandWidth: 0.44,
+    bandHeight: 0.12,
+    spireCount: 3,
+    maxSpireHeight: 0.2,
+  },
+  squirrel_king: {
+    tier: 'coronet',
+    crownScale: 0.86,
+    bandWidth: 0.42,
+    bandHeight: 0.13,
+    spireCount: 3,
+    maxSpireHeight: 0.26,
+  },
+  rival_necromancer: {
+    tier: 'coronet',
+    crownScale: 0.92,
+    bandWidth: 0.46,
+    bandHeight: 0.13,
+    spireCount: 3,
+    maxSpireHeight: 0.28,
+  },
+  arcane_archmage: {
+    tier: 'coronet',
+    crownScale: 0.98,
+    bandWidth: 0.5,
+    bandHeight: 0.14,
+    spireCount: 5,
+    maxSpireHeight: 0.3,
+  },
+  dragon_fire: {
+    tier: 'draconic',
+    crownScale: 1.2,
+    bandWidth: 0.56,
+    bandHeight: 0.15,
+    spireCount: 5,
+    maxSpireHeight: 0.38,
+  },
+  dragon_ice: {
+    tier: 'draconic',
+    crownScale: 1.2,
+    bandWidth: 0.56,
+    bandHeight: 0.15,
+    spireCount: 5,
+    maxSpireHeight: 0.38,
+  },
+  dragon_lightning: {
+    tier: 'draconic',
+    crownScale: 1.2,
+    bandWidth: 0.56,
+    bandHeight: 0.15,
+    spireCount: 5,
+    maxSpireHeight: 0.38,
+  },
+  ally_dragon_fire: {
+    tier: 'circlet',
+    crownScale: 0.88,
+    bandWidth: 0.48,
+    bandHeight: 0.12,
+    spireCount: 3,
+    maxSpireHeight: 0.24,
+  },
+  ally_dragon_ice: {
+    tier: 'circlet',
+    crownScale: 0.88,
+    bandWidth: 0.48,
+    bandHeight: 0.12,
+    spireCount: 3,
+    maxSpireHeight: 0.24,
+  },
+  ally_dragon_lightning: {
+    tier: 'circlet',
+    crownScale: 0.88,
+    bandWidth: 0.48,
+    bandHeight: 0.12,
+    spireCount: 3,
+    maxSpireHeight: 0.24,
+  },
+  king: {
+    tier: 'sovereign',
+    crownScale: 1.52,
+    bandWidth: 0.58,
+    bandHeight: 0.18,
+    spireCount: 5,
+    maxSpireHeight: 0.5,
+  },
+  king_fire: {
+    tier: 'sovereign',
+    crownScale: 1.56,
+    bandWidth: 0.6,
+    bandHeight: 0.19,
+    spireCount: 5,
+    maxSpireHeight: 0.52,
+  },
+  king_ice: {
+    tier: 'sovereign',
+    crownScale: 1.58,
+    bandWidth: 0.6,
+    bandHeight: 0.19,
+    spireCount: 5,
+    maxSpireHeight: 0.52,
+  },
+  king_lightning: {
+    tier: 'sovereign',
+    crownScale: 1.54,
+    bandWidth: 0.6,
+    bandHeight: 0.19,
+    spireCount: 5,
+    maxSpireHeight: 0.52,
+  },
+  omniking: {
+    tier: 'giant_omnicrown',
+    crownScale: 2.38,
+    bandWidth: 0.88,
+    bandHeight: 0.28,
+    spireCount: 7,
+    maxSpireHeight: 0.92,
+  },
+};
+
+/**
+ * Pure deterministic selector for the Dragon Arrival Cutscene victim:
+ * targets one of the PLAYER'S HORDE skeletons (never the Necromancer and never permanently
+ * deleting persistent Golem/Apprentice/Dragon lieutenants in a scripted intro).
+ * Returns null if the player currently has no living skeletons inside the arena.
+ */
+export function pickDragonIntroHordeVictimId<
+  T extends {
+    id: number;
+    kind: UnitKind;
+    faction: Faction;
+    dead: boolean;
+    x: number;
+    z: number;
+  },
+>(units: readonly T[], maxArenaDist: number): number | null {
+  const priority: Partial<Record<UnitKind, number>> = {
+    skeleton: 0,
+    skeleton_archer: 1,
+    skeleton_healer: 2,
+    skeleton_brute: 3,
+    skeleton_mage: 4,
+  };
+
+  let bestId: number | null = null;
+  let bestScore = Infinity;
+
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (u.dead || u.faction !== 'player') continue;
+    const prio = priority[u.kind];
+    if (prio === undefined) continue;
+    const dist = Math.hypot(u.x, u.z);
+    if (dist > maxArenaDist) continue;
+    const score = prio * 20 + dist;
+    if (score < bestScore) {
+      bestScore = score;
+      bestId = u.id;
+    }
+  }
+  return bestId;
+}
 
 /**
  * Computes an unobstructed boss spawn point that is BOTH:
@@ -470,5 +702,66 @@ export function computeDragonArrivalPhase(elapsedSec: number): DragonArrivalPhas
     pitchRad: 0,
     wingFlapFreq: 6.0,
     roasting: false,
+  };
+}
+
+/**
+ * Bone Shield rules: persists indefinitely until broken by incoming damage (no timer expiry).
+ * Immortal Aegis Rank 3 Ultimate adds bonus Shield HP and continuously regenerates Shield HP while active.
+ */
+export const BONE_SHIELD_BASE_HP = 85;
+export const BONE_SHIELD_ULT_BONUS_HP = 50;
+export const BONE_SHIELD_ULT_REGEN_PER_SEC = 10;
+
+export function computeBoneShieldMaxHp(
+  maxHpBonus: number,
+  shieldHpBonus: number,
+  shieldTalentRank = 0,
+  baseHp = BONE_SHIELD_BASE_HP
+): number {
+  const ultBonus = shieldTalentRank >= 3 ? BONE_SHIELD_ULT_BONUS_HP : 0;
+  return Math.max(1, Math.round(baseHp + maxHpBonus * 0.4 + shieldHpBonus + ultBonus));
+}
+
+export function stepBoneShieldTick(
+  shieldHp: number,
+  shieldMaxHp: number,
+  dt: number,
+  shieldTalentRank = 0
+): number {
+  if (shieldHp <= 0) return 0;
+  if (shieldTalentRank >= 3) {
+    return Math.min(shieldMaxHp, shieldHp + BONE_SHIELD_ULT_REGEN_PER_SEC * Math.max(0, dt));
+  }
+  return shieldHp;
+}
+
+export interface BoneShieldDamageResult {
+  shieldHpAfter: number;
+  absorbed: number;
+  remainingDamage: number;
+  broke: boolean;
+}
+
+export function applyDamageToBoneShield(
+  shieldHp: number,
+  rawDamage: number
+): BoneShieldDamageResult {
+  if (shieldHp <= 0 || rawDamage <= 0) {
+    return {
+      shieldHpAfter: Math.max(0, shieldHp),
+      absorbed: 0,
+      remainingDamage: Math.max(0, rawDamage),
+      broke: false,
+    };
+  }
+  const absorbed = Math.min(shieldHp, rawDamage);
+  const shieldHpAfter = Math.max(0, shieldHp - absorbed);
+  const remainingDamage = Math.max(0, rawDamage - absorbed);
+  return {
+    shieldHpAfter,
+    absorbed,
+    remainingDamage,
+    broke: shieldHpAfter <= 0,
   };
 }

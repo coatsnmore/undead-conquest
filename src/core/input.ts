@@ -3,6 +3,7 @@ import { sound } from '../sim/audio';
 import {
   computePinchZoomFrustum,
   detectMobileDevice,
+  routeWheelInput,
   TOUCH_CONTROL_TUNING,
 } from './mobileControls';
 
@@ -102,7 +103,7 @@ export class InputManager {
   public readonly isMobileDevice = detectMobileDevice();
   public usingTouch = this.isMobileDevice;
 
-  constructor(private readonly scene: ArenaScene, canvas: HTMLCanvasElement) {
+  constructor(private readonly scene: ArenaScene, private readonly canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.resetAll);
@@ -125,6 +126,7 @@ export class InputManager {
       this.mouseLeftDown = false;
     });
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('wheel', this.onWindowCtrlWheel, { passive: false });
 
     window.addEventListener('gamepadconnected', (e) => {
       this.activePadIndex = e.gamepad.index;
@@ -472,9 +474,23 @@ export class InputManager {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    e.preventDefault();
-    if (Math.abs(e.deltaY) > 1) {
-      this.zoomWheelDelta += e.deltaY;
+    const routed = routeWheelInput(e.deltaY, e.ctrlKey);
+    if (routed.kind === 'zoom') {
+      e.preventDefault();
+      this.zoomWheelDelta += routed.deltaY;
+    } else if (routed.kind === 'cycle_spell') {
+      e.preventDefault();
+      this.cycleDelta += routed.delta;
+    }
+  };
+
+  private onWindowCtrlWheel = (e: WheelEvent): void => {
+    // Prevent Ctrl + Scroll Wheel from triggering browser page zoom and still zoom in-game over HUD
+    if (e.ctrlKey) {
+      e.preventDefault();
+      if (e.target !== this.canvas && Math.abs(e.deltaY) > 1) {
+        this.zoomWheelDelta += e.deltaY;
+      }
     }
   };
 

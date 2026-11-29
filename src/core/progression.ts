@@ -90,9 +90,9 @@ export const TALENT_DEFS: Record<TalentId, TalentDef> = {
     name: 'Immortal Aegis',
     branch: 'Bone Shield',
     color: '#7be8c4',
-    perRankSummary: '+2 Armor, +25 Shield HP & +1.2s Shield Duration per rank',
-    ultimateName: 'ULT: Infinite Regenerating Aegis',
-    ultimateDesc: 'Bone Shield lasts indefinitely until broken and regenerates shield HP while active!',
+    perRankSummary: '+2 Armor & +35 Bone Shield HP per rank',
+    ultimateName: 'ULT: Regenerating Bastion',
+    ultimateDesc: 'Bone Shield gains +50 bonus Shield HP and continuously regenerates +10 Shield HP/sec while intact!',
   },
   talent_dash: {
     id: 'talent_dash',
@@ -371,8 +371,7 @@ export function applyTalentsToCampaignState(state: CampaignState, talents: Talen
   state.armorBonus = t.talent_shield * 2;
   state.maxManaBonus += t.talent_lightning * 15;
   state.manaRegenBonus += t.talent_lightning * 2;
-  state.shieldHpBonus += t.talent_shield * 25;
-  state.shieldDurationBonus += t.talent_shield * 1.2;
+  state.shieldHpBonus += t.talent_shield * 35;
   state.maxHpBonus += Math.round(160 * (t.talent_regen * 0.1));
   state.hpRegen += t.talent_regen * 1.5;
   state.maxLieutenantsBonus = t.talent_conjure;

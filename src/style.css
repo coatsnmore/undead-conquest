@@ -2851,6 +2851,28 @@ body.pseudo-fullscreen #app {
   font-size: 24px;
 }
 
+.reward-card-art {
+  width: 78px;
+  height: 78px;
+  margin: 2px auto 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.72));
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.reward-card:hover .reward-card-art {
+  transform: scale(1.06) translateY(-2px);
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 8px rgba(212, 166, 68, 0.35));
+}
+
+.reward-art-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .reward-card-title {
   font-size: 15px;
   font-weight: 700;
@@ -3090,8 +3112,8 @@ body.pseudo-fullscreen #app {
 }
 
 .shop-dock-icon {
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -3100,6 +3122,12 @@ body.pseudo-fullscreen #app {
   border: 2px solid var(--border-gold);
   border-radius: 8px;
   background: rgba(20, 16, 28, 0.92);
+  overflow: hidden;
+}
+
+.shop-dock-icon.has-art {
+  padding: 2px;
+  background: radial-gradient(circle at 50% 40%, rgba(42, 32, 54, 0.96), rgba(14, 11, 22, 0.96));
 }
 
 .shop-dock-copy {

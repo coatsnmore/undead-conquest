@@ -17,6 +17,9 @@ import {
 import { HazardSystem } from './hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
+  applyDamageToBoneShield,
+  BOSS_ATTACK_TUNING,
+  computeBoneShieldMaxHp,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeFlyDashArc,
@@ -29,8 +32,10 @@ import {
   isAllyDragonKind,
   isDragonBossKind,
   isValidCombatTarget,
+  pickDragonIntroHordeVictimId,
   pickNextSkeletonKind,
   ROGUE_DRAGON_TUNING,
+  stepBoneShieldTick,
   TOWN_TELEPORT_ARRIVE_SEC,
   TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
@@ -1104,57 +1109,33 @@ export class GameEngine {
   }
 
   /**
-   * Selects a living town NPC inside the arena (or spawns a doomed town guard if none
-   * are currently inside the circle) so an arriving Dragon always has a visible victim
-   * to swoop down on and roast during its arrival cutscene!
+   * Selects one of the PLAYER'S HORDE skeletons inside the arena (or spawns a fresh
+   * skeletal minion beside the player if the horde currently has zero skeletons) so an
+   * arriving Dragon swoops down and dramatically roasts one of your own minions!
+   * Never targets the Necromancer or permanently deletes persistent Lieutenants.
    */
   private selectOrSpawnDragonVictim(): Unit {
-    const preferredOrder: Partial<Record<UnitKind, number>> = {
-      militia: 0,
-      chicken: 1,
-      archer: 2,
-      crossbowman: 3,
-      knight: 4,
-      mage: 5,
-    };
     const maxDist = this.arena.arenaRadius * 0.86;
-    let best: Unit | null = null;
-    let bestScore = Infinity;
-
-    for (let i = 0; i < this.units.length; i++) {
-      const u = this.units[i];
-      if (
-        u.dead ||
-        u.faction !== 'enemy' ||
-        u.isBoss ||
-        u.isFlying ||
-        u.enteringArena ||
-        isDragonBossKind(u.kind)
-      ) {
-        continue;
-      }
-      const dist = Math.hypot(u.x, u.z);
-      if (dist > maxDist) continue;
-      const prio = preferredOrder[u.kind] ?? 6;
-      const score = prio * 10 + dist;
-      if (score < bestScore) {
-        bestScore = score;
-        best = u;
-      }
+    const victimId = pickDragonIntroHordeVictimId(this.units, maxDist);
+    if (victimId !== null) {
+      const found = this.unitMap.get(victimId);
+      if (found && !found.dead) return found;
     }
 
-    if (best) return best;
-
-    // No NPC currently inside the arena — spawn a doomed town defender inside the circle
+    // Player currently has no living skeletons in the arena — conjure a doomed skeleton from the horde
     const px = this.player?.x ?? 0;
     const pz = this.player?.z ?? 0;
-    const awayAngle = Math.hypot(px, pz) > 1 ? Math.atan2(-pz, -px) : Math.random() * Math.PI * 2;
-    const jitter = (Math.random() - 0.5) * 0.9;
-    const r = Math.min(this.arena.arenaRadius * 0.45, 7.2);
-    const vx = Math.cos(awayAngle + jitter) * r;
-    const vz = Math.sin(awayAngle + jitter) * r;
-    const victimKind: UnitKind = Math.random() < 0.55 ? 'militia' : 'knight';
-    const victim = this.spawnUnit(victimKind, 'enemy', vx, vz);
+    const angle = Math.random() * Math.PI * 2;
+    const offset = 4.2;
+    let vx = px + Math.cos(angle) * offset;
+    let vz = pz + Math.sin(angle) * offset;
+    const maxR = Math.min(this.arena.arenaRadius * 0.65, 16);
+    const curR = Math.hypot(vx, vz);
+    if (curR > maxR) {
+      vx = (vx / curR) * maxR;
+      vz = (vz / curR) * maxR;
+    }
+    const victim = this.spawnUnit('skeleton', 'player', vx, vz);
     victim.enteringArena = false;
     victim.rig.root.position.set(vx, 0, vz);
     return victim;
@@ -1829,7 +1810,7 @@ export class GameEngine {
             this.spawnBurstParticles(landX, 0.7, landZ, elColor, 24, 7.6);
             this.spawnBurstParticles(landX, 0.4, landZ, 0xa89880, 16, 5.8);
             if (victim && !victim.dead) {
-              this.spawnFloatText(victim.x, 2.3, victim.z, 'NOOO!!', '#ff7b7b');
+              this.spawnFloatText(victim.x, 2.3, victim.z, 'MY BONES!!', '#ff7b7b');
             }
           }
 
@@ -2023,9 +2004,12 @@ export class GameEngine {
         player.hp / Math.max(1, player.maxHp) <= 0.3
       ) {
         this.emergencyShieldCd = 14;
-        this.shieldActiveTimer = 5.5 + (this.campaignState.shieldDurationBonus ?? 0);
-        this.shieldMaxHp = Math.round(
-          95 + this.campaignState.maxHpBonus * 0.4 + (this.campaignState.shieldHpBonus ?? 0)
+        this.shieldActiveTimer = 1;
+        this.shieldMaxHp = computeBoneShieldMaxHp(
+          this.campaignState.maxHpBonus,
+          this.campaignState.shieldHpBonus ?? 0,
+          talents?.talent_shield ?? 0,
+          95
         );
         this.shieldHp = this.shieldMaxHp;
         this.arena.shieldGroup.visible = true;
@@ -2163,20 +2147,21 @@ export class GameEngine {
       if (this.explosionCooldown > 0) this.explosionCooldown = Math.max(0, this.explosionCooldown - clampedDt);
       if (this.recallTimer > 0) this.recallTimer = Math.max(0, this.recallTimer - clampedDt);
 
-      const infiniteShield = (this.campaignState.talents?.talent_shield ?? 0) >= 3;
-      if (this.shieldActiveTimer > 0 && this.shieldHp > 0) {
-        if (infiniteShield) {
-          // Shield Rank 3 Ultimate: lasts indefinitely until broken & regenerates shield HP!
-          this.shieldHp = Math.min(this.shieldMaxHp, this.shieldHp + 8.5 * clampedDt);
-          this.shieldActiveTimer = 99;
-        } else {
-          this.shieldActiveTimer = Math.max(0, this.shieldActiveTimer - clampedDt);
-        }
-        this.arena.shieldGroup.visible = this.shieldActiveTimer > 0 && this.shieldHp > 0;
+      const shieldTalentRank = this.campaignState.talents?.talent_shield ?? 0;
+      if (this.shieldHp > 0) {
+        // Bone Shield lasts indefinitely until broken from incoming damage (no timer decay).
+        this.shieldHp = stepBoneShieldTick(
+          this.shieldHp,
+          this.shieldMaxHp,
+          clampedDt,
+          shieldTalentRank
+        );
+        this.shieldActiveTimer = 1;
+        this.arena.shieldGroup.visible = true;
         this.arena.shieldGroup.position.set(player.x, 0, player.z);
         this.arena.shieldGroup.rotation.y += clampedDt * 3.8;
-        if (this.shieldActiveTimer <= 0) this.shieldHp = 0;
       } else {
+        this.shieldActiveTimer = 0;
         this.arena.shieldGroup.visible = false;
       }
 
@@ -2192,12 +2177,14 @@ export class GameEngine {
         }
       }
 
-      // Cast Bone Shield (MMB / Shift / LT)
+      // Cast Bone Shield (MMB / Shift / LT) — persists until broken by incoming damage
       if (snap.boneShieldPressed && this.shieldCooldown <= 0 && this.mana >= 20) {
         this.mana -= 20;
-        this.shieldActiveTimer = 4.2 + (this.campaignState.shieldDurationBonus ?? 0);
-        this.shieldMaxHp = Math.round(
-          85 + this.campaignState.maxHpBonus * 0.4 + (this.campaignState.shieldHpBonus ?? 0)
+        this.shieldActiveTimer = 1;
+        this.shieldMaxHp = computeBoneShieldMaxHp(
+          this.campaignState.maxHpBonus,
+          this.campaignState.shieldHpBonus ?? 0,
+          shieldTalentRank
         );
         this.shieldHp = this.shieldMaxHp;
         this.shieldCooldown = 6.5;
@@ -3355,209 +3342,357 @@ export class GameEngine {
         const targetPos = player && !player.dead ? player : u;
         u.swingAnim = 1.0;
         const moveIdx = this.omniCycleIdx++;
+        const bossLabel = describeAttackerLabel(u);
+        const kTune = BOSS_ATTACK_TUNING.king;
+        const oTune = BOSS_ATTACK_TUNING.omniking;
+        const cTune = BOSS_ATTACK_TUNING.champion;
 
         if (u.kind === 'king_fire') {
           const move = moveIdx % 3;
           if (move === 0) {
-            // GUARANTEED LARGE AoE: Sovereign Cataclysm (8.2m blazing inferno!)
-            u.specialTimer = 5.0;
-            this.spawnFloatText(u.x, 3.2, u.z, 'SOVEREIGN CATACLYSM!', '#ff7b29');
+            // COLOSSAL LARGE AoE: Sovereign Cataclysm (11.5m blazing inferno + 6 outer solar flares!)
+            u.specialTimer = 4.3;
+            this.arena.addShake(0.42);
+            this.spawnFloatText(u.x, 3.6, u.z, 'SOVEREIGN CATACLYSM!', '#ff7b29');
             this.spawnTelegraphAoE(
               targetPos.x,
               targetPos.z,
-              8.2,
-              1.6,
-              Math.round(u.damage * 1.35),
+              kTune.fireCataclysmRadius,
+              1.65,
+              Math.round(u.damage * kTune.cataclysmDamageMult),
               'enemy',
-              0xff5518
+              0xff5518,
+              'fireball',
+              `${bossLabel}'s Sovereign Cataclysm`
             );
-          } else if (move === 1) {
-            // Move 2: Triple Flame Crown around player
-            u.specialTimer = 4.4;
-            for (let k = 0; k < 3; k++) {
-              const a = (k / 3) * Math.PI * 2 + this.battleElapsed;
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.4;
               this.spawnTelegraphAoE(
-                targetPos.x + Math.cos(a) * 3.4,
-                targetPos.z + Math.sin(a) * 3.4,
-                3.4,
-                1.1,
-                u.damage,
+                targetPos.x + Math.cos(a) * (kTune.fireCataclysmRadius * 0.78),
+                targetPos.z + Math.sin(a) * (kTune.fireCataclysmRadius * 0.78),
+                kTune.outerFlareRadius,
+                1.78 + (k % 2) * 0.14,
+                Math.round(u.damage * 1.1),
                 'enemy',
-                0xff6b24
+                0xff7b29,
+                undefined,
+                `${bossLabel}'s Solar Flare`
+              );
+            }
+          } else if (move === 1) {
+            // Move 2: Quad Crown of Hellfire around player
+            u.specialTimer = 3.8;
+            this.spawnFloatText(u.x, 3.4, u.z, 'CROWN OF HELLFIRE!', '#ff8c42');
+            for (let k = 0; k < 4; k++) {
+              const a = (k / 4) * Math.PI * 2 + this.battleElapsed;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * 4.4,
+                targetPos.z + Math.sin(a) * 4.4,
+                kTune.fireCrownRadius,
+                1.15,
+                Math.round(u.damage * 1.2),
+                'enemy',
+                0xff6b24,
+                undefined,
+                `${bossLabel}'s Crown of Hellfire`
               );
             }
           } else {
-            // Move 3: Royal Fire Ring (6 pillars erupting around the King)
-            u.specialTimer = 4.6;
-            for (let k = 0; k < 6; k++) {
-              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.5;
+            // Move 3: Royal Fire Ring (8 massive pillars encircling the King)
+            u.specialTimer = 4.0;
+            for (let k = 0; k < 8; k++) {
+              const a = (k / 8) * Math.PI * 2 + this.battleElapsed * 0.5;
               this.spawnTelegraphAoE(
-                u.x + Math.cos(a) * 6.0,
-                u.z + Math.sin(a) * 6.0,
-                3.1,
-                1.15,
-                u.damage,
+                u.x + Math.cos(a) * 7.6,
+                u.z + Math.sin(a) * 7.6,
+                kTune.fireRingPillarRadius,
+                1.18,
+                Math.round(u.damage * 1.18),
                 'enemy',
-                0xff9436
+                0xff9436,
+                undefined,
+                `${bossLabel}'s Royal Fire Ring`
               );
             }
           }
         } else if (u.kind === 'king_ice') {
           const move = moveIdx % 3;
           if (move === 0) {
-            // GUARANTEED LARGE AoE: Absolute Winter (8.6m permafrost storm!)
-            u.specialTimer = 5.2;
-            this.spawnFloatText(u.x, 3.2, u.z, 'ABSOLUTE WINTER!', '#7beeff');
-            this.spawnTelegraphAoE(
-              targetPos.x,
-              targetPos.z,
-              8.6,
-              1.65,
-              Math.round(u.damage * 1.3),
-              'enemy',
-              0x6ec9f0
-            );
-          } else if (move === 1) {
-            // Move 2: Glacial Lance Line (4 cascading ice blasts toward Necromancer)
+            // COLOSSAL LARGE AoE: Absolute Winter (11.8m permafrost storm + 6 outer glacier spires!)
             u.specialTimer = 4.5;
-            const dx = targetPos.x - u.x;
-            const dz = targetPos.z - u.z;
-            const len = Math.max(0.1, Math.hypot(dx, dz));
-            for (let k = 1; k <= 4; k++) {
-              this.spawnTelegraphAoE(
-                u.x + (dx / len) * (k * 3.8),
-                u.z + (dz / len) * (k * 3.8),
-                2.8,
-                0.75 + k * 0.22,
-                u.damage,
-                'enemy',
-                0x6ec9f0
-              );
-            }
-          } else {
-            // Move 3: Frozen Bastion Nova around King
-            u.specialTimer = 4.8;
-            this.spawnTelegraphAoE(u.x, u.z, 6.4, 1.2, u.damage, 'enemy', 0x6ec9f0);
-          }
-        } else if (u.kind === 'king_lightning') {
-          const move = moveIdx % 3;
-          if (move === 0) {
-            // GUARANTEED LARGE AoE: Royal Maelstrom (8.4m electric cataclysm!)
-            u.specialTimer = 4.9;
-            this.spawnFloatText(u.x, 3.2, u.z, 'ROYAL MAELSTROM!', '#cfa6ff');
+            this.arena.addShake(0.42);
+            this.spawnFloatText(u.x, 3.6, u.z, 'ABSOLUTE WINTER!', '#7beeff');
             this.spawnTelegraphAoE(
               targetPos.x,
               targetPos.z,
-              8.4,
-              1.6,
-              Math.round(u.damage * 1.3),
-              'enemy',
-              0xc094ff
-            );
-          } else if (move === 1) {
-            // Move 2: 5-Strike Skyrend Volley
-            u.specialTimer = 4.1;
-            for (let k = 0; k < 5; k++) {
-              this.spawnTelegraphAoE(
-                targetPos.x + (Math.random() - 0.5) * 10,
-                targetPos.z + (Math.random() - 0.5) * 10,
-                2.6,
-                0.95,
-                u.damage,
-                'enemy',
-                0xc094ff
-              );
-            }
-          } else {
-            // Move 3: Storm Ring encircling the King
-            u.specialTimer = 4.4;
-            for (let k = 0; k < 6; k++) {
-              const a = (k / 6) * Math.PI * 2;
-              this.spawnTelegraphAoE(
-                u.x + Math.cos(a) * 6.5,
-                u.z + Math.sin(a) * 6.5,
-                2.8,
-                1.05,
-                u.damage,
-                'enemy',
-                0x8af0ff
-              );
-            }
-          }
-        } else if (u.kind === 'omniking') {
-          // The Omniking rotates 4 moves including colossal 9.5m Omnicrown Cataclysm Large AoE!
-          const phase = moveIdx % 4;
-          if (phase === 0) {
-            u.specialTimer = 4.8;
-            this.spawnFloatText(u.x, 3.8, u.z, 'OMNICROWN CATACLYSM!', '#ffe07a');
-            this.spawnTelegraphAoE(
-              targetPos.x,
-              targetPos.z,
-              9.5,
+              kTune.iceWinterRadius,
               1.7,
-              Math.round(u.damage * 1.45),
+              Math.round(u.damage * kTune.cataclysmDamageMult),
               'enemy',
-              0xffb830
+              0x6ec9f0,
+              undefined,
+              `${bossLabel}'s Absolute Winter`
             );
-          } else if (phase === 1) {
-            u.specialTimer = 3.9;
-            for (let k = 0; k < 4; k++) {
-              const a = (k / 4) * Math.PI * 2 + this.battleElapsed;
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.3;
               this.spawnTelegraphAoE(
-                targetPos.x + Math.cos(a) * 3.8,
-                targetPos.z + Math.sin(a) * 3.8,
-                3.6,
-                1.1,
-                u.damage,
+                targetPos.x + Math.cos(a) * (kTune.iceWinterRadius * 0.78),
+                targetPos.z + Math.sin(a) * (kTune.iceWinterRadius * 0.78),
+                kTune.outerFlareRadius,
+                1.82 + (k % 2) * 0.14,
+                Math.round(u.damage * 1.08),
                 'enemy',
-                0xff6b24
+                0x8ce8ff,
+                undefined,
+                `${bossLabel}'s Glacier Spire`
               );
             }
-          } else if (phase === 2) {
-            u.specialTimer = 4.0;
+          } else if (move === 1) {
+            // Move 2: Glacial Lance Line (5 massive cascading ice blasts toward Necromancer)
+            u.specialTimer = 3.9;
+            this.spawnFloatText(u.x, 3.4, u.z, 'GLACIAL LANCE!', '#9cf0ff');
             const dx = targetPos.x - u.x;
             const dz = targetPos.z - u.z;
             const len = Math.max(0.1, Math.hypot(dx, dz));
             for (let k = 1; k <= 5; k++) {
               this.spawnTelegraphAoE(
-                u.x + (dx / len) * (k * 3.6),
-                u.z + (dz / len) * (k * 3.6),
-                3.0,
-                0.7 + k * 0.2,
-                u.damage,
+                u.x + (dx / len) * (k * 4.4),
+                u.z + (dz / len) * (k * 4.4),
+                kTune.iceLanceRadius,
+                0.75 + k * 0.2,
+                Math.round(u.damage * 1.18),
                 'enemy',
-                0x6ec9f0
+                0x6ec9f0,
+                undefined,
+                `${bossLabel}'s Glacial Lance`
               );
             }
           } else {
-            u.specialTimer = 3.8;
+            // Move 3: Frozen Bastion Nova (9.2m shattering frost ring around King)
+            u.specialTimer = 4.1;
+            this.spawnFloatText(u.x, 3.4, u.z, 'FROZEN BASTION!', '#7beeff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              kTune.iceBastionRadius,
+              1.25,
+              Math.round(u.damage * 1.25),
+              'enemy',
+              0x6ec9f0,
+              undefined,
+              `${bossLabel}'s Frozen Bastion`
+            );
+          }
+        } else if (u.kind === 'king_lightning') {
+          const move = moveIdx % 3;
+          if (move === 0) {
+            // COLOSSAL LARGE AoE: Royal Maelstrom (11.6m storm cataclysm + 6 outer thunderbolts!)
+            u.specialTimer = 4.2;
+            this.arena.addShake(0.42);
+            this.spawnFloatText(u.x, 3.6, u.z, 'ROYAL MAELSTROM!', '#cfa6ff');
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              kTune.lightningMaelstromRadius,
+              1.65,
+              Math.round(u.damage * kTune.cataclysmDamageMult),
+              'enemy',
+              0xc094ff,
+              'lightning',
+              `${bossLabel}'s Royal Maelstrom`
+            );
             for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.5;
               this.spawnTelegraphAoE(
-                targetPos.x + (Math.random() - 0.5) * 11,
-                targetPos.z + (Math.random() - 0.5) * 11,
-                2.8,
-                0.9,
-                u.damage,
+                targetPos.x + Math.cos(a) * (kTune.lightningMaelstromRadius * 0.78),
+                targetPos.z + Math.sin(a) * (kTune.lightningMaelstromRadius * 0.78),
+                kTune.lightningRingRadius,
+                1.78 + (k % 2) * 0.14,
+                Math.round(u.damage * 1.08),
                 'enemy',
-                0xc094ff
+                0x8af0ff,
+                undefined,
+                `${bossLabel}'s Storm Surge`
+              );
+            }
+          } else if (move === 1) {
+            // Move 2: 7-Strike Skyrend Volley
+            u.specialTimer = 3.6;
+            this.spawnFloatText(u.x, 3.4, u.z, 'SKYREND VOLLEY!', '#8af0ff');
+            for (let k = 0; k < 7; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 13,
+                targetPos.z + (Math.random() - 0.5) * 13,
+                kTune.lightningVolleyRadius,
+                0.98 + k * 0.06,
+                Math.round(u.damage * 1.15),
+                'enemy',
+                0xc094ff,
+                undefined,
+                `${bossLabel}'s Skyrend Volley`
+              );
+            }
+          } else {
+            // Move 3: 8-Pillar Storm Ring encircling the King
+            u.specialTimer = 3.9;
+            for (let k = 0; k < 8; k++) {
+              const a = (k / 8) * Math.PI * 2;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 8.0,
+                u.z + Math.sin(a) * 8.0,
+                kTune.lightningRingRadius,
+                1.1,
+                Math.round(u.damage * 1.18),
+                'enemy',
+                0x8af0ff,
+                undefined,
+                `${bossLabel}'s Storm Ring`
+              );
+            }
+          }
+        } else if (u.kind === 'omniking') {
+          // THE OMNIKING: 4 colossal sovereign phases including a 13.5m Omnicrown Cataclysm + 8 outer blasts!
+          const phase = moveIdx % 4;
+          if (phase === 0) {
+            u.specialTimer = 4.1;
+            this.arena.addShake(0.62);
+            this.spawnFloatText(u.x, 4.6, u.z, 'OMNICROWN CATACLYSM!', '#ffe07a');
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              oTune.cataclysmRadius,
+              1.8,
+              Math.round(u.damage * oTune.cataclysmDamageMult),
+              'enemy',
+              0xffb830,
+              undefined,
+              `${bossLabel}'s Omnicrown Cataclysm`
+            );
+            const triColors = [0xff5518, 0x6ec9f0, 0xc094ff];
+            for (let k = 0; k < oTune.outerEruptionCount; k++) {
+              const a = (k / oTune.outerEruptionCount) * Math.PI * 2 + this.battleElapsed * 0.4;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * (oTune.cataclysmRadius * 0.8),
+                targetPos.z + Math.sin(a) * (oTune.cataclysmRadius * 0.8),
+                oTune.outerEruptionRadius,
+                1.92 + (k % 2) * 0.14,
+                Math.round(u.damage * 1.2),
+                'enemy',
+                triColors[k % triColors.length],
+                undefined,
+                `${bossLabel}'s Tri-Elemental Eruption`
+              );
+            }
+          } else if (phase === 1) {
+            u.specialTimer = 3.4;
+            this.spawnFloatText(u.x, 4.4, u.z, 'INFERNAL SOVEREIGNTY!', '#ff7b29');
+            for (let k = 0; k < oTune.flameCrownCount; k++) {
+              const a = (k / oTune.flameCrownCount) * Math.PI * 2 + this.battleElapsed;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * 5.2,
+                targetPos.z + Math.sin(a) * 5.2,
+                oTune.flameCrownRadius,
+                1.15,
+                Math.round(u.damage * 1.25),
+                'enemy',
+                0xff6b24,
+                undefined,
+                `${bossLabel}'s Infernal Crown`
+              );
+            }
+          } else if (phase === 2) {
+            u.specialTimer = 3.5;
+            this.spawnFloatText(u.x, 4.4, u.z, 'GLACIAL ANNIHILATION!', '#7beeff');
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= oTune.glacialLanceCount; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 4.4),
+                u.z + (dz / len) * (k * 4.4),
+                oTune.glacialLanceRadius,
+                0.72 + k * 0.18,
+                Math.round(u.damage * 1.25),
+                'enemy',
+                0x6ec9f0,
+                undefined,
+                `${bossLabel}'s Glacial Annihilation`
+              );
+            }
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              8.8,
+              1.25,
+              Math.round(u.damage * 1.25),
+              'enemy',
+              0x8ce8ff,
+              undefined,
+              `${bossLabel}'s Frost Nova`
+            );
+          } else {
+            u.specialTimer = 3.3;
+            this.spawnFloatText(u.x, 4.4, u.z, 'OMNISTORM JUDGMENT!', '#cfa6ff');
+            for (let k = 0; k < oTune.stormVolleyCount; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 14,
+                targetPos.z + (Math.random() - 0.5) * 14,
+                oTune.stormVolleyRadius,
+                0.95 + k * 0.06,
+                Math.round(u.damage * 1.25),
+                'enemy',
+                0xc094ff,
+                undefined,
+                `${bossLabel}'s Omnistorm Judgment`
               );
             }
           }
         } else if (u.kind === 'champion') {
-          // Town Champion 2-Move Kit: Crushing Slam + Wide Whirlwind War-Ring!
+          // Town Champion 2-Move Kit: Heavy Crushing Slam + Wide 7.4m Whirlwind War-Ring!
           const move = moveIdx % 2;
           if (move === 0) {
-            u.specialTimer = 5.2;
-            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 3.5, 1.15, Math.round(u.damage * 1.1), 'enemy', 0xd93b32);
+            u.specialTimer = 4.3;
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              cTune.slamRadius,
+              1.15,
+              Math.round(u.damage * cTune.damageMult),
+              'enemy',
+              0xd93b32,
+              undefined,
+              `${bossLabel}'s Crushing Slam`
+            );
           } else {
-            u.specialTimer = 5.4;
-            this.spawnFloatText(u.x, 2.7, u.z, 'WHIRLWIND SLAM!', '#f2c14e');
-            this.spawnTelegraphAoE(u.x, u.z, 5.2, 1.2, u.damage, 'enemy', 0xe06d32);
+            u.specialTimer = 4.4;
+            this.spawnFloatText(u.x, 2.9, u.z, 'WHIRLWIND SLAM!', '#f2c14e');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              cTune.whirlwindRadius,
+              1.2,
+              Math.round(u.damage * 1.15),
+              'enemy',
+              0xe06d32,
+              undefined,
+              `${bossLabel}'s Whirlwind Slam`
+            );
           }
         } else {
-          // Fallback classic King Large AoE
-          u.specialTimer = 4.8;
-          this.spawnTelegraphAoE(targetPos.x, targetPos.z, 8.0, 1.55, 42, 'enemy', 0xd93b32);
+          // Classic King Colossal AoE
+          u.specialTimer = 4.2;
+          this.spawnFloatText(u.x, 3.5, u.z, 'SOVEREIGN WRATH!', '#ff6b47');
+          this.spawnTelegraphAoE(
+            targetPos.x,
+            targetPos.z,
+            kTune.classicLargeRadius,
+            1.6,
+            Math.round(u.damage * kTune.cataclysmDamageMult),
+            'enemy',
+            0xd93b32,
+            undefined,
+            `${bossLabel}'s Sovereign Wrath`
+          );
         }
       }
 
@@ -3666,10 +3801,20 @@ export class GameEngine {
               );
             }
           } else {
-            // Move 2: Frenzied Tail Cyclone around the Squirrel King!
-            u.specialTimer = 4.8;
+            // Move 2: Larger Frenzied Tail Cyclone around the Squirrel King!
+            u.specialTimer = 4.2;
             this.spawnFloatText(u.x, 3.1, u.z, 'TAIL CYCLONE!', '#ffd166');
-            this.spawnTelegraphAoE(u.x, u.z, 5.2, 1.15, Math.round(u.damage * 1.2), 'enemy', 0xffb824);
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              BOSS_ATTACK_TUNING.squirrelKing.cycloneRadius,
+              1.15,
+              Math.round(u.damage * 1.28),
+              'enemy',
+              0xffb824,
+              undefined,
+              `${describeAttackerLabel(u)}'s Tail Cyclone`
+            );
           }
         }
       }
@@ -3749,21 +3894,33 @@ export class GameEngine {
             });
           } else {
             // Fallback arcane shockwave if player currently has no susceptible forces
-            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 4.4, 1.15, Math.round(u.damage * 1.1), 'enemy', 0xdf58ff);
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              BOSS_ATTACK_TUNING.archmage.fallbackRadius,
+              1.15,
+              Math.round(u.damage * 1.2),
+              'enemy',
+              0xdf58ff,
+              undefined,
+              `${describeAttackerLabel(u)}'s Arcane Nova`
+            );
           }
         } else {
-          // Move 2: Quad Arcane Sigil Barrage
-          u.specialTimer = 5.2;
+          // Move 2: Expanded 5-Sigil Arcane Barrage
+          u.specialTimer = 4.5;
           this.spawnFloatText(u.x, 3.2, u.z, 'ARCANE BARRAGE!', '#df78ff');
-          for (let k = 0; k < 4; k++) {
+          for (let k = 0; k < BOSS_ATTACK_TUNING.archmage.barrageCount; k++) {
             this.spawnTelegraphAoE(
-              targetPos.x + (Math.random() - 0.5) * 9.5,
-              targetPos.z + (Math.random() - 0.5) * 9.5,
-              2.6,
-              1.05 + k * 0.14,
-              u.damage,
+              targetPos.x + (Math.random() - 0.5) * 11,
+              targetPos.z + (Math.random() - 0.5) * 11,
+              BOSS_ATTACK_TUNING.archmage.barrageRadius,
+              1.05 + k * 0.13,
+              Math.round(u.damage * 1.15),
               'enemy',
-              0xc77dff
+              0xc77dff,
+              undefined,
+              `${describeAttackerLabel(u)}'s Arcane Barrage`
             );
           }
         }
@@ -3785,8 +3942,10 @@ export class GameEngine {
         const isRogue = u.isRogueDragon === true;
         const cdScale = isRogue ? ROGUE_DRAGON_TUNING.specialCooldownScale : 1.0;
         const dMove = this.omniCycleIdx++ % (isRogue ? 4 : 3);
+        const dragonLabel = describeAttackerLabel(u);
+        const dTune = BOSS_ATTACK_TUNING.dragon;
 
-        // Signature Apex Rogue Dragon Large AoE Ability (10.2m colossal telegraphed cataclysm!)
+        // Signature Apex Rogue Dragon Large AoE Ability (11.4m colossal telegraphed cataclysm!)
         if (isRogue && dMove === 3) {
           const el = u.kind === 'dragon_ice' ? 'ice' : u.kind === 'dragon_lightning' ? 'lightning' : 'fire';
           const elHex = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff5a18;
@@ -3797,134 +3956,215 @@ export class GameEngine {
               : el === 'lightning'
                 ? 'APOCALYPSE TEMPEST!'
                 : 'WYRM CATACLYSM!';
-          u.specialTimer = 5.8 * cdScale;
+          u.specialTimer = 5.2 * cdScale;
           const megaDmg = Math.round(u.damage * ROGUE_DRAGON_TUNING.megaAoeDamageMult);
           const megaR = ROGUE_DRAGON_TUNING.megaAoeRadius;
           const megaDelay = ROGUE_DRAGON_TUNING.megaAoeDelaySec;
 
-          this.arena.addShake(0.48);
+          this.arena.addShake(0.55);
           sound.playDragonRoast(el);
-          this.spawnFloatText(u.x, 4.1, u.z, megaLabel, elCss);
+          this.spawnFloatText(u.x, 4.3, u.z, megaLabel, elCss);
           this.callbacks.onBanner(`🔥 ${u.bossName?.toUpperCase() ?? 'ROGUE DRAGON'} — ${megaLabel}`);
           this.spawnRingVfx(u.x, u.z, megaR, elHex, megaDelay * 0.9);
-          this.spawnBurstParticles(u.x, 2.2, u.z, elHex, 24, 7.2);
+          this.spawnBurstParticles(u.x, 2.2, u.z, elHex, 26, 7.6);
 
-          // Primary colossal 10.2m shockwave centered on the Rogue Dragon
-          this.spawnTelegraphAoE(u.x, u.z, megaR, megaDelay, megaDmg, aoeFaction, elHex);
+          // Primary colossal 11.4m shockwave centered on the Rogue Dragon
+          this.spawnTelegraphAoE(
+            u.x,
+            u.z,
+            megaR,
+            megaDelay,
+            megaDmg,
+            aoeFaction,
+            elHex,
+            undefined,
+            `${dragonLabel}'s ${megaLabel}`
+          );
 
-          // Secondary outer ring of 6 elemental eruptions fanning out around the blast perimeter!
-          for (let k = 0; k < 6; k++) {
-            const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.5;
-            const ox = u.x + Math.cos(a) * (megaR * 0.72);
-            const oz = u.z + Math.sin(a) * (megaR * 0.72);
+          // Secondary outer ring of 8 massive elemental eruptions fanning out around the blast perimeter!
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + this.battleElapsed * 0.5;
+            const ox = u.x + Math.cos(a) * (megaR * 0.74);
+            const oz = u.z + Math.sin(a) * (megaR * 0.74);
             this.spawnTelegraphAoE(
               ox,
               oz,
-              3.4,
+              4.0,
               megaDelay + 0.12 + (k % 2) * 0.14,
-              Math.round(u.damage * 0.95),
+              Math.round(u.damage * 1.05),
               aoeFaction,
-              elHex
+              elHex,
+              undefined,
+              `${dragonLabel}'s Cataclysm Eruption`
             );
             if (el === 'fire') {
-              this.spawnFirePillarVfx(ox, oz, 1.3, 0xff5a18, 4.6);
+              this.spawnFirePillarVfx(ox, oz, 1.45, 0xff5a18, 4.9);
             } else if (el === 'ice') {
-              this.spawnIceSpiresVfx(ox, oz, 1.8, 3);
+              this.spawnIceSpiresVfx(ox, oz, 2.0, 3);
             } else {
               this.spawnLightningArc(u.x, u.z, ox, oz, 0xc094ff, true);
             }
           }
         } else if (u.kind === 'dragon_fire') {
           if (dMove === 0) {
-            // Move 1: Sweeping triple Flame Breath cone
-            u.specialTimer = 4.8 * cdScale;
+            // Move 1: Wide 5-lobe Flame Breath fan
+            u.specialTimer = 4.0 * cdScale;
             const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
-            for (let k = -1; k <= 1; k++) {
-              const a = baseA + k * 0.36;
-              const dist = 6.2 + (k === 0 ? 1.8 : 0);
-              this.spawnTelegraphAoE(u.x + Math.cos(a) * dist, u.z + Math.sin(a) * dist, 3.5, 1.1, u.damage, aoeFaction, 0xff6b24);
+            for (let k = -2; k <= 2; k++) {
+              const a = baseA + k * 0.28;
+              const dist = 7.4 + (k === 0 ? 2.2 : 0);
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * dist,
+                u.z + Math.sin(a) * dist,
+                dTune.fireBreathRadius,
+                1.12,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0xff6b24,
+                undefined,
+                `${dragonLabel}'s Flame Breath`
+              );
             }
           } else if (dMove === 1) {
-            // Move 2: Magma Meteor Rain (5 craters)
-            u.specialTimer = 5.0 * cdScale;
-            this.spawnFloatText(u.x, 3.8, u.z, 'MAGMA METEORS!', '#ff8a47');
+            // Move 2: Magma Meteor Rain (7 huge craters)
+            u.specialTimer = 4.2 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'MAGMA METEORS!', '#ff8a47');
+            for (let k = 0; k < 7; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 13,
+                targetPos.z + (Math.random() - 0.5) * 13,
+                dTune.fireMeteorRadius,
+                0.98 + k * 0.12,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0xff4d14,
+                'fireball',
+                `${dragonLabel}'s Magma Meteor`
+              );
+            }
+          } else {
+            // Move 3: Huge 8.8m Infernal Wing Buffet around Dragon
+            u.specialTimer = 4.1 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'INFERNAL BUFFET!', '#ff7b29');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              dTune.fireWingBuffetRadius,
+              1.25,
+              Math.round(u.damage * dTune.novaDamageMult),
+              aoeFaction,
+              0xff6b24,
+              undefined,
+              `${dragonLabel}'s Infernal Buffet`
+            );
+          }
+        } else if (u.kind === 'dragon_ice') {
+          if (dMove === 0) {
+            // Move 1: Wide 7.8m Glacial Blizzard
+            u.specialTimer = 4.2 * cdScale;
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              dTune.iceBlizzardRadius,
+              1.28,
+              Math.round(u.damage * dTune.novaDamageMult),
+              aoeFaction,
+              0x6ec9f0,
+              undefined,
+              `${dragonLabel}'s Glacial Blizzard`
+            );
+          } else if (dMove === 1) {
+            // Move 2: Frost Spike Line (5 huge cascading blasts)
+            u.specialTimer = 4.1 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'GLACIAL SPIKES!', '#7beeff');
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 5; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 4.2),
+                u.z + (dz / len) * (k * 4.2),
+                dTune.iceSpikeRadius,
+                0.75 + k * 0.18,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0x6ec9f0,
+                undefined,
+                `${dragonLabel}'s Glacial Spikes`
+              );
+            }
+          } else {
+            // Move 3: Massive 9.0m Permafrost Nova around Dragon
+            u.specialTimer = 4.2 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'PERMAFROST NOVA!', '#8ce8ff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              dTune.iceNovaRadius,
+              1.28,
+              Math.round(u.damage * dTune.novaDamageMult),
+              aoeFaction,
+              0x6ec9f0,
+              undefined,
+              `${dragonLabel}'s Permafrost Nova`
+            );
+          }
+        } else {
+          if (dMove === 0) {
+            // Move 1: 5 rapid Storm Strikes
+            u.specialTimer = 3.7 * cdScale;
             for (let k = 0; k < 5; k++) {
               this.spawnTelegraphAoE(
                 targetPos.x + (Math.random() - 0.5) * 11,
                 targetPos.z + (Math.random() - 0.5) * 11,
-                3.0,
-                0.95 + k * 0.14,
-                u.damage,
+                dTune.lightningStrikeRadius,
+                0.95 + k * 0.08,
+                Math.round(u.damage * 1.15),
                 aoeFaction,
-                0xff4d14
-              );
-            }
-          } else {
-            // Move 3: Infernal Wing Buffet around Dragon
-            u.specialTimer = 4.8 * cdScale;
-            this.spawnTelegraphAoE(u.x, u.z, 6.4, 1.2, u.damage, aoeFaction, 0xff6b24);
-          }
-        } else if (u.kind === 'dragon_ice') {
-          if (dMove === 0) {
-            // Move 1: Wide Glacial Blizzard
-            u.specialTimer = 5.0 * cdScale;
-            this.spawnTelegraphAoE(targetPos.x, targetPos.z, 5.4, 1.25, u.damage, aoeFaction, 0x6ec9f0);
-          } else if (dMove === 1) {
-            // Move 2: Frost Spike Line (4 cascading blasts)
-            u.specialTimer = 4.8 * cdScale;
-            this.spawnFloatText(u.x, 3.8, u.z, 'GLACIAL SPIKES!', '#7beeff');
-            const dx = targetPos.x - u.x;
-            const dz = targetPos.z - u.z;
-            const len = Math.max(0.1, Math.hypot(dx, dz));
-            for (let k = 1; k <= 4; k++) {
-              this.spawnTelegraphAoE(
-                u.x + (dx / len) * (k * 3.8),
-                u.z + (dz / len) * (k * 3.8),
-                2.9,
-                0.75 + k * 0.2,
-                u.damage,
-                aoeFaction,
-                0x6ec9f0
-              );
-            }
-          } else {
-            // Move 3: Permafrost Nova around Dragon
-            u.specialTimer = 5.0 * cdScale;
-            this.spawnTelegraphAoE(u.x, u.z, 6.6, 1.25, u.damage, aoeFaction, 0x6ec9f0);
-          }
-        } else {
-          if (dMove === 0) {
-            // Move 1: Triple rapid Storm Strikes
-            u.specialTimer = 4.2 * cdScale;
-            for (let k = 0; k < 3; k++) {
-              this.spawnTelegraphAoE(
-                targetPos.x + (Math.random() - 0.5) * 8.5,
-                targetPos.z + (Math.random() - 0.5) * 8.5,
-                2.7,
-                0.95,
-                u.damage,
-                aoeFaction,
-                0xb78cff
+                0xb78cff,
+                undefined,
+                `${dragonLabel}'s Storm Strike`
               );
             }
           } else if (dMove === 1) {
-            // Move 2: Thunder Cross (5-bolt X formation around target!)
-            u.specialTimer = 4.6 * cdScale;
-            this.spawnFloatText(u.x, 3.8, u.z, 'THUNDER CROSS!', '#cfa6ff');
+            // Move 2: Wide Thunder Cross (5 huge X-formation blasts!)
+            u.specialTimer = 3.9 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'THUNDER CROSS!', '#cfa6ff');
             const offsets = [
               [0, 0],
-              [3.6, 3.6],
-              [-3.6, 3.6],
-              [3.6, -3.6],
-              [-3.6, -3.6],
+              [4.8, 4.8],
+              [-4.8, 4.8],
+              [4.8, -4.8],
+              [-4.8, -4.8],
             ];
             for (const [ox, oz] of offsets) {
-              this.spawnTelegraphAoE(targetPos.x + ox, targetPos.z + oz, 2.5, 1.05, u.damage, aoeFaction, 0x8af0ff);
+              this.spawnTelegraphAoE(
+                targetPos.x + ox,
+                targetPos.z + oz,
+                dTune.lightningCrossRadius,
+                1.08,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0x8af0ff,
+                undefined,
+                `${dragonLabel}'s Thunder Cross`
+              );
             }
           } else {
-            // Move 3: Tempest Surge around Dragon
-            u.specialTimer = 4.5 * cdScale;
-            this.spawnTelegraphAoE(u.x, u.z, 6.2, 1.15, u.damage, aoeFaction, 0xb78cff);
+            // Move 3: Massive 8.6m Tempest Surge around Dragon
+            u.specialTimer = 3.9 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'TEMPEST SURGE!', '#cfa6ff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              dTune.lightningSurgeRadius,
+              1.2,
+              Math.round(u.damage * dTune.novaDamageMult),
+              aoeFaction,
+              0xb78cff,
+              'lightning',
+              `${dragonLabel}'s Tempest Surge`
+            );
           }
         }
       }
@@ -4754,7 +4994,18 @@ export class GameEngine {
       attacker.kind === 'omniking'
     ) {
       const cleaveR =
-        attacker.kind === 'omniking' ? 3.2 : attacker.kind === 'giant' || attacker.kind === 'bear' ? 2.2 : 2.5;
+        attacker.kind === 'omniking'
+          ? BOSS_ATTACK_TUNING.omniking.cleaveRadius
+          : attacker.kind === 'king' ||
+              attacker.kind === 'king_fire' ||
+              attacker.kind === 'king_ice' ||
+              attacker.kind === 'king_lightning'
+            ? BOSS_ATTACK_TUNING.king.cleaveRadius
+            : isDragonBossKind(attacker.kind)
+              ? BOSS_ATTACK_TUNING.dragon.cleaveRadius
+              : attacker.kind === 'champion' || attacker.kind === 'squirrel_king'
+                ? BOSS_ATTACK_TUNING.champion.cleaveRadius
+                : 2.3;
       const cleave = this.grid.queryRadius(target.x, target.z, cleaveR, []);
       const loneBear = attacker.kind === 'bear' && this.countKind('bear') <= 1;
       const isThreeWay = loneBear || attacker.isRogueDragon === true;
@@ -4828,7 +5079,7 @@ export class GameEngine {
       playerZ: +pz.toFixed(2),
       playerHp: playerDead ? 0 : Math.max(0, Math.ceil(p?.hp ?? 0)),
       playerMaxHp: Math.max(1, Math.round(p?.maxHp ?? 160)),
-      shieldHp: this.shieldActiveTimer > 0 ? Math.max(0, Math.ceil(this.shieldHp)) : 0,
+      shieldHp: this.shieldHp > 0 ? Math.max(0, Math.ceil(this.shieldHp)) : 0,
       playerHitFlash: (p?.hitFlash ?? 0) > 0.01,
       playerDead,
       units,
@@ -4870,16 +5121,19 @@ export class GameEngine {
     const hpBefore = target.hp;
     let blockedAmt = 0;
 
-    // Bone shield absorbs damage for Necromancer
-    if (isPlayer && this.shieldActiveTimer > 0 && this.shieldHp > 0) {
-      const absorbed = Math.min(this.shieldHp, rawDamage);
-      blockedAmt = Math.round(absorbed);
-      this.shieldHp -= absorbed;
-      rawDamage -= absorbed;
-      this.spawnFloatText(target.x, 2.0, target.z, `BLOCKED`, '#7be8c4');
-      if (this.shieldHp <= 0) {
+    // Bone shield absorbs damage for Necromancer until broken
+    if (isPlayer && this.shieldHp > 0) {
+      const res = applyDamageToBoneShield(this.shieldHp, rawDamage);
+      blockedAmt = Math.round(res.absorbed);
+      this.shieldHp = res.shieldHpAfter;
+      rawDamage = res.remainingDamage;
+      if (res.broke) {
         this.shieldActiveTimer = 0;
         this.arena.shieldGroup.visible = false;
+        this.vfx.spawnBurstParticles(target.x, 1.1, target.z, 0x9df5dc, 12, 4.6);
+        this.spawnFloatText(target.x, 2.2, target.z, 'SHIELD BROKEN!', '#ffb37a');
+      } else {
+        this.spawnFloatText(target.x, 2.0, target.z, 'BLOCKED', '#7be8c4');
       }
       if (rawDamage <= 0) {
         this.deathReplay.recordHit({
@@ -5470,9 +5724,10 @@ export class GameEngine {
     damage: number,
     faction: Faction,
     color: number,
-    hazardKind?: 'fireball' | 'lightning'
+    hazardKind?: 'fireball' | 'lightning',
+    sourceLabel?: string
   ): void {
-    this.hazards.spawnTelegraphAoE(x, z, radius, delay, damage, faction, color, hazardKind);
+    this.hazards.spawnTelegraphAoE(x, z, radius, delay, damage, faction, color, hazardKind, sourceLabel);
   }
 
   private spawnBurstParticles(x: number, y: number, z: number, color: number, count: number, speed: number): void {

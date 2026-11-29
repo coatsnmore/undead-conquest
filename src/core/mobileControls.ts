@@ -57,6 +57,26 @@ export function computeWheelZoomFrustum(currentFrustum: number, wheelDeltaY: num
   return clampCameraZoomFrustum(currentFrustum + delta);
 }
 
+export type WheelInputRoute =
+  | { kind: 'zoom'; deltaY: number }
+  | { kind: 'cycle_spell'; delta: -1 | 1 }
+  | { kind: 'none' };
+
+/**
+ * Pure mouse-wheel router:
+ * - Ctrl + Scroll Wheel -> Camera Zoom in/out on the player (suppresses browser page zoom).
+ * - Plain Scroll Wheel  -> Cycle active spells forward/backward.
+ */
+export function routeWheelInput(deltaY: number, ctrlKey: boolean): WheelInputRoute {
+  if (!Number.isFinite(deltaY)) return { kind: 'none' };
+  if (ctrlKey) {
+    return Math.abs(deltaY) > 1 ? { kind: 'zoom', deltaY } : { kind: 'none' };
+  }
+  return Math.abs(deltaY) > 4
+    ? { kind: 'cycle_spell', delta: deltaY > 0 ? 1 : -1 }
+    : { kind: 'none' };
+}
+
 /**
  * Pure two-finger mobile pinch-to-zoom helper:
  * - Spreading fingers apart (currentDist > startDist) zooms IN (smaller frustum).

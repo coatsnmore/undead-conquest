@@ -2,8 +2,11 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-- the dragon event introduction should target one of the player's horde
-- bosses and dragons should be much harder, have larger attacks. specifically the king bosses. also give them all crowns of various sizes. ominiking should have a giant crown.
+- add boss soul items you have to pick up to end the round. they do not despawn until the player picks them up. they should be thematic to the boss. fire explosion for the fire lord, ice explosion for the ice lord, etc. other necromancers souls should look like theyre automatically absorbed during pickup to sugges their have 
+extra magic in them
+- dont automatically leave current town when rounds end. wait until the player picks up the boss soul.
+- add zoom in death scenes for all the bosses. it should be brief and quick. add a similar death scene for the player, but make it slow mow and last 2-3 seconds. then the player should be fade away into particles and let the scene last as the background during the game over menu.
+- add unique art for each unique town in the game. make it similar in style to the background map. make it thematic look like what the title suggests. these small scenes should include the entities that live there.. people, dogs, buildings, etc.
 - 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
@@ -28,6 +31,13 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- add item art for all rewards that are thematic to the item. grimoire should look like a book, the dagger a dagger, arcane as a crystal, apprentice, dragon, should show that person, place, or thing.
+- bone shield last until its broken from damage, not from a timer.
+- move scroll wheel zoom control to ctrl+middle mouse button
+- middle mouse button zoom should for scrolling between spells
+- give the king music some a few more melodies with trumpet solos
+- bosses and dragons should be much harder, have larger attacks. specifically the king bosses. also give them all crowns of various sizes. ominiking should have a giant crown.
+- the dragon event introduction should target one of the player's horde
 - add the ability to zoom in and out on the player. maybe map the scroll wheel to zoom in and out available on browser, pinch for mobile
 - playback recording of last death on Game Over screen, short but should show how the character died. write it out as text on the game over screen as well.
 - add "*You are the Undead and you must Conquer the world...*" to the main title screen

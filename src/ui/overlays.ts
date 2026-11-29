@@ -23,6 +23,7 @@ import {
   subscribeFullscreenChange,
   toggleAppFullscreen,
 } from '../core/mobileControls';
+import { buildRewardItemArtSvg } from './rewardArt';
 import {
   getActiveSlot,
   getSpentTalentPoints,
@@ -1935,7 +1936,7 @@ export class OverlayManager {
       const canAfford = state.stolenGold >= item.cost && !item.disabledReason;
 
       dockMain.innerHTML = `
-        <div class="shop-dock-icon" style="border-color:${arch.accentCss}">${item.icon}</div>
+        <div class="shop-dock-icon has-art" style="border-color:${arch.accentCss}">${buildRewardItemArtSvg(item)}</div>
         <div class="shop-dock-copy">
           <div class="shop-dock-meta">
             <span class="shop-dock-booth-badge" style="color:${arch.accentCss}">${arch.boothLabel} Booth</span>
@@ -2174,7 +2175,7 @@ export class OverlayManager {
         }`;
       card.innerHTML = `
         <span class="reward-hotkey-pip" aria-hidden="true">${idx + 1}</span>
-        <div class="reward-card-icon">${opt.icon}</div>
+        <div class="reward-card-art">${buildRewardItemArtSvg(opt)}</div>
         <div class="reward-card-title">${opt.title}</div>
         <div class="reward-card-desc">${opt.description}</div>
         <div class="reward-card-tag">${opt.tag}</div>

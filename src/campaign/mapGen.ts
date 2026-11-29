@@ -1,4 +1,5 @@
 import { applyTalentsToCampaignState, createEmptyTalents } from '../core/progression';
+import { computeBoneShieldMaxHp } from '../sim/hordeRules';
 import {
   ARCHMAGE_BOSS_NAMES,
   pickSpecialEventForNode,
@@ -774,8 +775,8 @@ export function createInitialCampaignState(
     maxHpBonus: isEasy ? 45 : isHard ? -15 : 0,
     manaRegenBonus: isEasy ? 3.5 : isHard ? -1 : 0,
     maxManaBonus: isEasy ? 30 : 0,
-    shieldDurationBonus: isEasy ? 1.5 : 0,
-    shieldHpBonus: isEasy ? 30 : 0,
+    shieldDurationBonus: 0,
+    shieldHpBonus: isEasy ? 45 : 0,
     hpRegen: isEasy ? 2.2 : isHard ? 0.2 : 0.6,
     soulSiphonHeal: isEasy ? 4 : isHard ? 1 : 2,
     talents: createEmptyTalents(),
@@ -881,17 +882,18 @@ function makeSpellUpgradeOption(spellId: SpellId, state: CampaignState, bonusTag
 }
 
 function makeShieldUpgradeOption(state: CampaignState): RewardOption {
-  const curDur = (4.2 + state.shieldDurationBonus).toFixed(1);
-  const nextDur = (6.2 + state.shieldDurationBonus).toFixed(1);
+  const rank = state.talents?.talent_shield ?? 0;
+  const curShieldHp = computeBoneShieldMaxHp(state.maxHpBonus, state.shieldHpBonus, rank);
+  const nextShieldHp = computeBoneShieldMaxHp(state.maxHpBonus, state.shieldHpBonus + 65, rank);
   return {
     id: 'shield_upgrade',
     icon: '🦴',
-    title: 'Fortified Bone Aegis (+2.0s Shield)',
-    description: `Extends Bone Shield duration (${curDur}s → ${nextDur}s) and increases damage absorbed by +45 HP.`,
+    title: 'Fortified Bone Aegis (+65 Shield HP)',
+    description: `Reinforces Bone Shield (${curShieldHp} → ${nextShieldHp} Shield HP) until broken and grants +1 Armor.`,
     tag: 'Shield Upgrade',
     apply: (s) => {
-      s.shieldDurationBonus += 2.0;
-      s.shieldHpBonus += 45;
+      s.shieldHpBonus += 65;
+      s.armorBonus += 1;
     },
   };
 }
@@ -1225,12 +1227,12 @@ export function buildKingSlayRewards(state: CampaignState): RewardOption[] {
       icon: '👑',
       title: 'Crown of Undying Life',
       description:
-        '+3.5 HP/sec passive regeneration, +2 HP Soul Siphon on kill, +2.0s Bone Shield duration, and +6 Mana/s.',
+        '+3.5 HP/sec passive regeneration, +2 HP Soul Siphon on kill, +60 Bone Shield HP, and +6 Mana/s.',
       tag: 'Sovereign Vitality',
       apply: (s) => {
         s.hpRegen += 3.5;
         s.soulSiphonHeal += 2;
-        s.shieldDurationBonus += 2.0;
+        s.shieldHpBonus += 60;
         s.manaRegenBonus += 6;
       },
     },
@@ -1662,13 +1664,13 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
     {
       id: 'shop_shield',
       icon: '🦴',
-      title: 'Runed Bone Aegis (+1.8s Shield)',
-      description: 'Extends Bone Shield duration by +1.8s and increases Shield absorption by +40 HP.',
+      title: 'Runed Bone Aegis (+55 Shield HP)',
+      description: 'Reinforces Bone Shield with +55 Shield HP absorption until broken and +1 Armor.',
       cost: 70,
       tag: 'Defense',
       apply: (s) => {
-        s.shieldDurationBonus += 1.8;
-        s.shieldHpBonus += 40;
+        s.shieldHpBonus += 55;
+        s.armorBonus += 1;
       },
     },
     {

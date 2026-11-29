@@ -224,7 +224,7 @@ export class HudView {
       <div class="gothic-panel controls-hint" id="hud-controls-hint">
         <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E</b> Spells • <b>Scroll</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>1-4 / Q-E / Wheel</b> Spells • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
       </div>
 
       <div class="hud-bottom">
@@ -467,7 +467,7 @@ export class HudView {
 
     const shieldSlot = document.createElement('div');
     shieldSlot.className = 'spell-slot utility';
-    shieldSlot.title = 'Bone Shield (MMB / Shift / LT) — Absorbs incoming hits for 4s';
+    shieldSlot.title = 'Bone Shield (MMB / Shift / LT) — Absorbs incoming hits until broken';
     shieldSlot.innerHTML = `
       <span class="spell-key" id="hud-shield-key">MMB</span>
       <span class="spell-cost">20</span>
@@ -715,13 +715,13 @@ export class HudView {
     this.hpValEl.textContent = `${Math.ceil(s.hp)}`;
     this.hpFillEl.style.height = `${Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100)}%`;
 
-    const hasShield = s.shieldActiveTimer > 0 && s.shieldHp > 0;
+    const hasShield = s.shieldHp > 0;
     this.hpOrbEl.classList.toggle('shielded', hasShield);
     this.hpShieldBadgeEl.classList.toggle('visible', hasShield);
     if (hasShield) {
       const shPct = Math.max(0, Math.min(100, (s.shieldHp / Math.max(1, s.shieldMaxHp)) * 100));
       this.hpShieldOverlayEl.style.height = `${shPct.toFixed(0)}%`;
-      this.hpShieldBadgeEl.textContent = `🦴 ${Math.ceil(s.shieldHp)} · ${s.shieldActiveTimer.toFixed(1)}s`;
+      this.hpShieldBadgeEl.textContent = `🦴 ${Math.ceil(s.shieldHp)} / ${Math.ceil(s.shieldMaxHp)}`;
     } else {
       this.hpShieldOverlayEl.style.height = '0%';
     }
@@ -788,8 +788,8 @@ export class HudView {
       this.touchTpCdEl.style.display = 'none';
     }
 
-    this.shieldSlotEl.classList.toggle('selected', s.shieldActiveTimer > 0);
-    this.touchShieldBtnEl.classList.toggle('active', s.shieldActiveTimer > 0);
+    this.shieldSlotEl.classList.toggle('selected', s.shieldHp > 0);
+    this.touchShieldBtnEl.classList.toggle('active', s.shieldHp > 0);
     if (s.shieldCooldown > 0.05) {
       this.shieldCdEl.style.display = 'flex';
       this.shieldCdEl.textContent = s.shieldCooldown.toFixed(1);
@@ -886,7 +886,7 @@ export class HudView {
       this.controlsHintEl.innerHTML = `
         <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E</b> Spells • <b>Scroll</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>1-4 / Q-E / Wheel</b> Spells • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
       `;
     }
   }

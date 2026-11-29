@@ -47,7 +47,7 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     icon: '🔥',
     elementClass: 'el-font-fire',
     color: '#ff7b29',
-    instruments: 'Distorted guitar power chords & heavy war drums',
+    instruments: 'Distorted guitar power chords, war drums & blazing brass trumpet solos',
     defaultMood: 'boss',
   },
   {
@@ -57,7 +57,7 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     icon: '❄',
     elementClass: 'el-font-ice',
     color: '#6ec9f0',
-    instruments: 'Crystalline celesta & echoing winter chimes',
+    instruments: 'Crystalline celesta, echoing winter chimes & sovereign trumpet solos',
     defaultMood: 'boss',
   },
   {
@@ -67,7 +67,7 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     icon: '⚡',
     elementClass: 'el-font-lightning',
     color: '#c094ff',
-    instruments: 'High-voltage storm arpeggios & crackle pulses',
+    instruments: 'High-voltage storm arpeggios, thunder pulses & soaring trumpet solos',
     defaultMood: 'boss',
   },
   {
@@ -77,7 +77,7 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     icon: '👑',
     elementClass: 'el-font-gold',
     color: '#ffe07a',
-    instruments: 'Distorted power chords, brass fanfare & ethereal choir',
+    instruments: 'Power chords, ethereal choir, multi-melody fanfares & grand trumpet solos',
     defaultMood: 'boss',
   },
   {
@@ -151,6 +151,257 @@ export const DEFAULT_AUDIO_SETTINGS: Readonly<AudioSettingsSnapshot> = {
 export function clampVolume(value: number): number {
   if (!Number.isFinite(value)) return 0.75;
   return Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+}
+
+export type KingThemeId = 'fire' | 'ice' | 'lightning' | 'omni';
+
+export interface KingMelodyNote {
+  freq: number;
+  durSteps: number;
+  solo: boolean;
+  accent?: boolean;
+  bend?: boolean;
+}
+
+export interface KingMusicSection {
+  name: string;
+  isTrumpetSolo: boolean;
+  /** 24-step (4 bars x 6 beats) phrase aligned to Dm -> Bb -> Cm -> A harmonic minor */
+  steps: ReadonlyArray<KingMelodyNote | null>;
+}
+
+// D minor / D harmonic minor concert frequencies (Hz) for King melodies & brass trumpet solos
+const N = {
+  A3: 220.0,
+  Bb3: 233.08,
+  C4: 261.63,
+  Cs4: 277.18,
+  D4: 293.66,
+  Eb4: 311.13,
+  E4: 329.63,
+  F4: 349.23,
+  G4: 392.0,
+  A4: 440.0,
+  Bb4: 466.16,
+  C5: 523.25,
+  Cs5: 554.37,
+  D5: 587.33,
+  Eb5: 622.25,
+  E5: 659.25,
+  F5: 698.46,
+  G5: 783.99,
+  A5: 880.0,
+} as const;
+
+const nt = (
+  freq: number,
+  durSteps = 1.5,
+  solo = false,
+  accent = false,
+  bend = false
+): KingMelodyNote => ({ freq, durSteps, solo, accent, bend });
+
+/**
+ * Multi-section symphonic boss melodies & expressive brass trumpet solos for every King
+ * (Fire King, Ice King, Storm King, and Level 10 Omniking).
+ * Each King cycles across 4 distinct 24-step sections (96 steps total):
+ *   0: Royal Fanfare Melody A
+ *   1: Elemental Counter-Melody B
+ *   2: Expressive Brass Trumpet Solo I
+ *   3: High-Register Sovereign Trumpet Solo II (Climax)
+ */
+export const KING_MUSIC_SECTIONS: Readonly<Record<KingThemeId, readonly KingMusicSection[]>> = {
+  fire: [
+    {
+      name: 'Infernal March',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.D4, 2, false, true), null, nt(N.F4, 1), nt(N.A4, 2, false, true), null, nt(N.G4, 1),
+        nt(N.F4, 2), null, nt(N.D4, 1), nt(N.Bb3, 2), null, nt(N.D4, 1),
+        nt(N.C4, 2), null, nt(N.Eb4, 1), nt(N.G4, 2, false, true), null, nt(N.F4, 1),
+        nt(N.E4, 2, false, true), null, nt(N.Cs4, 1), nt(N.A4, 3, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Cinder Counter-Melody',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.A4, 1.5, false, true), nt(N.F4, 1), nt(N.D4, 1.5), nt(N.A4, 1.5), nt(N.Bb4, 1), nt(N.A4, 1),
+        nt(N.F4, 2), null, nt(N.D4, 1.5), nt(N.F4, 1.5), nt(N.G4, 1), nt(N.F4, 1),
+        nt(N.G4, 2, false, true), null, nt(N.Eb4, 1.5), nt(N.C5, 2, false, true), null, nt(N.G4, 1),
+        nt(N.A4, 1.5, false, true), nt(N.G4, 1), nt(N.E4, 1.5), nt(N.Cs5, 2.5, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Flame Sovereign Trumpet Solo I',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.D5, 2.2, true, true, true), null, nt(N.F5, 1.1, true), nt(N.E5, 1.2, true), nt(N.D5, 1.1, true), nt(N.A4, 1.2, true),
+        nt(N.Bb4, 2.2, true, true, true), null, nt(N.D5, 1.2, true), nt(N.F5, 2.0, true, true), null, nt(N.D5, 1.0, true),
+        nt(N.Eb5, 1.6, true, true), nt(N.D5, 1.0, true), nt(N.C5, 1.2, true), nt(N.G5, 2.2, true, true, true), null, nt(N.F5, 1.0, true),
+        nt(N.E5, 1.6, true, true), nt(N.Cs5, 1.2, true), nt(N.A4, 1.2, true), nt(N.E5, 2.8, true, true, true), null, null,
+      ],
+    },
+    {
+      name: 'Cataclysm Trumpet Solo II',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.A4, 1.0, true), nt(N.D5, 1.2, true, true), nt(N.F5, 1.6, true, true, true), nt(N.A5, 2.4, true, true, true), null, nt(N.G5, 1.0, true),
+        nt(N.F5, 1.5, true, true), nt(N.D5, 1.2, true), nt(N.Bb4, 1.4, true), nt(N.F5, 2.2, true, true, true), null, nt(N.D5, 1.0, true),
+        nt(N.G5, 1.8, true, true, true), null, nt(N.F5, 1.1, true), nt(N.Eb5, 1.2, true), nt(N.D5, 1.1, true), nt(N.C5, 1.2, true),
+        nt(N.Cs5, 1.8, true, true, true), null, nt(N.E5, 1.2, true, true), nt(N.A5, 3.0, true, true, true), null, null,
+      ],
+    },
+  ],
+  ice: [
+    {
+      name: 'Glacier Coronation',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.A4, 2.5, false, true), null, null, nt(N.F4, 1.5), nt(N.E4, 1.2), nt(N.D4, 1.2),
+        nt(N.D5, 2.5, false, true), null, null, nt(N.Bb4, 1.5), nt(N.A4, 1.2), nt(N.F4, 1.2),
+        nt(N.G4, 2.0), null, nt(N.C5, 1.5, false, true), nt(N.Eb5, 2.0, false, true), null, nt(N.C5, 1.0),
+        nt(N.Cs5, 2.2, false, true), null, nt(N.A4, 1.2), nt(N.E5, 2.6, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Permafrost Elegy',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.F5, 1.5, false, true), nt(N.E5, 1.2), nt(N.D5, 1.8), null, nt(N.A4, 1.5), nt(N.D5, 1.2),
+        nt(N.F5, 1.8, false, true), null, nt(N.D5, 1.2), nt(N.Bb4, 2.0), null, nt(N.F4, 1.2),
+        nt(N.Eb5, 1.6, false, true), nt(N.C5, 1.2), nt(N.G4, 1.6), null, nt(N.C5, 1.4), nt(N.Eb5, 1.2),
+        nt(N.E5, 2.0, false, true), null, nt(N.Cs5, 1.4), nt(N.A4, 2.4, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Winter Sovereign Trumpet Solo I',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.A4, 1.6, true, true, true), null, nt(N.D5, 1.6, true, true), nt(N.F5, 2.2, true, true, true), null, nt(N.E5, 1.1, true),
+        nt(N.D5, 2.2, true, true), null, nt(N.Bb4, 1.4, true), nt(N.D5, 1.6, true), nt(N.F5, 1.4, true, true), null,
+        nt(N.G5, 2.0, true, true, true), null, nt(N.Eb5, 1.3, true), nt(N.C5, 1.6, true), nt(N.D5, 1.2, true), nt(N.Eb5, 1.2, true),
+        nt(N.E5, 2.4, true, true, true), null, nt(N.Cs5, 1.5, true, true), nt(N.A4, 2.4, true), null, null,
+      ],
+    },
+    {
+      name: 'Absolute Zero Trumpet Solo II',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.D5, 1.4, true, true), nt(N.F5, 1.4, true, true), nt(N.A5, 2.4, true, true, true), null, nt(N.F5, 1.2, true), nt(N.E5, 1.2, true),
+        nt(N.D5, 1.6, true, true), nt(N.F5, 1.4, true), nt(N.G5, 2.2, true, true, true), null, nt(N.F5, 1.2, true), nt(N.D5, 1.2, true),
+        nt(N.Eb5, 2.0, true, true, true), null, nt(N.G5, 1.5, true, true), nt(N.F5, 1.4, true), nt(N.Eb5, 1.2, true), nt(N.C5, 1.2, true),
+        nt(N.E5, 1.6, true, true), nt(N.Cs5, 1.4, true, true), nt(N.E5, 1.4, true, true), nt(N.A5, 3.0, true, true, true), null, null,
+      ],
+    },
+  ],
+  lightning: [
+    {
+      name: 'Tempest Fanfare',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.D5, 1.0, false, true), nt(N.A4, 1.0), nt(N.F4, 1.0), nt(N.D5, 1.2, false, true), nt(N.E5, 1.0), nt(N.F5, 1.2),
+        nt(N.D5, 1.2, false, true), nt(N.Bb4, 1.0), nt(N.F4, 1.0), nt(N.Bb4, 1.2), nt(N.D5, 1.2, false, true), nt(N.F5, 1.0),
+        nt(N.G5, 1.4, false, true), nt(N.Eb5, 1.0), nt(N.C5, 1.0), nt(N.Eb5, 1.2), nt(N.F5, 1.0), nt(N.G5, 1.2, false, true),
+        nt(N.E5, 1.2, false, true), nt(N.Cs5, 1.0), nt(N.A4, 1.0), nt(N.Cs5, 1.2), nt(N.E5, 2.0, false, true), null,
+      ],
+    },
+    {
+      name: 'Skyrend Riff',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.A4, 1.2, false, true), nt(N.D5, 1.2), nt(N.A4, 1.0), nt(N.F5, 1.5, false, true), nt(N.E5, 1.0), nt(N.D5, 1.0),
+        nt(N.Bb4, 1.2), nt(N.F5, 1.5, false, true), nt(N.D5, 1.0), nt(N.Bb4, 1.2), nt(N.C5, 1.0), nt(N.D5, 1.2),
+        nt(N.C5, 1.2, false, true), nt(N.G5, 1.5, false, true), nt(N.Eb5, 1.0), nt(N.C5, 1.2), nt(N.D5, 1.0), nt(N.Eb5, 1.2),
+        nt(N.A4, 1.2), nt(N.Cs5, 1.2, false, true), nt(N.E5, 1.2, false, true), nt(N.A5, 2.2, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Storm King Trumpet Solo I',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.D5, 1.2, true, true, true), nt(N.E5, 1.0, true), nt(N.F5, 1.2, true, true), nt(N.A5, 1.8, true, true, true), null, nt(N.F5, 1.0, true),
+        nt(N.G5, 1.4, true, true), nt(N.F5, 1.0, true), nt(N.D5, 1.2, true), nt(N.F5, 1.8, true, true, true), null, nt(N.D5, 1.0, true),
+        nt(N.Eb5, 1.2, true, true), nt(N.F5, 1.0, true), nt(N.G5, 1.8, true, true, true), null, nt(N.Eb5, 1.0, true), nt(N.C5, 1.2, true),
+        nt(N.Cs5, 1.2, true, true), nt(N.E5, 1.2, true, true), nt(N.G5, 1.2, true, true), nt(N.A5, 2.6, true, true, true), null, null,
+      ],
+    },
+    {
+      name: 'Maelstrom Trumpet Solo II',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.A5, 1.5, true, true, true), nt(N.G5, 1.0, true), nt(N.F5, 1.0, true), nt(N.E5, 1.2, true), nt(N.D5, 1.2, true), nt(N.F5, 1.2, true, true),
+        nt(N.G5, 1.8, true, true, true), null, nt(N.F5, 1.0, true), nt(N.D5, 1.2, true), nt(N.Bb4, 1.2, true), nt(N.D5, 1.2, true),
+        nt(N.C5, 1.2, true), nt(N.Eb5, 1.2, true, true), nt(N.G5, 1.6, true, true, true), nt(N.F5, 1.0, true), nt(N.Eb5, 1.0, true), nt(N.D5, 1.2, true),
+        nt(N.Cs5, 1.5, true, true, true), nt(N.E5, 1.2, true, true), nt(N.A5, 2.8, true, true, true), null, null, null,
+      ],
+    },
+  ],
+  omni: [
+    {
+      name: 'Imperial Anthem of Ten Realms',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.D5, 2.0, false, true), null, nt(N.A4, 1.0), nt(N.D5, 1.2, false, true), nt(N.E5, 1.0), nt(N.F5, 1.4, false, true),
+        nt(N.G5, 2.0, false, true), null, nt(N.F5, 1.2), nt(N.D5, 1.8, false, true), null, nt(N.Bb4, 1.0),
+        nt(N.C5, 1.8, false, true), null, nt(N.Eb5, 1.2), nt(N.G5, 2.0, false, true), null, nt(N.F5, 1.0),
+        nt(N.E5, 1.8, false, true), null, nt(N.Cs5, 1.2, false, true), nt(N.A5, 2.8, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Sovereign Counter-Fanfare',
+      isTrumpetSolo: false,
+      steps: [
+        nt(N.A4, 1.2, false, true), nt(N.D5, 1.4, false, true), nt(N.F5, 1.4, false, true), nt(N.E5, 1.2), nt(N.D5, 1.2), nt(N.A4, 1.0),
+        nt(N.Bb4, 1.4, false, true), nt(N.D5, 1.2), nt(N.F5, 1.8, false, true), null, nt(N.D5, 1.2), nt(N.Bb4, 1.0),
+        nt(N.C5, 1.4), nt(N.G5, 1.8, false, true), null, nt(N.F5, 1.2), nt(N.Eb5, 1.2), nt(N.C5, 1.0),
+        nt(N.Cs5, 1.5, false, true), nt(N.E5, 1.5, false, true), nt(N.G5, 1.5, false, true), nt(N.A5, 2.4, false, true), null, null,
+      ],
+    },
+    {
+      name: 'Omniking Grand Trumpet Solo I',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.D5, 1.8, true, true, true), null, nt(N.F5, 1.2, true, true), nt(N.A5, 2.2, true, true, true), null, nt(N.G5, 1.1, true),
+        nt(N.F5, 1.6, true, true), nt(N.D5, 1.2, true), nt(N.Bb4, 1.2, true), nt(N.D5, 1.4, true, true), nt(N.F5, 1.8, true, true, true), null,
+        nt(N.G5, 1.6, true, true, true), nt(N.F5, 1.1, true), nt(N.Eb5, 1.2, true), nt(N.C5, 1.2, true), nt(N.Eb5, 1.2, true, true), nt(N.G5, 1.4, true, true),
+        nt(N.A5, 2.0, true, true, true), null, nt(N.G5, 1.1, true), nt(N.E5, 1.2, true, true), nt(N.Cs5, 2.0, true, true, true), null,
+      ],
+    },
+    {
+      name: 'Omnicrown Finale Trumpet Solo II',
+      isTrumpetSolo: true,
+      steps: [
+        nt(N.F5, 1.4, true, true, true), nt(N.A5, 2.0, true, true, true), null, nt(N.G5, 1.1, true), nt(N.F5, 1.1, true), nt(N.E5, 1.1, true),
+        nt(N.D5, 1.4, true, true), nt(N.F5, 1.4, true, true), nt(N.Bb4, 1.2, true), nt(N.F5, 1.8, true, true, true), null, nt(N.G5, 1.2, true, true),
+        nt(N.Eb5, 1.5, true, true, true), nt(N.G5, 1.6, true, true, true), null, nt(N.F5, 1.1, true), nt(N.Eb5, 1.1, true), nt(N.C5, 1.1, true),
+        nt(N.Cs5, 1.4, true, true), nt(N.E5, 1.4, true, true, true), nt(N.A5, 3.2, true, true, true), null, null, null,
+      ],
+    },
+  ],
+};
+
+export function isKingMusicTheme(theme: TownTheme | 'default'): theme is KingThemeId {
+  return theme === 'fire' || theme === 'ice' || theme === 'lightning' || theme === 'omni';
+}
+
+/**
+ * Pure deterministic lookup for the active King boss melody/trumpet-solo note at a given sequencer step.
+ */
+export function getKingMelodyStep(
+  theme: KingThemeId,
+  step: number
+): { sectionIndex: number; section: KingMusicSection; note: KingMelodyNote | null } {
+  const sections = KING_MUSIC_SECTIONS[theme];
+  const safeStep = ((Math.floor(step) % (sections.length * 24)) + sections.length * 24) % (sections.length * 24);
+  const sectionIndex = Math.floor(safeStep / 24) % sections.length;
+  const stepInSection = safeStep % 24;
+  const section = sections[sectionIndex];
+  return {
+    sectionIndex,
+    section,
+    note: section.steps[stepInSection] ?? null,
+  };
 }
 
 const AUDIO_STORAGE_KEY = 'necro_survival_audio_v1';
@@ -499,6 +750,10 @@ class SoundEngine {
       return;
     }
 
+    const kingStepInfo =
+      mood === 'boss' && isKingMusicTheme(theme) ? getKingMelodyStep(theme, step) : null;
+    const backingDuck = kingStepInfo?.section.isTrumpetSolo ? 0.78 : 1.0;
+
     if (theme === 'forest') {
       // FOREST: Tribal woodland tom drums & hollow wood-percussion groove!
       const tomFreqs = [138, 172, 122, 198, 155, 118];
@@ -543,7 +798,7 @@ class SoundEngine {
         this.playPluckArp(ctx, dest, chord.lead[sub % chord.lead.length] * 0.5, 0.085);
       }
     } else if (theme === 'fire') {
-      // FIRE: Distorted electric guitar power-chord chugs!
+      // FIRE: Distorted electric guitar power-chord chugs + Fire King melodies & trumpet solos!
       const strum =
         sub === 0 || sub === 2 || sub === 3 || (mood !== 'battle' && (sub === 4 || sub === 5));
       if (strum) {
@@ -552,7 +807,7 @@ class SoundEngine {
           dest,
           chord.bass * 2,
           mood === 'boss' ? 0.22 : 0.28,
-          mood === 'boss' ? 0.12 : 0.095
+          (mood === 'boss' ? 0.12 : 0.095) * backingDuck
         );
       }
     } else if (theme === 'neutral') {
@@ -563,12 +818,12 @@ class SoundEngine {
       }
       this.playPluckArp(ctx, dest, chord.notes[sub], 0.08);
     } else if (theme === 'ice') {
-      // ICE: Delicate, haunting crystalline idle winter melody (high celesta/bell chimes + echo)
+      // ICE: Haunting crystalline winter melody + Ice King melodies & brass trumpet solos!
       const note = chord.lead[sub % chord.lead.length] * 2;
-      this.playIceBell(ctx, dest, note, 0.11);
+      this.playIceBell(ctx, dest, note, 0.11 * backingDuck);
       if (sub % 2 === 0) {
         // Soft shimmering echo a beat offset
-        this.playIceBell(ctx, dest, note * 1.5, 0.05, 0.14);
+        this.playIceBell(ctx, dest, note * 1.5, 0.05 * backingDuck, 0.14);
       }
     } else if (theme === 'temple') {
       // ARCANE TEMPLE: Ethereal shimmering choir pads & mystic overtones
@@ -579,20 +834,45 @@ class SoundEngine {
         this.playIceBell(ctx, dest, chord.lead[sub] * 1.5, 0.075);
       }
     } else if (theme === 'lightning') {
-      // STORM: Energetic electric synth arpeggio + crisp storm pulses
+      // STORM: Energetic electric synth arpeggio + Storm King melodies & trumpet solos!
       const note = chord.notes[sub] * (mood === 'boss' && sub % 2 === 1 ? 2 : 1);
-      this.playPluckArp(ctx, dest, note, 0.14, 'sawtooth');
+      this.playPluckArp(ctx, dest, note, 0.14 * backingDuck, 'sawtooth');
       if (sub === 1 || sub === 4) {
-        this.playPercTick(ctx, dest, 4200, 0.04, 0.06);
+        this.playPercTick(ctx, dest, 4200, 0.04, 0.06 * backingDuck);
       }
     } else if (theme === 'omni') {
-      // OMNI LEVEL 10 FINALE: Distorted power chords + trumpet lead + ethereal shimmer!
+      // OMNI LEVEL 10 FINALE: Distorted power chords + ethereal shimmer + multi-melody trumpet solos!
       if (sub === 0 || sub === 3) {
-        this.playDistortedGuitarChord(ctx, dest, chord.bass * 2, 0.25, 0.1);
-        this.playEtherealPad(ctx, dest, chord.notes[sub] * 2, 1.1, 0.07);
+        this.playDistortedGuitarChord(ctx, dest, chord.bass * 2, 0.25, 0.1 * backingDuck);
+        this.playEtherealPad(ctx, dest, chord.notes[sub] * 2, 1.1, 0.072);
       }
-      if (sub === 0 || sub === 2 || sub === 4) {
+      if (mood !== 'boss' && (sub === 0 || sub === 2 || sub === 4)) {
         this.playTrumpetNote(ctx, dest, chord.lead[sub], 0.28, 0.1);
+      }
+    }
+
+    // 4. Sovereign King Multi-Phrase Melodies & Soaring Brass Trumpet Solos (Fire/Ice/Lightning/Omniking!)
+    if (kingStepInfo?.note) {
+      const kn = kingStepInfo.note;
+      const stepSec = 0.235;
+      const durSec = Math.max(0.2, kn.durSteps * stepSec * 0.96);
+      if (kn.solo) {
+        this.playSoloTrumpetNote(
+          ctx,
+          dest,
+          kn.freq,
+          durSec,
+          kn.accent ? 0.145 : 0.12,
+          Boolean(kn.bend)
+        );
+      } else {
+        // Non-solo King melody sections blend regal brass + elemental lead highlight
+        this.playTrumpetNote(ctx, dest, kn.freq, durSec, kn.accent ? 0.115 : 0.092);
+        if (theme === 'ice' && kn.accent) {
+          this.playIceBell(ctx, dest, kn.freq * 2, 0.065);
+        } else if (theme === 'lightning' && kn.accent) {
+          this.playPluckArp(ctx, dest, kn.freq, 0.065, 'triangle');
+        }
       }
     }
   }
@@ -691,6 +971,82 @@ class SoundEngine {
     vib.start(now);
     osc.stop(now + duration + 0.03);
     vib.stop(now + duration + 0.03);
+  }
+
+  /**
+   * Expressive concert-brass solo trumpet synthesizer for King boss music:
+   * dual detuned brass oscillators, brass lip-flare lowpass sweep, warm horn formant peak,
+   * delayed musical vibrato, optional grace-note pitch scoop, and concert-hall slapback echo.
+   */
+  private playSoloTrumpetNote(
+    ctx: AudioContext,
+    dest: GainNode,
+    freq: number,
+    duration: number,
+    vol: number,
+    bend = false
+  ): void {
+    const triggerVoice = (delaySec: number, gainScale: number, isEcho: boolean): void => {
+      const t0 = ctx.currentTime + delaySec;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+
+      if (bend && !isEcho) {
+        osc1.frequency.setValueAtTime(freq * 0.945, t0);
+        osc1.frequency.exponentialRampToValueAtTime(freq, t0 + 0.055);
+        osc2.frequency.setValueAtTime(freq * 0.945 * 1.004, t0);
+        osc2.frequency.exponentialRampToValueAtTime(freq * 1.004, t0 + 0.055);
+      } else {
+        osc1.frequency.setValueAtTime(freq, t0);
+        osc2.frequency.setValueAtTime(freq * 1.004, t0);
+      }
+
+      // Delayed expressive brass vibrato
+      const vib = ctx.createOscillator();
+      const vibGain = ctx.createGain();
+      vib.frequency.setValueAtTime(5.6, t0);
+      vibGain.gain.setValueAtTime(0.01, t0);
+      vibGain.gain.linearRampToValueAtTime(isEcho ? 1.8 : 4.2, t0 + Math.min(0.14, duration * 0.45));
+      vib.connect(vibGain).connect(osc1.frequency);
+
+      // Dynamic brass lip-swell filter + horn formant resonance
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      const maxCut = isEcho ? Math.min(1800, freq * 2.6) : Math.min(3600, freq * 4.5);
+      lowpass.frequency.setValueAtTime(Math.max(420, freq * 1.45), t0);
+      lowpass.frequency.linearRampToValueAtTime(maxCut, t0 + 0.065);
+      lowpass.frequency.exponentialRampToValueAtTime(Math.max(520, maxCut * 0.58), t0 + duration);
+      lowpass.Q.value = isEcho ? 0.9 : 1.5;
+
+      const formant = ctx.createBiquadFilter();
+      formant.type = 'peaking';
+      formant.frequency.value = 1180;
+      formant.Q.value = 1.4;
+      formant.gain.value = isEcho ? 1.5 : 4.2;
+
+      const gain = ctx.createGain();
+      const peak = vol * gainScale;
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.048);
+      gain.gain.setValueAtTime(peak * 0.9, t0 + duration * 0.68);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration + 0.04);
+
+      osc1.connect(lowpass);
+      osc2.connect(lowpass);
+      lowpass.connect(formant).connect(gain).connect(dest);
+
+      osc1.start(t0);
+      osc2.start(t0);
+      vib.start(t0);
+      osc1.stop(t0 + duration + 0.06);
+      osc2.stop(t0 + duration + 0.06);
+      vib.stop(t0 + duration + 0.06);
+    };
+
+    triggerVoice(0, 1.0, false);
+    triggerVoice(0.185, 0.24, true); // Warm castle-hall echo tail
   }
 
   private playIceBell(

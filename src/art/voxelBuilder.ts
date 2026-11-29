@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { pickOuterStructureKind } from '../scene/ambientWorldSpec';
+import { BOSS_CROWN_SPECS, type BossCrownSpec } from '../sim/hordeRules';
 import type { Faction, UnitKind, UnitVisualRig } from '../types';
 
 /**
@@ -111,6 +112,123 @@ function addBox(
     hitCollector.colors.push(color);
   }
   return mesh;
+}
+
+/**
+ * Builds a procedural flat-shaded voxel crown scaled cleanly by BossCrownSpec:
+ * - circlet / coronet (Champions, Special Bosses, Undead Dragons)
+ * - draconic (5-spire elemental Dragon War-Crown)
+ * - sovereign (5-spire Grand King Crown with velvet cap & gems)
+ * - giant_omnicrown (colossal 7-spire double-tiered Omniking Crown with Fire/Ice/Lightning gems!)
+ */
+function addBossCrown(
+  parent: THREE.Object3D,
+  spec: BossCrownSpec,
+  opts: {
+    x?: number;
+    y: number;
+    z?: number;
+    bandColor: number;
+    spireColor: number;
+    gemColors: number[];
+    velvetColor?: number;
+  }
+): THREE.Group {
+  const crown = new THREE.Group();
+  crown.position.set(opts.x ?? 0, opts.y, opts.z ?? 0);
+
+  const bw = spec.bandWidth;
+  const bh = spec.bandHeight;
+  const isGiant = spec.tier === 'giant_omnicrown';
+  const isSovereign = spec.tier === 'sovereign' || isGiant;
+
+  // Base metallic crown circlet band
+  addBox(crown, bw, bh, bw, 0, bh * 0.5, 0, opts.bandColor, undefined, opts.bandColor, isGiant ? 1.15 : 0.85);
+  // Subtle lower rim molding
+  addBox(crown, bw * 1.08, bh * 0.28, bw * 1.08, 0, bh * 0.14, 0, PALETTE.kingGold, undefined, opts.spireColor, 0.55);
+
+  if (isSovereign) {
+    // Flared upper diadem band + inner royal velvet cap
+    addBox(
+      crown,
+      bw * (isGiant ? 1.18 : 1.08),
+      bh * 0.45,
+      bw * (isGiant ? 1.18 : 1.08),
+      0,
+      bh * 1.12,
+      0,
+      opts.spireColor,
+      undefined,
+      opts.spireColor,
+      isGiant ? 1.45 : 1.1
+    );
+    addBox(
+      crown,
+      bw * 0.78,
+      bh * (isGiant ? 1.35 : 0.95),
+      bw * 0.78,
+      0,
+      bh * (isGiant ? 0.95 : 0.75),
+      0,
+      opts.velvetColor ?? 0x3b0e1c
+    );
+  }
+
+  // Crown spires arranged around the front & flanks (tallest at center front!)
+  const count = spec.spireCount;
+  const ringR = bw * (isGiant ? 0.52 : 0.44);
+  const spireBaseY = isSovereign ? bh * 1.25 : bh;
+  const spireThick = isGiant ? 0.15 : isSovereign ? 0.11 : 0.09;
+
+  for (let i = 0; i < count; i++) {
+    const frac = count === 1 ? 0 : i / (count - 1) - 0.5; // -0.5 .. +0.5
+    const angle = frac * (isGiant ? Math.PI * 1.55 : Math.PI * 1.22); // centered on +Z front
+    const sx = Math.sin(angle) * ringR;
+    const sz = Math.cos(angle) * ringR;
+    const centerWeight = 1 - Math.abs(frac) * 1.1;
+    const sh = Math.max(0.14, spec.maxSpireHeight * (0.58 + Math.max(0, centerWeight) * 0.42));
+
+    addBox(
+      crown,
+      spireThick,
+      sh,
+      spireThick,
+      sx,
+      spireBaseY + sh * 0.5,
+      sz,
+      opts.spireColor,
+      undefined,
+      opts.spireColor,
+      isGiant ? 1.85 : 1.5
+    );
+
+    // Glowing jewel perched at each spire tip (and mid-band for Sovereigns)
+    const gemCol = opts.gemColors[i % opts.gemColors.length];
+    const gemSz = isGiant ? 0.16 : isSovereign ? 0.11 : 0.085;
+    addBox(crown, gemSz, gemSz, gemSz, sx, spireBaseY + sh + gemSz * 0.45, sz, gemCol, undefined, gemCol, 2.5);
+  }
+
+  // Front emblem jewel set directly into the crown band
+  const frontGem = opts.gemColors[0];
+  const fgSize = isGiant ? 0.22 : isSovereign ? 0.14 : 0.1;
+  addBox(crown, fgSize, fgSize, fgSize * 0.65, 0, bh * 0.6, bw * 0.52, frontGem, undefined, frontGem, 2.6);
+
+  if (isGiant) {
+    // Colossal Omnicrown zenith arches & towering celestial centerpiece!
+    const archY = spireBaseY + spec.maxSpireHeight * 0.72;
+    addBox(crown, bw * 1.05, 0.1, 0.12, 0, archY, 0, PALETTE.kingGold, undefined, 0xffd166, 1.6);
+    addBox(crown, 0.12, 0.1, bw * 1.05, 0, archY, 0, PALETTE.kingGold, undefined, 0xffd166, 1.6);
+    // Towering royal center obelisk-orb atop the Giant Crown
+    addBox(crown, 0.24, 0.46, 0.24, 0, archY + 0.3, 0, 0xffe07a, undefined, 0xffd166, 2.3);
+    addBox(crown, 0.32, 0.12, 0.32, 0, archY + 0.56, 0, 0xffffff, undefined, 0xffe89e, 2.8);
+    // Tri-elemental sovereign orbs inlaid around the Giant Crown's upper tier
+    addBox(crown, 0.18, 0.18, 0.18, -bw * 0.58, bh * 1.15, 0.12, 0xff6b24, undefined, 0xff6b24, 2.6);
+    addBox(crown, 0.18, 0.18, 0.18, bw * 0.58, bh * 1.15, 0.12, 0x7beeff, undefined, 0x7beeff, 2.6);
+    addBox(crown, 0.18, 0.18, 0.18, 0, bh * 1.15, -bw * 0.58, 0xc68aff, undefined, 0xc68aff, 2.6);
+  }
+
+  parent.add(crown);
+  return crown;
 }
 
 function attachMiniHpBar(root: THREE.Group, yOffset: number, width: number, isFriendly: boolean): {
@@ -637,11 +755,14 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(body, 0.11, 0.2, 0.1, 0.16, 1.1, 0.14, furMain, hitCollector);
       addBox(body, 0.08, 0.07, 0.06, -0.12, 0.9, 0.36, 0xffd166, undefined, 0xffb824, 2.6);
       addBox(body, 0.08, 0.07, 0.06, 0.12, 0.9, 0.36, 0xffd166, undefined, 0xffb824, 2.6);
-      // Glowing Golden Acorn Crown
-      addBox(body, 0.38, 0.11, 0.36, 0, 1.09, 0.18, furGold, undefined, 0xffb824, 1.4);
-      addBox(body, 0.1, 0.18, 0.1, -0.12, 1.2, 0.26, 0xffe478, undefined, 0xffb824, 1.8);
-      addBox(body, 0.12, 0.24, 0.12, 0, 1.24, 0.26, 0xffe478, undefined, 0xffb824, 2.0);
-      addBox(body, 0.1, 0.18, 0.1, 0.12, 1.2, 0.26, 0xffe478, undefined, 0xffb824, 1.8);
+      // Glowing Golden Acorn Coronet Crown
+      addBossCrown(body, BOSS_CROWN_SPECS.squirrel_king!, {
+        y: 1.05,
+        z: 0.18,
+        bandColor: furGold,
+        spireColor: 0xffe478,
+        gemColors: [0xffb824, 0x8df078, 0xffd166],
+      });
 
       // Massive towering golden-tipped bushy royal tail!
       addBox(body, 0.3, 0.3, 0.3, 0, 0.44, -0.44, furDark, hitCollector);
@@ -956,8 +1077,14 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(body, 0.28, 0.26, 0.14, 0, 1.36, 0.18, 0x08040c, hitCollector);
       addBox(body, 0.08, 0.06, 0.06, -0.08, 1.39, 0.26, crimsonGlow, undefined, crimsonGlow, 2.6);
       addBox(body, 0.08, 0.06, 0.06, 0.08, 1.39, 0.26, crimsonGlow, undefined, crimsonGlow, 2.6);
-      // Floating arcane crown crest
-      addBox(body, 0.22, 0.12, 0.08, 0, 1.84, 0.04, magentaGlow, undefined, magentaGlow, 2.2);
+      // Levitating 5-Spire Arcane Archmage Crown
+      addBossCrown(body, BOSS_CROWN_SPECS.arcane_archmage!, {
+        y: 1.76,
+        z: -0.02,
+        bandColor: arcaneGold,
+        spireColor: magentaGlow,
+        gemColors: [crimsonGlow, magentaGlow, 0x7beeff],
+      });
 
       // Twin floating open grimoires flanking the shoulders
       for (const side of [-1, 1]) {
@@ -1041,6 +1168,14 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(body, 0.09, 0.26, 0.09, 0.16, 1.5, 0.04, PALETTE.bone, hitCollector);
       addBox(body, 0.07, 0.06, 0.06, -0.08, 1.24, 0.24, rivalGlow, undefined, rivalGlow, 2.6);
       addBox(body, 0.07, 0.06, 0.06, 0.08, 1.24, 0.24, rivalGlow, undefined, rivalGlow, 2.6);
+      // Crimson Bone Lich Crown atop the Rival Necromancer's hood
+      addBossCrown(body, BOSS_CROWN_SPECS.rival_necromancer!, {
+        y: 1.44,
+        z: 0.0,
+        bandColor: bloodCrimson,
+        spireColor: rivalGlow,
+        gemColors: [rivalGlow, soulViolet, PALETTE.bone],
+      });
       // Hovering soul-orb by left hand
       addBox(body, 0.18, 0.18, 0.18, -0.42, 0.84, 0.22, soulViolet, undefined, soulViolet, 2.4);
       // Wicked crimson bone scythe-staff
@@ -1124,9 +1259,19 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       // Glowing snout / eyes
       addBox(weaponPivot, 0.09, 0.08, 0.08, -0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
       addBox(weaponPivot, 0.09, 0.08, 0.08, 0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
-      // Swept back dragon horns
+      // Swept back dragon horns + Majestic Elemental Draconic Crown!
       addBox(weaponPivot, 0.09, 0.12, 0.38, -0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
       addBox(weaponPivot, 0.09, 0.12, 0.38, 0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
+      const dragonCrownSpec = BOSS_CROWN_SPECS[kind];
+      if (dragonCrownSpec) {
+        addBossCrown(weaponPivot, dragonCrownSpec, {
+          y: 0.64,
+          z: 0.25,
+          bandColor: isAllyDragon ? PALETTE.boneDark : PALETTE.kingGold,
+          spireColor: isAllyDragon ? PALETTE.necroGlow : glowCol,
+          gemColors: isAllyDragon ? [PALETTE.necroGlow, glowCol] : [glowCol, 0xffe07a],
+        });
+      }
 
       // Sweeping articulated colossal voxel dragon wings!
       const lw = new THREE.Group();
@@ -1225,19 +1370,31 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(body, 0.24, 0.24, 0.34, 0.4, 0.94, 0, trim, hitCollector);
       // Flowing royal cape
       addBox(body, 0.56, 0.86, 0.1, 0, 0.62, -0.26, cape, hitCollector);
-      // Helm + Elemental Crown
+      // Helm + Varied-Size Boss / Sovereign King / GIANT Omniking Crown!
       addBox(body, 0.36, 0.36, 0.36, 0, 1.2, 0, armor, hitCollector);
-      addBox(body, 0.42, 0.12, 0.42, 0, 1.42, 0, crownGlow, undefined, crownGlow, 1.3);
-      if (isKing) {
-        addBox(body, 0.1, 0.18, 0.1, -0.14, 1.54, 0.14, crownGlow, undefined, crownGlow, 1.6);
-        addBox(body, 0.1, 0.24, 0.1, 0, 1.58, 0.14, crownGlow, undefined, crownGlow, 1.8);
-        addBox(body, 0.1, 0.18, 0.1, 0.14, 1.54, 0.14, crownGlow, undefined, crownGlow, 1.6);
-      }
+      const royalCrownSpec = BOSS_CROWN_SPECS[kind] ?? BOSS_CROWN_SPECS.champion!;
+      addBossCrown(body, royalCrownSpec, {
+        y: 1.38,
+        z: 0,
+        bandColor: isOmni ? 0xffe07a : isKing ? PALETTE.kingGold : PALETTE.steelBright,
+        spireColor: crownGlow,
+        gemColors: isOmni
+          ? [0xffe07a, 0xff6b24, 0x7beeff, 0xc68aff]
+          : isKing
+            ? [crownGlow, 0xffe89e]
+            : [PALETTE.kingGold, crownGlow],
+        velvetColor:
+          kind === 'king_ice'
+            ? 0x15354f
+            : kind === 'king_lightning'
+              ? 0x2a1852
+              : 0x521218,
+      });
       if (isOmni) {
-        // Floating tri-elemental crystals (Fire + Ice + Lightning) around the Omniking's shoulders/crown!
-        addBox(body, 0.18, 0.24, 0.18, -0.64, 1.48, 0.05, 0xff6b24, undefined, 0xff6b24, 2.5);
-        addBox(body, 0.18, 0.24, 0.18, 0.64, 1.48, 0.05, 0x7beeff, undefined, 0x7beeff, 2.5);
-        addBox(body, 0.2, 0.28, 0.2, 0, 1.92, -0.05, 0xc68aff, undefined, 0xc68aff, 2.6);
+        // Floating tri-elemental sovereign crystals flanking the Omniking's shoulders & Giant Crown!
+        addBox(body, 0.2, 0.28, 0.2, -0.72, 1.62, 0.05, 0xff6b24, undefined, 0xff6b24, 2.5);
+        addBox(body, 0.2, 0.28, 0.2, 0.72, 1.62, 0.05, 0x7beeff, undefined, 0x7beeff, 2.5);
+        addBox(body, 0.22, 0.3, 0.22, 0, 2.66, -0.04, 0xc68aff, undefined, 0xc68aff, 2.7);
       }
       // Greatsword (elementally infused for Kings & Omniking)
       weaponPivot.position.set(0.42, 0.78, 0.12);

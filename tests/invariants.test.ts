@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildDragonChoiceRewards,
+  buildKingSlayRewards,
   buildNodeRewards,
   buildShopItems,
   createInitialCampaignState,
@@ -34,6 +35,7 @@ import {
   detectMobileDevice,
   isFullscreenActive,
   isMobileDeviceSignals,
+  routeWheelInput,
   TOUCH_CONTROL_TUNING,
 } from '../src/core/mobileControls';
 import {
@@ -77,7 +79,10 @@ import {
   BOSS_MUSIC_TRACKS,
   clampVolume,
   DEFAULT_AUDIO_SETTINGS,
+  getKingMelodyStep,
   HORDE_SFX_PROFILE,
+  isKingMusicTheme,
+  KING_MUSIC_SECTIONS,
   sound,
 } from '../src/sim/audio';
 import {
@@ -89,6 +94,13 @@ import {
 import { HAZARD_TUNING } from '../src/sim/hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
+  applyDamageToBoneShield,
+  BONE_SHIELD_BASE_HP,
+  BONE_SHIELD_ULT_BONUS_HP,
+  BONE_SHIELD_ULT_REGEN_PER_SEC,
+  BOSS_ATTACK_TUNING,
+  BOSS_CROWN_SPECS,
+  computeBoneShieldMaxHp,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeFlyDashArc,
@@ -102,12 +114,18 @@ import {
   isAllyDragonKind,
   isDragonBossKind,
   isValidCombatTarget,
+  pickDragonIntroHordeVictimId,
   pickNextSkeletonKind,
   ROGUE_DRAGON_TUNING,
+  stepBoneShieldTick,
   TOWN_TELEPORT_ARRIVE_SEC,
   TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
 } from '../src/sim/hordeRules';
+import {
+  buildRewardItemArtSvg,
+  resolveRewardArtDescriptor,
+} from '../src/ui/rewardArt';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
   ARCANE_UPRISING_TUNING,
@@ -1414,6 +1432,12 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(clampCameraZoomFrustum(Number.NaN), CAMERA_ZOOM_CONFIG.defaultFrustum);
 
     // Scroll UP (negative deltaY) zooms IN (smaller frustum); scroll DOWN (positive deltaY) zooms OUT
+    assert.deepEqual(routeWheelInput(-120, true), { kind: 'zoom', deltaY: -120 });
+    assert.deepEqual(routeWheelInput(120, true), { kind: 'zoom', deltaY: 120 });
+    assert.deepEqual(routeWheelInput(120, false), { kind: 'cycle_spell', delta: 1 });
+    assert.deepEqual(routeWheelInput(-120, false), { kind: 'cycle_spell', delta: -1 });
+    assert.deepEqual(routeWheelInput(2, false), { kind: 'none' });
+
     const zoomedIn = computeWheelZoomFrustum(CAMERA_ZOOM_CONFIG.defaultFrustum, -120);
     const zoomedOut = computeWheelZoomFrustum(CAMERA_ZOOM_CONFIG.defaultFrustum, 120);
     assert.ok(zoomedIn < CAMERA_ZOOM_CONFIG.defaultFrustum && zoomedIn >= CAMERA_ZOOM_CONFIG.minFrustum);
@@ -1426,5 +1450,240 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.ok(pinchOut > 25.5 && pinchOut <= CAMERA_ZOOM_CONFIG.maxFrustum, 'Pinching fingers must zoom out');
     assert.equal(computePinchZoomFrustum(25.5, 100, 500), CAMERA_ZOOM_CONFIG.minFrustum);
     assert.equal(computePinchZoomFrustum(25.5, 500, 100), CAMERA_ZOOM_CONFIG.maxFrustum);
+
+    // 22. Dragon Intro Cutscene targets one of the PLAYER'S horde skeletons (never enemies, Necromancer, or Lieutenants)
+    const hordePick = pickDragonIntroHordeVictimId(
+      [
+        { id: 1, kind: 'necromancer', faction: 'player', dead: false, x: 0, z: 0 },
+        { id: 2, kind: 'militia', faction: 'enemy', dead: false, x: 1, z: 0 },
+        { id: 3, kind: 'golem_clay', faction: 'player', dead: false, x: 2, z: 0 },
+        { id: 4, kind: 'ally_dragon_fire', faction: 'player', dead: false, x: 2, z: 1 },
+        { id: 5, kind: 'skeleton_archer', faction: 'player', dead: false, x: 4, z: 0 },
+        { id: 6, kind: 'skeleton', faction: 'player', dead: false, x: 6, z: 0 },
+      ],
+      28
+    );
+    assert.equal(hordePick, 6, 'Dragon intro must prioritize a player horde skeleton over enemies/lieutenants');
+    const noSkelsPick = pickDragonIntroHordeVictimId(
+      [
+        { id: 1, kind: 'necromancer', faction: 'player', dead: false, x: 0, z: 0 },
+        { id: 2, kind: 'militia', faction: 'enemy', dead: false, x: 1, z: 0 },
+        { id: 3, kind: 'golem_clay', faction: 'player', dead: false, x: 2, z: 0 },
+      ],
+      28
+    );
+    assert.equal(noSkelsPick, null, 'Must never pick Necromancer, town enemy, or persistent Lieutenant');
+
+    // 23. Harder Bosses, Dragons & Kings + Larger Sovereign Attacks + Varied Boss Crowns (Giant Omniking Crown!)
+    assert.ok(UNIT_STATS.champion.maxHp >= 1000 && UNIT_STATS.champion.damage >= 42);
+    assert.ok(UNIT_STATS.dragon_fire.maxHp >= 1600 && UNIT_STATS.dragon_fire.damage >= 50);
+    assert.ok(UNIT_STATS.king_fire.maxHp >= 2800 && UNIT_STATS.king_fire.damage >= 60);
+    assert.ok(UNIT_STATS.king_ice.maxHp >= 3000 && UNIT_STATS.king_lightning.maxHp >= 2700);
+    assert.ok(UNIT_STATS.omniking.maxHp >= 6000 && UNIT_STATS.omniking.damage >= 75);
+    assert.ok(
+      UNIT_STATS.champion.maxHp < UNIT_STATS.dragon_fire.maxHp &&
+        UNIT_STATS.dragon_fire.maxHp < UNIT_STATS.king_fire.maxHp &&
+        UNIT_STATS.king_fire.maxHp < UNIT_STATS.omniking.maxHp
+    );
+
+    assert.ok(BOSS_ATTACK_TUNING.dragon.fireWingBuffetRadius >= 8.5);
+    assert.ok(BOSS_ATTACK_TUNING.king.fireCataclysmRadius >= 11.0);
+    assert.ok(BOSS_ATTACK_TUNING.king.iceWinterRadius >= 11.0);
+    assert.ok(BOSS_ATTACK_TUNING.king.lightningMaelstromRadius >= 11.0);
+    assert.ok(BOSS_ATTACK_TUNING.omniking.cataclysmRadius >= 13.0);
+
+    const crownedBosses = [
+      'champion',
+      'squirrel_king',
+      'rival_necromancer',
+      'arcane_archmage',
+      'dragon_fire',
+      'dragon_ice',
+      'dragon_lightning',
+      'king',
+      'king_fire',
+      'king_ice',
+      'king_lightning',
+      'omniking',
+    ] as const;
+    const crownSizes = new Set<number>();
+    for (const k of crownedBosses) {
+      const spec = BOSS_CROWN_SPECS[k];
+      assert.ok(spec, `Boss/Dragon "${k}" must have a crown spec`);
+      crownSizes.add(spec.crownScale);
+    }
+    assert.ok(crownSizes.size >= 5, 'Bosses and dragons must wear crowns of varied sizes');
+    const omniCrown = BOSS_CROWN_SPECS.omniking!;
+    const kingCrown = BOSS_CROWN_SPECS.king_fire!;
+    const dragonCrown = BOSS_CROWN_SPECS.dragon_fire!;
+    const champCrown = BOSS_CROWN_SPECS.champion!;
+    assert.equal(omniCrown.tier, 'giant_omnicrown');
+    assert.ok(
+      champCrown.crownScale < dragonCrown.crownScale &&
+        dragonCrown.crownScale < kingCrown.crownScale &&
+        kingCrown.crownScale < omniCrown.crownScale &&
+        omniCrown.crownScale >= 2.2,
+      'Crowns must scale up across Champions < Dragons < Kings < GIANT Omniking Crown'
+    );
+    assert.ok(omniCrown.spireCount >= 7 && omniCrown.maxSpireHeight >= 0.85);
+
+    // 24. King Boss Music multi-melody & brass trumpet solo composition invariants
+    const kingThemes = ['fire', 'ice', 'lightning', 'omni'] as const;
+    assert.equal(isKingMusicTheme('fire'), true);
+    assert.equal(isKingMusicTheme('omni'), true);
+    assert.equal(isKingMusicTheme('forest'), false);
+    for (const kt of kingThemes) {
+      const sections = KING_MUSIC_SECTIONS[kt];
+      assert.ok(sections.length >= 4, `King theme "${kt}" must have at least 4 distinct melodic sections`);
+      const soloSections = sections.filter((sec) => sec.isTrumpetSolo);
+      assert.ok(soloSections.length >= 2, `King theme "${kt}" must include dedicated trumpet solo sections`);
+      for (const sec of sections) {
+        assert.equal(sec.steps.length, 24, `Section "${sec.name}" must align to a 24-step 4-bar phrase`);
+        const activeNotes = sec.steps.filter((n) => n !== null);
+        assert.ok(activeNotes.length >= 10, `Section "${sec.name}" must contain a full melody`);
+        for (const n of activeNotes) {
+          assert.ok(n!.freq >= 200 && n!.freq <= 1000, `Musical frequency in "${sec.name}" must be in valid range`);
+          if (sec.isTrumpetSolo) {
+            assert.equal(n!.solo, true, `Solo section "${sec.name}" notes must trigger the solo trumpet synth`);
+          }
+        }
+      }
+      // Step wrap-around across the 96-step cycle stays deterministic
+      const s0 = getKingMelodyStep(kt, 0);
+      const sSolo = getKingMelodyStep(kt, 48);
+      const sWrap = getKingMelodyStep(kt, 96);
+      assert.equal(s0.sectionIndex, 0);
+      assert.equal(sSolo.section.isTrumpetSolo, true);
+      assert.equal(sWrap.sectionIndex, 0);
+    }
+
+    // 25. Procedural thematic SVG item artwork for ALL rewards & Dark Market items
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'archmage_grimoire', title: 'Archmage Grimoire (+22% Power)', tag: 'Arcane Spoil' }).kind,
+      'grimoire',
+      'Grimoires must render as a gothic book'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'shop_spell_firestorm', title: 'Dark Grimoire: Cataclysm', tag: 'Grimoire' }).kind,
+      'grimoire',
+      'Shop spell grimoires must render as a gothic book'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'shop_sabotage', title: 'Bribe Tax Collectors', tag: 'Sabotage' }).kind,
+      'dagger',
+      'Sabotage/dagger items must render as a curved dagger'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'shadow_dagger', title: 'Shadow Dagger', tag: 'Weapon' }).kind,
+      'dagger',
+      'Dagger items must render as a curved dagger'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'mana_wellspring', title: 'Arcane Wellspring (+6 Mana/s)', tag: 'Faster Mana Regen' }).kind,
+      'arcane_crystal',
+      'Arcane/Mana rewards must render as a glowing arcane crystal'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'recruit_apprentice_fire', title: 'Recruit Pyre Apprentice', tag: 'Cultist' }).kind,
+      'apprentice',
+      'Apprentice rewards must render a robed cultist mage'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'tame_dragon_ice', title: 'Tame Frostfang (Dragon Lieutenant)', tag: 'Dragon' }).kind,
+      'dragon',
+      'Tame dragon rewards must render a winged dragon'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'dragon_egg_lightning', title: 'Hatch Storm Dragon Egg', tag: 'Egg' }).kind,
+      'dragon_egg',
+      'Dragon egg rewards must render a dragon egg'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'shield_upgrade', title: 'Fortified Bone Aegis (+65 Shield HP)', tag: 'Shield Upgrade' }).kind,
+      'bone_shield',
+      'Bone Shield upgrades must render a bone shield'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'golem_stone', title: 'Stone Golem', tag: 'Golem' }).kind,
+      'golem',
+      'Golem rewards must render a stone/clay/blood golem'
+    );
+    assert.equal(
+      resolveRewardArtDescriptor({ id: 'king_immortality', title: 'Crown of Undying Life', tag: 'Sovereign Vitality' }).kind,
+      'crown',
+      'Crown rewards must render a spiked sovereign crown'
+    );
+
+    // Exhaustively validate valid inline SVG generation across every town theme, special event, dragon choice, king reward & shop item
+    const artState = createInitialCampaignState('campaign', 'standard');
+    const sampleNodes: CampaignNode[] = [
+      { id: 't_neutral', tier: 0, lane: 0, name: 'Ashen Hamlet', type: 'town', townTheme: 'neutral', bossName: 'Warden', modifier: 'None', cleared: false, nextIds: [] },
+      { id: 't_mountain', tier: 1, lane: 0, name: 'Craghold', type: 'town', townTheme: 'mountain', bossName: 'Jarldom', modifier: 'None', cleared: false, nextIds: [] },
+      { id: 't_forest', tier: 1, lane: 1, name: 'Briarwood', type: 'town', townTheme: 'forest', bossName: 'Ranger', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'forest_squirrels' },
+      { id: 't_temple', tier: 2, lane: 0, name: 'Spire Sanctum', type: 'treasury', townTheme: 'temple', bossName: 'Archmage', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'arcane_uprising' },
+      { id: 't_fire', tier: 2, lane: 1, name: 'Cinderforge', type: 'foundry', townTheme: 'fire', bossName: 'Forgemaster', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'rival_necromancer' },
+      { id: 't_ice', tier: 3, lane: 0, name: 'Frostspire', type: 'town', townTheme: 'ice', bossName: 'Cryomancer', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'dragon_intrusion', specialEventDragonElement: 'ice' },
+      { id: 't_lair', tier: 3, lane: 1, name: 'Storm Eyrie', type: 'dragon_lair', townTheme: 'lightning', bossName: 'Voltrix', modifier: 'None', cleared: false, nextIds: [] },
+    ];
+    const allGeneratedItems = [
+      ...sampleNodes.flatMap((n) => buildNodeRewards(n, artState)),
+      ...buildDragonChoiceRewards(sampleNodes[6], artState),
+      ...buildKingSlayRewards(artState),
+      ...buildShopItems(artState),
+    ];
+    const renderedKinds = new Set<string>();
+    for (const item of allGeneratedItems) {
+      const desc = resolveRewardArtDescriptor(item);
+      renderedKinds.add(desc.kind);
+      const svg = buildRewardItemArtSvg(item);
+      assert.ok(svg.includes('<svg') && svg.includes('</svg>'), `Reward "${item.id}" must render valid inline SVG art`);
+      assert.ok(svg.includes(`data-art-kind="${desc.kind}"`), `Reward "${item.id}" SVG must expose data-art-kind`);
+    }
+    assert.ok(
+      renderedKinds.size >= 10,
+      `Generated rewards & shop items should showcase diverse thematic artwork (got ${renderedKinds.size} kinds)`
+    );
+
+    // 26. Bone Shield persists indefinitely until broken by damage (no timer expiry)
+    const baseShieldMax = computeBoneShieldMaxHp(0, 0, 0);
+    assert.equal(baseShieldMax, BONE_SHIELD_BASE_HP);
+    // Even after 600 seconds with zero hits, Bone Shield never decays or expires!
+    let shieldHp = baseShieldMax;
+    for (let sec = 0; sec < 600; sec++) {
+      shieldHp = stepBoneShieldTick(shieldHp, baseShieldMax, 1.0, 0);
+    }
+    assert.equal(shieldHp, baseShieldMax, 'Bone Shield must never expire on a timer when undamaged');
+
+    // Partial hits reduce shield HP without breaking it and block 100% of damage
+    const hit1 = applyDamageToBoneShield(shieldHp, 30);
+    assert.equal(hit1.absorbed, 30);
+    assert.equal(hit1.remainingDamage, 0);
+    assert.equal(hit1.broke, false);
+    assert.equal(hit1.shieldHpAfter, baseShieldMax - 30);
+    // Wait another 120 seconds — partially damaged shield still persists!
+    assert.equal(stepBoneShieldTick(hit1.shieldHpAfter, baseShieldMax, 120, 0), baseShieldMax - 30);
+
+    // Lethal overflow damage breaks Bone Shield and passes only excess damage to HP
+    const hit2 = applyDamageToBoneShield(hit1.shieldHpAfter, baseShieldMax);
+    assert.equal(hit2.absorbed, baseShieldMax - 30);
+    assert.equal(hit2.remainingDamage, 30);
+    assert.equal(hit2.shieldHpAfter, 0);
+    assert.equal(hit2.broke, true);
+
+    // Immortal Aegis Rank 3 grants +50 bonus Shield HP and regenerates while intact (but never self-revives when broken)
+    const ultShieldMax = computeBoneShieldMaxHp(0, 0, 3);
+    assert.equal(ultShieldMax, BONE_SHIELD_BASE_HP + BONE_SHIELD_ULT_BONUS_HP);
+    assert.equal(stepBoneShieldTick(40, ultShieldMax, 2.0, 3), 40 + BONE_SHIELD_ULT_REGEN_PER_SEC * 2.0);
+    assert.equal(stepBoneShieldTick(0, ultShieldMax, 10.0, 3), 0, 'Broken shield must stay broken until recast');
+
+    // Verify no shield reward/shop item references legacy duration timers
+    const shieldItems = allGeneratedItems.filter((it) => it.id.includes('shield') || it.id === 'king_immortality');
+    assert.ok(shieldItems.length >= 2, 'Expected shield rewards & shop upgrades to be audited');
+    for (const si of shieldItems) {
+      assert.ok(
+        !/duration|\+\d+(\.\d+)?s\s*shield/i.test(`${si.title} ${si.description}`),
+        `Shield upgrade "${si.id}" must grant Shield HP instead of duration timers`
+      );
+    }
   });
 });
