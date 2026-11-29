@@ -19,6 +19,11 @@ import {
 } from '../campaign/mapLayout';
 import type { MenuGamepadEvent } from '../core/input';
 import {
+  isFullscreenActive,
+  subscribeFullscreenChange,
+  toggleAppFullscreen,
+} from '../core/mobileControls';
+import {
   getActiveSlot,
   getSpentTalentPoints,
   MAX_TALENT_RANK,
@@ -153,53 +158,21 @@ export class OverlayManager {
     private readonly root: HTMLElement,
     private readonly callbacks: OverlayCallbacks
   ) {
-    document.addEventListener('fullscreenchange', () => {
-      if (!document.fullscreenElement) {
-        this.unlockEscapeKey();
-      }
+    subscribeFullscreenChange(() => {
       this.syncFullscreenButtons();
     });
   }
 
-  private lockEscapeKey(): void {
-    const kb = (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard;
-    if (kb?.lock) {
-      void kb.lock(['Escape']).catch(() => { });
-    }
-  }
-
-  private unlockEscapeKey(): void {
-    const kb = (navigator as Navigator & { keyboard?: { unlock?: () => void } }).keyboard;
-    if (kb?.unlock) {
-      try {
-        kb.unlock();
-      } catch {
-        // Ignore if not locked
-      }
-    }
-  }
-
   private isFullscreen(): boolean {
-    return Boolean(document.fullscreenElement);
+    return isFullscreenActive();
   }
 
   private async toggleFullscreen(): Promise<void> {
-    try {
-      if (document.fullscreenElement) {
-        this.unlockEscapeKey();
-        await document.exitFullscreen();
-      } else {
-        await document.documentElement.requestFullscreen();
-        // Lock Escape key while in fullscreen so tapping Esc toggles Pause instead of cancelling fullscreen!
-        this.lockEscapeKey();
-      }
-    } catch {
-      // Ignore browser permission/gesture rejections gracefully
-    }
+    await toggleAppFullscreen();
     this.syncFullscreenButtons();
   }
 
-  private syncFullscreenButtons(): void {
+  public syncFullscreenButtons(): void {
     const label = `Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}`;
     this.root.querySelectorAll<HTMLButtonElement>('[data-fullscreen-btn]').forEach((btn) => {
       btn.textContent = label;
@@ -1367,12 +1340,15 @@ export class OverlayManager {
   ): void {
     if (!scrollEl || !sizerEl || !sheetEl) return;
     const stage = scrollEl.closest('.warroom-table-stage') as HTMLElement | null;
-    const availW = Math.max(360, (stage ? stage.clientWidth - 132 : scrollEl.clientWidth - 6));
-    const availH = Math.max(320, scrollEl.clientHeight - 4);
+    const isCompactViewport = window.innerWidth < 920;
+    const horizPad = isCompactViewport ? 18 : 132;
+    const availW = Math.max(260, stage ? stage.clientWidth - horizPad : scrollEl.clientWidth - 6);
+    const availH = Math.max(240, scrollEl.clientHeight - 4);
     const scaleY = availH / height;
     const scaleX = availW / width;
     const rawScale = fitWidthAlso ? Math.min(scaleX, scaleY) : Math.min(1.06, scaleY);
-    const scale = Math.max(0.55, Math.min(1.16, rawScale));
+    const minScale = isCompactViewport ? 0.36 : 0.55;
+    const scale = Math.max(minScale, Math.min(1.16, rawScale));
     const scaledW = Math.round(width * scale);
     const scaledH = Math.round(height * scale);
     sizerEl.style.width = `${scaledW}px`;

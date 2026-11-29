@@ -25,6 +25,14 @@ import {
   getMapParchmentPalette,
 } from '../src/campaign/mapLayout';
 import {
+  computeResponsiveFrustum,
+  computeVirtualStickVector,
+  detectMobileDevice,
+  isFullscreenActive,
+  isMobileDeviceSignals,
+  TOUCH_CONTROL_TUNING,
+} from '../src/core/mobileControls';
+import {
   applyTalentsToCampaignState,
   awardTalentPoints,
   createDefaultSaveStore,
@@ -1159,5 +1167,109 @@ describe('Mountain Town & Special Events Invariants', () => {
     // Third reroll with 50G left must fail
     assert.equal(rerollShop(rerollState), false);
     assert.equal(rerollState.stolenGold, 50);
+
+    // 19. Mobile Twin-Stick Virtual Joystick, Responsive Camera Frustum & Fullscreen safety invariants
+    // Deadzone returns zero vector
+    const deadStick = computeVirtualStickVector(100, 100, 104, 103, 54, 0.14);
+    assert.equal(deadStick.active, false);
+    assert.equal(deadStick.dx, 0);
+    assert.equal(deadStick.dy, 0);
+    assert.equal(deadStick.mag, 0);
+
+    // Far drag clamps strictly to maxRadius and unit magnitude
+    const fullRight = computeVirtualStickVector(100, 100, 300, 100, 54, 0.14);
+    assert.equal(fullRight.active, true);
+    assert.ok(Math.abs(fullRight.dx - 1) < 0.001 && Math.abs(fullRight.dy) < 0.001);
+    assert.ok(Math.abs(fullRight.mag - 1) < 0.001);
+    assert.ok(Math.abs(fullRight.knobX - 54) < 0.001 && Math.abs(fullRight.knobY) < 0.001);
+
+    // Diagonal drag stays strictly inside circle of radius maxRadius
+    const diag = computeVirtualStickVector(0, 0, 120, -120, 54, 0.14);
+    assert.equal(diag.active, true);
+    assert.ok(Math.hypot(diag.dx, diag.dy) <= 1.0001);
+    assert.ok(Math.hypot(diag.knobX, diag.knobY) <= 54.01);
+    assert.ok(diag.dx > 0.65 && diag.dy < -0.65);
+
+    // Mid-range drag produces smooth proportional magnitude past aim cast threshold
+    const midStick = computeVirtualStickVector(0, 0, 30, 0, 54, 0.14);
+    assert.equal(midStick.active, true);
+    assert.ok(midStick.mag > TOUCH_CONTROL_TUNING.aimCastThreshold && midStick.mag < 1);
+
+    // Responsive camera frustum: desktop 16:9 stays untouched, portrait phone widens smoothly
+    assert.equal(computeResponsiveFrustum(1920, 1080, 25.5), 25.5);
+    assert.equal(computeResponsiveFrustum(1280, 720, 25.5), 25.5);
+    const portraitFrustum = computeResponsiveFrustum(390, 844, 25.5);
+    assert.ok(
+      portraitFrustum > 25.5 && portraitFrustum <= 25.5 * 1.48 + 0.01,
+      `Portrait mobile frustum should widen for visibility (got ${portraitFrustum})`
+    );
+    const tabletSquareFrustum = computeResponsiveFrustum(768, 768, 25.5);
+    assert.ok(tabletSquareFrustum > 25.5 && tabletSquareFrustum < portraitFrustum);
+
+    // Mobile-only device detection: desktop PCs & Windows touchscreen laptops MUST NOT show touch controls
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0',
+        maxTouchPoints: 0,
+        coarsePointer: false,
+        hoverNone: false,
+      }),
+      false,
+      'Standard Windows desktop must not be detected as mobile'
+    );
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0',
+        maxTouchPoints: 10,
+        coarsePointer: false,
+        hoverNone: false,
+      }),
+      false,
+      'Windows touchscreen laptop with mouse must not display mobile touch controls'
+    );
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15',
+        maxTouchPoints: 0,
+        coarsePointer: false,
+        hoverNone: false,
+      }),
+      false,
+      'macOS desktop must not be detected as mobile'
+    );
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) Mobile/15E148',
+        maxTouchPoints: 5,
+        coarsePointer: true,
+        hoverNone: true,
+      }),
+      true,
+      'iPhone must be detected as mobile'
+    );
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/126.0 Mobile Safari/537.36',
+        maxTouchPoints: 5,
+        coarsePointer: true,
+        hoverNone: true,
+      }),
+      true,
+      'Android phone must be detected as mobile'
+    );
+    assert.equal(
+      isMobileDeviceSignals({
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15',
+        maxTouchPoints: 5,
+        coarsePointer: true,
+        hoverNone: true,
+      }),
+      true,
+      'iPadOS (Macintosh UA + multi-touch) must be detected as mobile'
+    );
+
+    // Node/headless-safe browser feature checks never throw
+    assert.equal(detectMobileDevice(), false);
+    assert.equal(isFullscreenActive(), false);
   });
 });

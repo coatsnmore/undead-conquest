@@ -1,5 +1,6 @@
 import type { ArenaScene } from '../scene/arenaScene';
 import { sound } from '../sim/audio';
+import { detectMobileDevice, TOUCH_CONTROL_TUNING } from './mobileControls';
 
 export interface InputSnapshot {
   moveX: number;
@@ -19,6 +20,7 @@ export interface InputSnapshot {
   gamepadConnected: boolean;
   gamepadName: string;
   usingGamepad: boolean;
+  usingTouch: boolean;
 }
 
 export interface MenuGamepadEvent {
@@ -77,6 +79,16 @@ export class InputManager {
   public gamepadConnected = false;
   public gamepadName = '';
 
+  // Touch twin-stick & direct canvas touch state
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchAimActive = false;
+  private touchAimCasting = false;
+  private touchCanvasTapDown = false;
+  private touchCanvasPointerId: number | null = null;
+  public readonly isMobileDevice = detectMobileDevice();
+  public usingTouch = this.isMobileDevice;
+
   constructor(private readonly scene: ArenaScene, canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -88,6 +100,10 @@ export class InputManager {
     canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mousedown', this.onWindowMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    window.addEventListener('pointermove', this.onWindowPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener('pointercancel', this.onWindowPointerUp);
     canvas.addEventListener('auxclick', (e) => {
       if (e.button === 1) e.preventDefault();
     });
@@ -102,6 +118,7 @@ export class InputManager {
       this.gamepadConnected = true;
       this.gamepadName = this.cleanPadName(e.gamepad.id);
       this.usingGamepad = true;
+      this.usingTouch = false;
       this.mouseMovedRecently = false;
     });
 
@@ -117,6 +134,12 @@ export class InputManager {
   public resetAll = (): void => {
     this.keys.clear();
     this.mouseLeftDown = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimActive = false;
+    this.touchAimCasting = false;
+    this.touchCanvasTapDown = false;
+    this.touchCanvasPointerId = null;
     this.teleportQueued = false;
     this.shieldQueued = false;
     this.explosionQueued = false;
@@ -126,6 +149,98 @@ export class InputManager {
     this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
+  };
+
+  public setTouchMove(sx: number, sy: number): void {
+    sound.unlockAndStartMusic();
+    this.touchMoveX = Math.max(-1, Math.min(1, sx));
+    this.touchMoveY = Math.max(-1, Math.min(1, sy));
+    if (Math.abs(sx) > 0.01 || Math.abs(sy) > 0.01) {
+      this.usingTouch = true;
+      this.usingGamepad = false;
+    }
+  }
+
+  public setTouchAim(sx: number, sy: number, active: boolean, casting: boolean): void {
+    sound.unlockAndStartMusic();
+    this.touchAimActive = active;
+    this.touchAimCasting = casting;
+    if (active) {
+      this.usingTouch = true;
+      this.usingGamepad = false;
+      this.mouseMovedRecently = false;
+      const mag = Math.hypot(sx, sy);
+      if (mag > 0.01) {
+        const isoAim = this.screenVecToIsoWorld(sx / mag, sy / mag);
+        const dist =
+          TOUCH_CONTROL_TUNING.aimMinRange +
+          Math.min(1, mag) * (TOUCH_CONTROL_TUNING.aimMaxRange - TOUCH_CONTROL_TUNING.aimMinRange);
+        this.stickAimOffset.x = isoAim.x * dist;
+        this.stickAimOffset.z = isoAim.z * dist;
+      }
+    }
+  }
+
+  public triggerTeleport(): void {
+    sound.unlockAndStartMusic();
+    this.teleportQueued = true;
+  }
+
+  public triggerBoneShield(): void {
+    sound.unlockAndStartMusic();
+    this.shieldQueued = true;
+  }
+
+  public triggerCorpseExplosion(): void {
+    sound.unlockAndStartMusic();
+    this.explosionQueued = true;
+  }
+
+  public triggerRecallHorde(): void {
+    sound.unlockAndStartMusic();
+    this.recallQueued = true;
+  }
+
+  public triggerToggleStance(): void {
+    sound.unlockAndStartMusic();
+    this.stanceQueued = true;
+  }
+
+  public triggerCycleSpell(delta: number): void {
+    sound.unlockAndStartMusic();
+    this.cycleDelta += delta;
+  }
+
+  public triggerSkipCutscene(): void {
+    sound.unlockAndStartMusic();
+    this.skipQueued = true;
+  }
+
+  private onCanvasPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || !this.isMobileDevice) return;
+    sound.unlockAndStartMusic();
+    this.usingTouch = true;
+    this.usingGamepad = false;
+    this.touchCanvasPointerId = e.pointerId;
+    this.touchCanvasTapDown = true;
+    this.mouseClientX = e.clientX;
+    this.mouseClientY = e.clientY;
+    this.mouseMovedRecently = true;
+    this.skipQueued = true;
+  };
+
+  private onWindowPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || e.pointerId !== this.touchCanvasPointerId) return;
+    this.mouseClientX = e.clientX;
+    this.mouseClientY = e.clientY;
+    this.mouseMovedRecently = true;
+  };
+
+  private onWindowPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId === this.touchCanvasPointerId) {
+      this.touchCanvasTapDown = false;
+      this.touchCanvasPointerId = null;
+    }
   };
 
   private cleanPadName(id: string): string {
@@ -434,7 +549,21 @@ export class InputManager {
 
     let screenMoveX = kRight;
     let screenMoveY = kDown;
-    let castPrimary = this.mouseLeftDown;
+    const touchMoveMag = Math.hypot(this.touchMoveX, this.touchMoveY);
+    if (touchMoveMag > 0.01) {
+      screenMoveX = this.touchMoveX;
+      screenMoveY = this.touchMoveY;
+      // Keep default reticle leading movement direction on touch when right aim stick isn't held
+      if (!this.touchAimActive && !this.touchCanvasTapDown && this.usingTouch) {
+        const isoLead = this.screenVecToIsoWorld(
+          this.touchMoveX / touchMoveMag,
+          this.touchMoveY / touchMoveMag
+        );
+        this.stickAimOffset.x = isoLead.x * 6.4;
+        this.stickAimOffset.z = isoLead.z * 6.4;
+      }
+    }
+    let castPrimary = this.mouseLeftDown || this.touchAimCasting || this.touchCanvasTapDown;
     let teleportPressed = this.teleportQueued;
     let boneShieldPressed = this.shieldQueued;
     let corpseExplosionPressed = this.explosionQueued;
@@ -558,7 +687,10 @@ export class InputManager {
 
     let aimX = playerX + this.stickAimOffset.x;
     let aimZ = playerZ + this.stickAimOffset.z;
-    if (!this.usingGamepad || this.mouseMovedRecently) {
+    const usePointerGroundAim =
+      this.touchCanvasTapDown ||
+      (!this.usingGamepad && !this.touchAimActive && (!this.usingTouch || this.mouseMovedRecently));
+    if (usePointerGroundAim) {
       const groundHit = this.scene.screenToGround(this.mouseClientX, this.mouseClientY);
       if (Number.isFinite(groundHit.x) && Number.isFinite(groundHit.z)) {
         aimX = groundHit.x;
@@ -584,6 +716,7 @@ export class InputManager {
       gamepadConnected: this.gamepadConnected,
       gamepadName: this.gamepadName,
       usingGamepad: this.usingGamepad,
+      usingTouch: this.usingTouch,
     };
   }
 }

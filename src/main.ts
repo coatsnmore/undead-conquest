@@ -13,6 +13,7 @@ import {
   type ShopItem,
 } from './campaign/mapGen';
 import { InputManager } from './core/input';
+import { subscribeFullscreenChange, toggleAppFullscreen } from './core/mobileControls';
 import {
   applyTalentsToCampaignState,
   awardTalentPoints,
@@ -62,6 +63,7 @@ function togglePauseMenu(): void {
 
   if (overlays.isPauseOpen) {
     inputManager.resetAll();
+    hud.resetTouchControls();
     overlays.hide();
     engine.paused = false;
     return;
@@ -69,6 +71,7 @@ function togglePauseMenu(): void {
 
   if (!overlays.isOpen && !engine.paused) {
     inputManager.resetAll();
+    hud.resetTouchControls();
     engine.paused = true;
     const slot = getActiveSlot(store);
     overlays.showPauseMenu(
@@ -97,12 +100,34 @@ const hud = new HudView(hudRoot, {
     sound.unlockAndStartMusic();
     sound.toggleMusic();
   },
+  onToggleFullscreen: () => {
+    void toggleAppFullscreen();
+  },
   onPause: () => togglePauseMenu(),
   onScanGamepad: () => {
     inputManager.scanGamepads();
     hud.showBanner(inputManager.getDiagnosticsMessage(), 3400);
   },
   onSkipCutscene: () => engine.skipCutscene(),
+  onTouchMove: (sx, sy) => inputManager.setTouchMove(sx, sy),
+  onTouchAim: (sx, sy, active, casting) => inputManager.setTouchAim(sx, sy, active, casting),
+  onTriggerTeleport: () => inputManager.triggerTeleport(),
+  onTriggerBoneShield: () => inputManager.triggerBoneShield(),
+  onTriggerCorpseExplosion: () => inputManager.triggerCorpseExplosion(),
+  onTriggerRecallHorde: () => inputManager.triggerRecallHorde(),
+  onTriggerToggleStance: () => inputManager.triggerToggleStance(),
+});
+
+subscribeFullscreenChange((active) => {
+  hud.syncFullscreenLabel(active);
+  arenaScene.handleResize();
+});
+
+window.addEventListener('blur', () => {
+  hud.resetTouchControls();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hud.resetTouchControls();
 });
 
 const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
@@ -110,6 +135,7 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   onNodeVictory: (node) => handleNodeVictory(node),
   onDefeat: (reason) => {
     inputManager.resetAll();
+    hud.resetTouchControls();
     sound.setMusicTheme('default');
     sound.setMusicMood('title');
     const { score } = recordRunCompletion(store, campaignState, 'defeat');
@@ -421,6 +447,7 @@ const overlays = new OverlayManager(overlayRoot, {
 function handleNodeVictory(node: CampaignNode | null): void {
   if (!node) return;
   inputManager.resetAll();
+  hud.resetTouchControls();
   node.cleared = true;
   campaignState.currentNodeId = node.id;
   campaignState.lastClearedTier = node.tier;

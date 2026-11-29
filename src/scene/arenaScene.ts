@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildEnvironmentProps, PALETTE } from '../art/voxelBuilder';
+import { computeResponsiveFrustum } from '../core/mobileControls';
 import { AmbientNpcSystem } from './ambientNpcs';
 import type { SpecialEventId, TownTheme } from '../types';
 
@@ -356,6 +357,9 @@ export class ArenaScene {
     this.scene.add(this.spotlightGroup);
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    this.handleResize();
   }
 
   private createThemeTileTexture(theme: ArenaTheme): THREE.CanvasTexture {
@@ -1518,12 +1522,7 @@ export class ArenaScene {
 
     if (Math.abs(this.frustumSize - this.targetFrustumSize) > 0.02) {
       this.frustumSize += (this.targetFrustumSize - this.frustumSize) * (1 - Math.exp(-6.0 * dt));
-      const aspect = window.innerWidth / window.innerHeight;
-      this.camera.left = (-this.frustumSize * aspect) / 2;
-      this.camera.right = (this.frustumSize * aspect) / 2;
-      this.camera.top = this.frustumSize / 2;
-      this.camera.bottom = -this.frustumSize / 2;
-      this.camera.updateProjectionMatrix();
+      this.applyCameraProjection();
     }
 
     if (this.spotlightGroup.visible) {
@@ -1629,18 +1628,42 @@ export class ArenaScene {
     this.reticleRing.rotation.z = this.elapsed * 1.4;
   }
 
+  private getViewportDims(): { width: number; height: number } {
+    const vv = window.visualViewport;
+    const width = Math.max(1, Math.round(vv?.width ?? window.innerWidth));
+    const height = Math.max(1, Math.round(vv?.height ?? window.innerHeight));
+    return { width, height };
+  }
+
+  private applyCameraProjection(): void {
+    const { width, height } = this.getViewportDims();
+    const aspect = width / height;
+    const effectiveFrustum = computeResponsiveFrustum(width, height, this.frustumSize);
+    this.camera.left = (-effectiveFrustum * aspect) / 2;
+    this.camera.right = (effectiveFrustum * aspect) / 2;
+    this.camera.top = effectiveFrustum / 2;
+    this.camera.bottom = -effectiveFrustum / 2;
+    this.camera.updateProjectionMatrix();
+  }
+
   public worldToScreen(x: number, y: number, z: number): { sx: number; sy: number } {
     const v = new THREE.Vector3(x, y, z);
     v.project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
     return {
-      sx: (v.x * 0.5 + 0.5) * window.innerWidth,
-      sy: (-v.y * 0.5 + 0.5) * window.innerHeight,
+      sx: rect.left + (v.x * 0.5 + 0.5) * w,
+      sy: rect.top + (-v.y * 0.5 + 0.5) * h,
     };
   }
 
   public screenToGround(clientX: number, clientY: number): { x: number; z: number } {
-    const ndcX = (clientX / window.innerWidth) * 2 - 1;
-    const ndcY = -(clientY / window.innerHeight) * 2 + 1;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    const ndcX = ((clientX - rect.left) / w) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / h) * 2 + 1;
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1653,13 +1676,9 @@ export class ArenaScene {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private handleResize = (): void => {
-    const aspect = window.innerWidth / window.innerHeight;
-    this.camera.left = (-this.frustumSize * aspect) / 2;
-    this.camera.right = (this.frustumSize * aspect) / 2;
-    this.camera.top = this.frustumSize / 2;
-    this.camera.bottom = -this.frustumSize / 2;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  public handleResize = (): void => {
+    const { width, height } = this.getViewportDims();
+    this.applyCameraProjection();
+    this.renderer.setSize(width, height);
   };
 }

@@ -35,8 +35,14 @@ This document records the technical, gameplay, visual, balance, and UX decisions
 
 ---
 
-## 3. Controls & Input Engineering (`src/core/input.ts`)
-* **Primary + Fallback:** Unified Web Gamepad API (Primary) with seamless Keyboard + Mouse fallback. All directional movement vectors are rotated 45° to align naturally with the isometric camera axes.
+## 3. Controls & Input Engineering (`src/core/input.ts`, `src/core/mobileControls.ts`)
+* **Primary + Fallback + Mobile Touch:** Unified Web Gamepad API (Primary) with seamless Keyboard + Mouse fallback and responsive **Mobile Twin-Stick Touch Controls** — displayed **only when a mobile device (phone or tablet, including iPadOS) is detected** via `detectMobileDevice()` / `isMobileDeviceSignals()` (never shown on desktop PCs or Windows/Mac touchscreen laptops with fine mouse pointers). All directional movement vectors are rotated 45° to align naturally with the isometric camera axes.
+* **Touch-Screen & Mobile Controls (`src/core/mobileControls.ts`, `src/ui/hud.ts`):**
+  * **Left Floating Virtual Stick:** 360° analog movement anchored dynamically wherever the left thumb lands in the bottom-left zone (`computeVirtualStickVector`, radial deadzone `0.14`), mapped via isometric 45° projection.
+  * **Right Aim & Auto-Cast Virtual Stick:** 360° reticle aiming + continuous active-spell casting when dragged past `0.18` magnitude, displaying the active spell's icon inside the thumb knob. Direct finger taps on the open 3D arena canvas also aim, cast, and skip cutscenes.
+  * **Tactile Mobile Action Pad & Tappable Spell Bar:** Dedicated thumb buttons for **Blink**, **Bone Shield** (live active glow + CD badge), **Corpse Explosion**, **Recall Horde**, and **Swarm/Guard Stance**, plus directly tappable spell slots & HUD utility slots.
+  * **Cross-Browser & Mobile Fullscreen (`toggleAppFullscreen`):** Available on the Title Screen, Pause Menu, and top-right in-battle HUD (`⛶ Fullscreen` / `⮌ Exit FS`). Uses standard Fullscreen API + WebKit/MS fallbacks, calls `navigator.keyboard?.lock(['Escape'])` on desktop, requests `screen.orientation.lock('landscape')` on mobile, and falls back to `100dvh` pseudo-fullscreen on browsers like iPhone Safari.
+  * **Mobile Viewport, Safe Areas & Responsive Frustum:** `viewport-fit=cover`, `100dvh`, `overscroll-behavior: none`, `env(safe-area-inset-*)`, `visualViewport` & `orientationchange` resize syncing, `getBoundingClientRect()` raycast calibration, `computeResponsiveFrustum` portrait widening (`<= 1.48×`), and compact responsive layouts for HUD, Title/Pause, War-Room Parchment Map, Talent Tree, and 3D Dark Market Shop.
 * **Action Bindings:**
   * **Move:** `WASD` / Arrow Keys / Left Analog Stick.
   * **Aim Reticle:** Mouse ground-plane raycast (`22m` max reach) / Right Analog Stick (`15m` max reach).

@@ -1,4 +1,10 @@
 import {
+  computeVirtualStickVector,
+  detectMobileDevice,
+  isFullscreenActive,
+  TOUCH_CONTROL_TUNING,
+} from '../core/mobileControls';
+import {
   getSpellDisplayDamage,
   getSpellTierSpec,
   ROMAN_TIER,
@@ -71,9 +77,17 @@ export interface HudCallbacks {
   onToggleDebug: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
+  onToggleFullscreen: () => void;
   onPause: () => void;
   onScanGamepad: () => void;
   onSkipCutscene: () => void;
+  onTouchMove: (sx: number, sy: number) => void;
+  onTouchAim: (sx: number, sy: number, active: boolean, casting: boolean) => void;
+  onTriggerTeleport: () => void;
+  onTriggerBoneShield: () => void;
+  onTriggerCorpseExplosion: () => void;
+  onTriggerRecallHorde: () => void;
+  onTriggerToggleStance: () => void;
 }
 
 export class HudView {
@@ -105,6 +119,8 @@ export class HudView {
   private sustainValEl!: HTMLElement;
   private stanceEl!: HTMLElement;
   private gamepadPillEl!: HTMLElement;
+  private touchPillEl!: HTMLElement;
+  private fullscreenPillEl!: HTMLElement;
   private debugPillEl!: HTMLElement;
   private musicPillEl!: HTMLElement;
   private mutePillEl!: HTMLElement;
@@ -115,6 +131,32 @@ export class HudView {
   private cutsceneSpeakerEl!: HTMLElement;
   private cutsceneRoleEl!: HTMLElement;
   private cutsceneQuoteEl!: HTMLElement;
+
+  // Mobile twin-stick touch controls DOM & pointer tracking
+  private touchControlsEl!: HTMLElement;
+  private touchMoveZoneEl!: HTMLElement;
+  private touchMoveRingEl!: HTMLElement;
+  private touchMoveKnobEl!: HTMLElement;
+  private touchAimZoneEl!: HTMLElement;
+  private touchAimRingEl!: HTMLElement;
+  private touchAimKnobEl!: HTMLElement;
+  private touchAimIconEl!: HTMLElement;
+  private touchTpBtnEl!: HTMLButtonElement;
+  private touchTpCdEl!: HTMLElement;
+  private touchShieldBtnEl!: HTMLButtonElement;
+  private touchShieldCdEl!: HTMLElement;
+  private touchExplodeBtnEl!: HTMLButtonElement;
+  private touchExplodeCdEl!: HTMLElement;
+  private touchStanceBtnEl!: HTMLButtonElement;
+
+  private readonly isMobileDevice = detectMobileDevice();
+  private touchModeEnabled = this.isMobileDevice;
+  private movePointerId: number | null = null;
+  private moveOriginX = 0;
+  private moveOriginY = 0;
+  private aimPointerId: number | null = null;
+  private aimOriginX = 0;
+  private aimOriginY = 0;
 
   private spellSlots = new Map<
     SpellId,
@@ -151,6 +193,8 @@ export class HudView {
         <div class="hud-top-right">
           <div class="hud-badges">
             <button class="hud-pill" id="hud-gamepad-pill" tabindex="-1" title="Click to scan for Gamepad">KB + Mouse</button>
+            <button class="hud-pill" id="hud-touch-pill" tabindex="-1" title="Toggle On-Screen Touch Twin-Stick Controls">Touch: ${this.touchModeEnabled ? 'On' : 'Off'}</button>
+            <button class="hud-pill" id="hud-fullscreen-pill" tabindex="-1" title="Toggle Fullscreen Display">⛶ Fullscreen</button>
             <button class="hud-pill" id="hud-debug-pill" tabindex="-1" title="Toggle Spatial Hash & AI Target Overlay (H)">AI Grid [H]</button>
             <button class="hud-pill" id="hud-music-pill" tabindex="-1" title="Toggle Background Music">Music: On</button>
             <button class="hud-pill" id="hud-mute-pill" tabindex="-1" title="Toggle All Audio">Audio: On</button>
@@ -240,6 +284,51 @@ export class HudView {
       </div>
 
       <div class="gothic-panel golem-roster" id="hud-golem-roster" style="display: none"></div>
+
+      <div class="touch-controls-layer" id="hud-touch-controls">
+        <div class="touch-stick-zone left" id="touch-move-zone">
+          <div class="touch-stick-ring" id="touch-move-ring">
+            <div class="touch-stick-knob" id="touch-move-knob">MOVE</div>
+          </div>
+        </div>
+
+        <div class="touch-right-cluster">
+          <div class="touch-action-pad" id="touch-action-pad">
+            <button type="button" class="touch-action-btn" id="touch-btn-recall" tabindex="-1" aria-label="Recall Horde">
+              <span class="touch-action-icon">📯</span>
+              <span class="touch-action-label">Recall</span>
+            </button>
+            <button type="button" class="touch-action-btn" id="touch-btn-stance" tabindex="-1" aria-label="Toggle Stance">
+              <span class="touch-action-icon">⚔</span>
+              <span class="touch-action-label">Swarm</span>
+            </button>
+            <button type="button" class="touch-action-btn" id="touch-btn-explode" tabindex="-1" aria-label="Corpse Explosion">
+              <span class="touch-action-icon">💥</span>
+              <span class="touch-action-label">Explode</span>
+              <span class="touch-action-cd" id="touch-cd-explode" style="display:none"></span>
+            </button>
+            <button type="button" class="touch-action-btn" id="touch-btn-shield" tabindex="-1" aria-label="Bone Shield">
+              <span class="touch-action-icon">🦴</span>
+              <span class="touch-action-label">Shield</span>
+              <span class="touch-action-cd" id="touch-cd-shield" style="display:none"></span>
+            </button>
+            <button type="button" class="touch-action-btn accent" id="touch-btn-tp" tabindex="-1" aria-label="Shadow Blink">
+              <span class="touch-action-icon">🌀</span>
+              <span class="touch-action-label">Blink</span>
+              <span class="touch-action-cd" id="touch-cd-tp" style="display:none"></span>
+            </button>
+          </div>
+
+          <div class="touch-stick-zone right" id="touch-aim-zone">
+            <div class="touch-stick-ring aim" id="touch-aim-ring">
+              <div class="touch-stick-knob aim" id="touch-aim-knob">
+                <span id="touch-aim-icon">✨</span>
+                <span class="touch-aim-sub">CAST</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     `;
 
     this.nodeTitleEl = root.querySelector('#hud-node-title')!;
@@ -265,6 +354,8 @@ export class HudView {
     this.sustainValEl = root.querySelector('#hud-sustain-val')!;
     this.stanceEl = root.querySelector('#hud-stance')!;
     this.gamepadPillEl = root.querySelector('#hud-gamepad-pill')!;
+    this.touchPillEl = root.querySelector('#hud-touch-pill')!;
+    this.fullscreenPillEl = root.querySelector('#hud-fullscreen-pill')!;
     this.debugPillEl = root.querySelector('#hud-debug-pill')!;
     this.musicPillEl = root.querySelector('#hud-music-pill')!;
     this.mutePillEl = root.querySelector('#hud-mute-pill')!;
@@ -277,11 +368,38 @@ export class HudView {
     this.cutsceneQuoteEl = root.querySelector('#hud-cutscene-quote')!;
     this.toastEl = root.querySelector('#hud-banner-toast')!;
 
+    this.touchControlsEl = root.querySelector('#hud-touch-controls')!;
+    this.touchMoveZoneEl = root.querySelector('#touch-move-zone')!;
+    this.touchMoveRingEl = root.querySelector('#touch-move-ring')!;
+    this.touchMoveKnobEl = root.querySelector('#touch-move-knob')!;
+    this.touchAimZoneEl = root.querySelector('#touch-aim-zone')!;
+    this.touchAimRingEl = root.querySelector('#touch-aim-ring')!;
+    this.touchAimKnobEl = root.querySelector('#touch-aim-knob')!;
+    this.touchAimIconEl = root.querySelector('#touch-aim-icon')!;
+    this.touchTpBtnEl = root.querySelector('#touch-btn-tp')!;
+    this.touchTpCdEl = root.querySelector('#touch-cd-tp')!;
+    this.touchShieldBtnEl = root.querySelector('#touch-btn-shield')!;
+    this.touchShieldCdEl = root.querySelector('#touch-cd-shield')!;
+    this.touchExplodeBtnEl = root.querySelector('#touch-btn-explode')!;
+    this.touchExplodeCdEl = root.querySelector('#touch-cd-explode')!;
+    this.touchStanceBtnEl = root.querySelector('#touch-btn-stance')!;
+
     this.cutsceneEl.addEventListener('click', () => this.callbacks.onSkipCutscene());
+    this.stanceEl.addEventListener('click', () => this.callbacks.onTriggerToggleStance());
 
     this.gamepadPillEl.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
       this.callbacks.onScanGamepad();
+    });
+    this.touchPillEl.style.display = this.isMobileDevice ? '' : 'none';
+    this.touchPillEl.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      if (!this.isMobileDevice) return;
+      this.setTouchMode(!this.touchModeEnabled);
+    });
+    this.fullscreenPillEl.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      this.callbacks.onToggleFullscreen();
     });
     this.debugPillEl.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
@@ -299,6 +417,10 @@ export class HudView {
       (e.currentTarget as HTMLElement).blur();
       this.callbacks.onPause();
     });
+
+    this.bindTouchControls();
+    this.setTouchMode(this.touchModeEnabled);
+    this.syncFullscreenLabel(isFullscreenActive());
 
     const bar = root.querySelector('#hud-spell-bar')!;
     SPELL_ORDER.forEach((spellId, idx) => {
@@ -338,6 +460,7 @@ export class HudView {
       <span class="spell-name">Blink</span>
       <div class="spell-cd-overlay" style="display: none"></div>
     `;
+    tpSlot.addEventListener('click', () => this.callbacks.onTriggerTeleport());
     bar.appendChild(tpSlot);
     this.teleportKeyEl = tpSlot.querySelector('#hud-tp-key')!;
     this.teleportCdEl = tpSlot.querySelector('.spell-cd-overlay')!;
@@ -352,6 +475,7 @@ export class HudView {
       <span class="spell-name">Shield</span>
       <div class="spell-cd-overlay" style="display: none"></div>
     `;
+    shieldSlot.addEventListener('click', () => this.callbacks.onTriggerBoneShield());
     bar.appendChild(shieldSlot);
     this.shieldSlotEl = shieldSlot;
     this.shieldKeyEl = shieldSlot.querySelector('#hud-shield-key')!;
@@ -367,9 +491,179 @@ export class HudView {
       <span class="spell-name">Explode</span>
       <div class="spell-cd-overlay" style="display: none"></div>
     `;
+    explodeSlot.addEventListener('click', () => this.callbacks.onTriggerCorpseExplosion());
     bar.appendChild(explodeSlot);
     this.explosionKeyEl = explodeSlot.querySelector('#hud-explode-key')!;
     this.explosionCdEl = explodeSlot.querySelector('.spell-cd-overlay')!;
+  }
+
+  private bindTouchControls(): void {
+    if (!this.isMobileDevice) return;
+
+    const stopMoveStick = (): void => {
+      this.movePointerId = null;
+      this.touchMoveRingEl.classList.remove('active');
+      this.touchMoveRingEl.style.transform = '';
+      this.touchMoveKnobEl.style.transform = 'translate(0px, 0px)';
+      this.callbacks.onTouchMove(0, 0);
+    };
+
+    const stopAimStick = (): void => {
+      this.aimPointerId = null;
+      this.touchAimRingEl.classList.remove('active', 'casting');
+      this.touchAimKnobEl.style.transform = 'translate(0px, 0px)';
+      this.callbacks.onTouchAim(0, 0, false, false);
+    };
+
+    // Left thumb: floating virtual movement stick
+    this.touchMoveZoneEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.movePointerId !== null) return;
+      this.movePointerId = e.pointerId;
+      try {
+        this.touchMoveZoneEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic/unsupported pointer capture
+      }
+      const zoneRect = this.touchMoveZoneEl.getBoundingClientRect();
+      const pad = 48;
+      this.moveOriginX = Math.max(zoneRect.left + pad, Math.min(zoneRect.right - pad, e.clientX));
+      this.moveOriginY = Math.max(zoneRect.top + pad, Math.min(zoneRect.bottom - pad, e.clientY));
+      const offsetX = this.moveOriginX - (zoneRect.left + zoneRect.width * 0.5);
+      const offsetY = this.moveOriginY - (zoneRect.top + zoneRect.height * 0.5);
+      this.touchMoveRingEl.classList.add('active');
+      this.touchMoveRingEl.style.transform = `translate(${offsetX.toFixed(0)}px, ${offsetY.toFixed(0)}px)`;
+      this.touchMoveKnobEl.style.transform = 'translate(0px, 0px)';
+    });
+
+    this.touchMoveZoneEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.movePointerId) return;
+      e.preventDefault();
+      const v = computeVirtualStickVector(
+        this.moveOriginX,
+        this.moveOriginY,
+        e.clientX,
+        e.clientY,
+        TOUCH_CONTROL_TUNING.moveStickRadiusPx,
+        TOUCH_CONTROL_TUNING.deadzoneRatio
+      );
+      this.touchMoveKnobEl.style.transform = `translate(${v.knobX.toFixed(1)}px, ${v.knobY.toFixed(1)}px)`;
+      this.callbacks.onTouchMove(v.dx, v.dy);
+    });
+
+    const onMoveEnd = (e: PointerEvent): void => {
+      if (e.pointerId !== this.movePointerId) return;
+      stopMoveStick();
+    };
+    this.touchMoveZoneEl.addEventListener('pointerup', onMoveEnd);
+    this.touchMoveZoneEl.addEventListener('pointercancel', onMoveEnd);
+    this.touchMoveZoneEl.addEventListener('lostpointercapture', stopMoveStick);
+
+    // Right thumb: virtual aim & auto-cast stick
+    this.touchAimZoneEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.aimPointerId !== null) return;
+      this.aimPointerId = e.pointerId;
+      try {
+        this.touchAimZoneEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      const ringRect = this.touchAimRingEl.getBoundingClientRect();
+      this.aimOriginX = ringRect.left + ringRect.width * 0.5;
+      this.aimOriginY = ringRect.top + ringRect.height * 0.5;
+      this.touchAimRingEl.classList.add('active');
+      const v = computeVirtualStickVector(
+        this.aimOriginX,
+        this.aimOriginY,
+        e.clientX,
+        e.clientY,
+        TOUCH_CONTROL_TUNING.aimStickRadiusPx,
+        TOUCH_CONTROL_TUNING.deadzoneRatio
+      );
+      this.touchAimKnobEl.style.transform = `translate(${v.knobX.toFixed(1)}px, ${v.knobY.toFixed(1)}px)`;
+      const casting = v.mag >= TOUCH_CONTROL_TUNING.aimCastThreshold;
+      this.touchAimRingEl.classList.toggle('casting', casting);
+      this.callbacks.onTouchAim(v.dx, v.dy, true, true);
+    });
+
+    this.touchAimZoneEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.aimPointerId) return;
+      e.preventDefault();
+      const v = computeVirtualStickVector(
+        this.aimOriginX,
+        this.aimOriginY,
+        e.clientX,
+        e.clientY,
+        TOUCH_CONTROL_TUNING.aimStickRadiusPx,
+        TOUCH_CONTROL_TUNING.deadzoneRatio
+      );
+      this.touchAimKnobEl.style.transform = `translate(${v.knobX.toFixed(1)}px, ${v.knobY.toFixed(1)}px)`;
+      const casting = v.mag >= TOUCH_CONTROL_TUNING.aimCastThreshold;
+      this.touchAimRingEl.classList.toggle('casting', casting);
+      this.callbacks.onTouchAim(v.dx, v.dy, true, casting || v.active);
+    });
+
+    const onAimEnd = (e: PointerEvent): void => {
+      if (e.pointerId !== this.aimPointerId) return;
+      stopAimStick();
+    };
+    this.touchAimZoneEl.addEventListener('pointerup', onAimEnd);
+    this.touchAimZoneEl.addEventListener('pointercancel', onAimEnd);
+    this.touchAimZoneEl.addEventListener('lostpointercapture', stopAimStick);
+
+    // Tactile ability pad buttons (fire immediately on pointerdown for zero mobile latency!)
+    const bindActionBtn = (el: HTMLElement, fn: () => void): void => {
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.add('pressed');
+        fn();
+      });
+      const release = (): void => el.classList.remove('pressed');
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('pointerleave', release);
+    };
+
+    bindActionBtn(this.touchTpBtnEl, () => this.callbacks.onTriggerTeleport());
+    bindActionBtn(this.touchShieldBtnEl, () => this.callbacks.onTriggerBoneShield());
+    bindActionBtn(this.touchExplodeBtnEl, () => this.callbacks.onTriggerCorpseExplosion());
+    bindActionBtn(this.root.querySelector('#touch-btn-recall')!, () =>
+      this.callbacks.onTriggerRecallHorde()
+    );
+    bindActionBtn(this.touchStanceBtnEl, () => this.callbacks.onTriggerToggleStance());
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    const active = this.isMobileDevice && enabled;
+    this.touchModeEnabled = active;
+    document.body.classList.toggle('touch-ui-active', active);
+    this.touchControlsEl.classList.toggle('visible', active);
+    this.touchPillEl.classList.toggle('active', active);
+    this.touchPillEl.textContent = active ? 'Touch: On' : 'Touch: Off';
+    if (!active) {
+      this.resetTouchControls();
+    }
+  }
+
+  public resetTouchControls(): void {
+    this.movePointerId = null;
+    this.aimPointerId = null;
+    this.touchMoveRingEl.classList.remove('active');
+    this.touchMoveRingEl.style.transform = '';
+    this.touchMoveKnobEl.style.transform = 'translate(0px, 0px)';
+    this.touchAimRingEl.classList.remove('active', 'casting');
+    this.touchAimKnobEl.style.transform = 'translate(0px, 0px)';
+    this.callbacks.onTouchMove(0, 0);
+    this.callbacks.onTouchAim(0, 0, false, false);
+  }
+
+  public syncFullscreenLabel(active: boolean): void {
+    this.fullscreenPillEl.textContent = active ? '⮌ Exit FS' : '⛶ Fullscreen';
+    this.fullscreenPillEl.classList.toggle('active', active);
   }
 
   public showBanner(text: string, durationMs = 2600): void {
@@ -487,24 +781,41 @@ export class HudView {
     if (s.teleportCooldown > 0.05) {
       this.teleportCdEl.style.display = 'flex';
       this.teleportCdEl.textContent = s.teleportCooldown.toFixed(1);
+      this.touchTpCdEl.style.display = 'flex';
+      this.touchTpCdEl.textContent = s.teleportCooldown.toFixed(1);
     } else {
       this.teleportCdEl.style.display = 'none';
+      this.touchTpCdEl.style.display = 'none';
     }
 
     this.shieldSlotEl.classList.toggle('selected', s.shieldActiveTimer > 0);
+    this.touchShieldBtnEl.classList.toggle('active', s.shieldActiveTimer > 0);
     if (s.shieldCooldown > 0.05) {
       this.shieldCdEl.style.display = 'flex';
       this.shieldCdEl.textContent = s.shieldCooldown.toFixed(1);
+      this.touchShieldCdEl.style.display = 'flex';
+      this.touchShieldCdEl.textContent = s.shieldCooldown.toFixed(1);
     } else {
       this.shieldCdEl.style.display = 'none';
+      this.touchShieldCdEl.style.display = 'none';
     }
 
     if (s.explosionCooldown > 0.05) {
       this.explosionCdEl.style.display = 'flex';
       this.explosionCdEl.textContent = s.explosionCooldown.toFixed(1);
+      this.touchExplodeCdEl.style.display = 'flex';
+      this.touchExplodeCdEl.textContent = s.explosionCooldown.toFixed(1);
     } else {
       this.explosionCdEl.style.display = 'none';
+      this.touchExplodeCdEl.style.display = 'none';
     }
+
+    // Sync active spell icon on the right touch aim knob & stance button label
+    this.touchAimIconEl.textContent = SPELL_DEFS[s.activeSpell].icon;
+    const stanceIcon = this.touchStanceBtnEl.querySelector('.touch-action-icon');
+    const stanceLbl = this.touchStanceBtnEl.querySelector('.touch-action-label');
+    if (stanceIcon) stanceIcon.textContent = s.stance === 'aggressive' ? '⚔' : '🛡';
+    if (stanceLbl) stanceLbl.textContent = s.stance === 'aggressive' ? 'Swarm' : 'Guard';
 
     // Cutscene Dialogue Box (Boss Intro & King Ascension)
     const inCutscene = s.cutscene.mode !== 'none';
@@ -517,9 +828,11 @@ export class HudView {
       this.cutsceneQuoteEl.textContent = s.cutscene.quote;
     }
 
-    // Hide bottom deck cleanly during cutscene dialogue so the screen looks cinematic
+    // Hide bottom deck & touch sticks cleanly during cutscene dialogue so the screen looks cinematic
     const bottomDeck = this.root.querySelector('.hud-bottom') as HTMLElement | null;
     if (bottomDeck) bottomDeck.style.opacity = inCutscene ? '0.08' : '1';
+    this.touchControlsEl.style.opacity = inCutscene ? '0' : '1';
+    this.touchControlsEl.style.pointerEvents = inCutscene ? 'none' : '';
 
     // Persistent Lieutenants (Undead Dragons, Golems & Cultist Mage Apprentices)
     if (s.lieutenants.length > 0) {
