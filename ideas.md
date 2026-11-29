@@ -2,7 +2,8 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-- instead of soul siphon just happening it should be that all the people dropped souls and the player has to pick them up. add a new soul meter. the horde needs a soul resource to be managed. it is currently too strong. it should balanced with a cost to the player beyond corpses. add an animation for horde minions dying and their souls fading away
+
+
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
 - Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
@@ -26,6 +27,11 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- add another root system to the player's roots/horde skill tree, including 2 tiers: horde takes half as 50% as much spirit to replenish the horde, then 75%.
+- instead of soul siphon just happening it should be that all the people dropped souls and the player has to pick them up and replenish the horde. add a new soul meter. the horde needs a soul resource to be managed. the horde is currently too strong. it should balanced with a cost to the player beyond corpses.
+- add an animation for horde minions dying and their souls fading away.
+- add skulls to random magic missle shots.
+- make the player's face a zombie with a crown and give it more complex geometry. also add a ragged cape, staff with a skull on it.
 - make rival necromancvers more powerful. give them larger hordes tier two spells.
 - bone shield should show skulls floating around the player.
 - the player animation for arrival teleportation should be the horde coming from the ground in an erupting light and dirt and the horde crawling out of the ground. it should last 2 seconds.

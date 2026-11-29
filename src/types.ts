@@ -935,7 +935,8 @@ export type TalentId =
   | 'talent_homing'
   | 'talent_regen'
   | 'talent_conjure'
-  | 'talent_command';
+  | 'talent_command'
+  | 'talent_spirit_roots';
 
 export type TalentRanks = Record<TalentId, number>;
 

@@ -300,7 +300,7 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     case 'necromancer': {
       // Subtle necrotic ground aura ring under player
       const aura = new THREE.Mesh(
-        new THREE.RingGeometry(0.5, 0.64, 18),
+        new THREE.RingGeometry(0.52, 0.68, 22),
         new THREE.MeshBasicMaterial({
           color: PALETTE.necroGlow,
           transparent: true,
@@ -313,27 +313,108 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       aura.position.y = 0.03;
       root.add(aura);
 
-      // Boots / robe hem
-      addBox(leftLeg, 0.18, 0.34, 0.2, -0.14, 0.17, 0, PALETTE.cloakBlack, hitCollector);
-      addBox(rightLeg, 0.18, 0.34, 0.2, 0.14, 0.17, 0, PALETTE.cloakBlack, hitCollector);
-      // Tattered cloak torso + blood-red sash
-      addBox(body, 0.52, 0.64, 0.36, 0, 0.64, 0, PALETTE.cloakBlack, hitCollector);
-      addBox(body, 0.56, 0.18, 0.4, 0, 0.86, 0, PALETTE.cloakTrim, hitCollector);
-      addBox(body, 0.14, 0.52, 0.38, 0, 0.6, 0.02, PALETTE.boneDark, hitCollector);
-      // Shoulders / bone pauldrons
-      addBox(body, 0.22, 0.18, 0.26, -0.34, 0.92, 0, PALETTE.bone, hitCollector);
-      addBox(body, 0.22, 0.18, 0.26, 0.34, 0.92, 0, PALETTE.bone, hitCollector);
-      // Hood & shadowed skull face
-      addBox(body, 0.4, 0.38, 0.4, 0, 1.18, -0.02, PALETTE.cloakBlack, hitCollector);
-      addBox(body, 0.28, 0.26, 0.24, 0, 1.15, 0.1, PALETTE.boneDark, hitCollector);
-      // Glowing soulfire eyes
-      addBox(body, 0.06, 0.05, 0.06, -0.07, 1.17, 0.22, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
-      addBox(body, 0.06, 0.05, 0.06, 0.07, 1.17, 0.22, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
-      // Bone staff with glowing emerald crystal
-      weaponPivot.position.set(0.36, 0.78, 0.14);
-      addBox(weaponPivot, 0.09, 1.38, 0.09, 0, 0.12, 0.12, PALETTE.boneDark, hitCollector);
-      addBox(weaponPivot, 0.24, 0.1, 0.16, 0, 0.76, 0.12, PALETTE.bone, hitCollector);
-      addBox(weaponPivot, 0.16, 0.22, 0.16, 0, 0.94, 0.12, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.0);
+      // Armored gothic boots & greaves
+      addBox(leftLeg, 0.18, 0.36, 0.22, -0.14, 0.18, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(leftLeg, 0.19, 0.1, 0.24, -0.14, 0.06, 0.03, 0x2f3138, hitCollector);
+      addBox(rightLeg, 0.18, 0.36, 0.22, 0.14, 0.18, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(rightLeg, 0.19, 0.1, 0.24, 0.14, 0.06, 0.03, 0x2f3138, hitCollector);
+
+      // Complex layered gothic tunic, ribcage cuirass & gold/crimson sash
+      addBox(body, 0.54, 0.66, 0.36, 0, 0.64, 0, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.58, 0.18, 0.4, 0, 0.88, 0, PALETTE.cloakTrim, hitCollector);
+      // Exposed armored ribcage & belt clasp on chest
+      addBox(body, 0.34, 0.06, 0.39, 0, 0.8, 0.02, PALETTE.bone, hitCollector);
+      addBox(body, 0.3, 0.06, 0.39, 0, 0.7, 0.02, PALETTE.bone, hitCollector);
+      addBox(body, 0.24, 0.06, 0.39, 0, 0.6, 0.02, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.56, 0.09, 0.4, 0, 0.48, 0.01, 0x3b2c1e, hitCollector);
+      addBox(body, 0.14, 0.11, 0.42, 0, 0.48, 0.03, PALETTE.kingGold, hitCollector);
+      // Hanging tattered front tabard
+      addBox(body, 0.16, 0.34, 0.06, 0, 0.28, 0.19, PALETTE.cloakTrim, hitCollector);
+
+      // Spiked layered bone pauldrons + dark gauntlets
+      addBox(body, 0.24, 0.18, 0.28, -0.36, 0.94, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.07, 0.16, 0.07, -0.44, 1.07, 0, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.24, 0.18, 0.28, 0.36, 0.94, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.07, 0.16, 0.07, 0.44, 1.07, 0, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.14, 0.34, 0.16, -0.34, 0.66, 0.06, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.12, 0.1, 0.14, -0.34, 0.48, 0.1, 0x6f8c68, hitCollector); // Zombie left hand
+
+      // RAGGED CAPE: Multi-panel tattered cloak draping down the back with jagged uneven strips
+      const capeGroup = new THREE.Group();
+      capeGroup.userData.isRaggedCape = true;
+      capeGroup.position.set(0, 0.96, -0.18);
+      addBox(capeGroup, 0.6, 0.14, 0.08, 0, -0.04, -0.02, PALETTE.cloakTrim, hitCollector);
+      // 5 uneven tattered vertical strips tapering at the ragged hem
+      addBox(capeGroup, 0.15, 0.72, 0.06, -0.22, -0.4, -0.06, 0x1a1521, hitCollector);
+      addBox(capeGroup, 0.13, 0.86, 0.06, -0.11, -0.47, -0.08, 0x261a29, hitCollector);
+      addBox(capeGroup, 0.15, 0.78, 0.06, 0, -0.43, -0.09, 0x16121c, hitCollector);
+      addBox(capeGroup, 0.13, 0.88, 0.06, 0.11, -0.48, -0.08, 0x261a29, hitCollector);
+      addBox(capeGroup, 0.15, 0.68, 0.06, 0.22, -0.38, -0.06, 0x1a1521, hitCollector);
+      // Jagged crimson-trim tatters at the bottom tips
+      addBox(capeGroup, 0.08, 0.14, 0.05, -0.11, -0.92, -0.1, PALETTE.cloakTrim, hitCollector);
+      addBox(capeGroup, 0.09, 0.12, 0.05, 0.11, -0.94, -0.1, PALETTE.cloakTrim, hitCollector);
+      addBox(capeGroup, 0.07, 0.12, 0.05, 0, -0.84, -0.1, 0x3b1c28, hitCollector);
+      capeGroup.rotation.x = 0.2;
+      body.add(capeGroup);
+
+      // COMPLEX ZOMBIE HEAD & FACE (decayed mossy-pale undead visage, sculpted brow, sunken cheeks, grimacing jaw & teeth)
+      const zombieSkin = 0x7a9673;
+      const zombieShade = 0x566e52;
+      const socketDark = 0x141a18;
+      // High jagged collar / tattered mantle framing the zombie head from behind (leaves face & crown wide open!)
+      addBox(body, 0.48, 0.22, 0.12, 0, 1.06, -0.18, PALETTE.cloakBlack, hitCollector);
+      addBox(body, 0.12, 0.26, 0.2, -0.22, 1.08, -0.1, PALETTE.cloakTrim, hitCollector);
+      addBox(body, 0.12, 0.26, 0.2, 0.22, 1.08, -0.1, PALETTE.cloakTrim, hitCollector);
+      // Cranium + sculpted brow ridge + sunken cheeks
+      addBox(body, 0.34, 0.3, 0.32, 0, 1.24, 0.01, zombieSkin, hitCollector);
+      addBox(body, 0.36, 0.07, 0.35, 0, 1.32, 0.03, zombieShade, hitCollector); // Heavy brow ridge
+      addBox(body, 0.08, 0.11, 0.08, -0.14, 1.18, 0.15, zombieShade, hitCollector); // Left sunken cheekbone
+      addBox(body, 0.08, 0.11, 0.08, 0.14, 1.18, 0.15, zombieShade, hitCollector); // Right sunken cheekbone
+      // Hollow dark orbital sockets with blazing necrotic emerald zombie eyes
+      addBox(body, 0.1, 0.08, 0.04, -0.075, 1.25, 0.165, socketDark);
+      addBox(body, 0.1, 0.08, 0.04, 0.075, 1.25, 0.165, socketDark);
+      addBox(body, 0.055, 0.048, 0.05, -0.075, 1.25, 0.185, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.5);
+      addBox(body, 0.055, 0.048, 0.05, 0.075, 1.25, 0.185, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.5);
+      // Nasal cavity & grimacing undead jaw with pale jagged teeth
+      addBox(body, 0.05, 0.055, 0.04, 0, 1.19, 0.175, socketDark);
+      addBox(body, 0.24, 0.1, 0.24, 0, 1.08, 0.05, zombieShade, hitCollector);
+      addBox(body, 0.18, 0.055, 0.04, 0, 1.11, 0.17, socketDark);
+      // 3 exposed pale jagged zombie teeth
+      addBox(body, 0.035, 0.045, 0.045, -0.055, 1.12, 0.18, PALETTE.bone);
+      addBox(body, 0.035, 0.04, 0.045, 0, 1.115, 0.18, PALETTE.bone);
+      addBox(body, 0.035, 0.045, 0.045, 0.055, 1.12, 0.18, PALETTE.bone);
+      // Dark scar/stitch slash across cheek
+      addBox(body, 0.09, 0.025, 0.03, 0.09, 1.16, 0.185, 0x3b1822);
+
+      // SOVEREIGN NECROMANCER CROWN atop the zombie head (forged dark-gold band, 5 spires & emerald soul gem!)
+      const crownY = 1.41;
+      addBox(body, 0.38, 0.09, 0.36, 0, crownY, 0.01, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.34, 0.05, 0.32, 0, crownY + 0.06, 0.01, 0x3b2a1c, hitCollector);
+      // 5 tiered crown spires
+      addBox(body, 0.06, 0.2, 0.06, 0, crownY + 0.14, 0.17, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.055, 0.14, 0.055, -0.13, crownY + 0.11, 0.16, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.055, 0.14, 0.055, 0.13, crownY + 0.11, 0.16, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.055, 0.13, 0.055, -0.17, crownY + 0.1, -0.06, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.055, 0.13, 0.055, 0.17, crownY + 0.1, -0.06, PALETTE.kingGold, hitCollector);
+      // Blazing emerald crown jewel
+      addBox(body, 0.075, 0.09, 0.05, 0, crownY + 0.04, 0.2, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.4);
+
+      // GNARLED NECROMANCER STAFF WITH SCULPTED 3D SKULL ON TOP
+      weaponPivot.position.set(0.38, 0.78, 0.14);
+      // Iron-banded gnarled wooden/bone shaft
+      addBox(weaponPivot, 0.085, 1.46, 0.085, 0, 0.14, 0.12, 0x3b281d, hitCollector);
+      addBox(weaponPivot, 0.11, 0.07, 0.11, 0, 0.52, 0.12, PALETTE.kingGold, hitCollector);
+      addBox(weaponPivot, 0.12, 0.08, 0.12, 0, 0.76, 0.12, PALETTE.boneDark, hitCollector);
+      // Sculpted 3D Skull mounted on top of the staff (cranium, jaw, blazing emerald eyes, horns & soul crystal!)
+      addBox(weaponPivot, 0.24, 0.2, 0.22, 0, 0.96, 0.12, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.16, 0.09, 0.14, 0, 0.83, 0.15, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.055, 0.05, 0.04, -0.055, 0.96, 0.23, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.4);
+      addBox(weaponPivot, 0.055, 0.05, 0.04, 0.055, 0.96, 0.23, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.4);
+      addBox(weaponPivot, 0.04, 0.04, 0.04, 0, 0.91, 0.23, 0x16141a);
+      // Curved bone horns cradling a hovering emerald soul shard above the staff skull
+      addBox(weaponPivot, 0.05, 0.16, 0.05, -0.14, 1.07, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.05, 0.16, 0.05, 0.14, 1.07, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(weaponPivot, 0.11, 0.15, 0.11, 0, 1.15, 0.12, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.2);
       break;
     }
 
@@ -1974,4 +2055,131 @@ export function buildBossSoulMesh(
   root.add(orbitGroup);
 
   return { root, core, outerRing, innerRing, orbitGroup, beam };
+}
+
+/**
+ * Builds a flying 3D cackling voxel skull projectile for random Magic Missile shots.
+ */
+export function buildMagicMissileSkullMesh(glowHex: number): THREE.Group {
+  const g = new THREE.Group();
+  const boneMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.bone,
+    emissive: glowHex,
+    emissiveIntensity: 0.45,
+    flatShading: true,
+  });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: glowHex });
+  const darkMat = new THREE.MeshBasicMaterial({ color: 0x121018 });
+
+  const cranium = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.3), boneMat);
+  cranium.position.y = 0.05;
+  g.add(cranium);
+
+  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.11, 0.18), boneMat);
+  jaw.position.set(0, -0.11, 0.04);
+  g.add(jaw);
+
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.04), eyeMat);
+  eyeL.position.set(-0.075, 0.05, 0.15);
+  g.add(eyeL);
+  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.04), eyeMat);
+  eyeR.position.set(0.075, 0.05, 0.15);
+  g.add(eyeR);
+
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.04), darkMat);
+  nose.position.set(0, -0.02, 0.15);
+  g.add(nose);
+
+  // Trailing spectral comet tail behind the flying skull
+  const tail = new THREE.Mesh(
+    new THREE.ConeGeometry(0.14, 0.56, 6),
+    new THREE.MeshBasicMaterial({ color: glowHex, transparent: true, opacity: 0.72 })
+  );
+  tail.rotation.x = -Math.PI / 2;
+  tail.position.set(0, 0.02, -0.34);
+  g.add(tail);
+
+  return g;
+}
+
+/**
+ * Builds a collectible 3D dropped Enemy Soul wisp pickup that fuels the Necromancer's Soul Meter.
+ */
+export function buildEnemySoulDropMesh(value: number): {
+  root: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+} {
+  const isRich = value >= 2;
+  const primaryHex = value >= 6 ? 0xffe07a : isRich ? 0xdf78ff : 0x56f0c8;
+  const secondaryHex = isRich ? 0x8af0ff : 0xb8ffe8;
+  const scale = value >= 6 ? 1.35 : isRich ? 1.12 : 0.88;
+
+  const root = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.28 * scale, 0.44 * scale, 16),
+    new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+  root.add(ring);
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.24 * scale, 0),
+    new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: 0.94,
+    })
+  );
+  core.position.y = 0.62;
+  root.add(core);
+
+  const inner = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.12 * scale, 0),
+    new THREE.MeshBasicMaterial({ color: secondaryHex })
+  );
+  core.add(inner);
+
+  return { root, core, ring };
+}
+
+/**
+ * Builds a translucent rising Soul Phantom spawned when a player horde minion dies and fades away.
+ */
+export function buildMinionFadingSoulMesh(colorHex = 0x7be8c4): {
+  group: THREE.Group;
+  materials: THREE.MeshBasicMaterial[];
+} {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const headMat = new THREE.MeshBasicMaterial({
+    color: 0xdffef4,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+
+  // Ghostly skull-like rising soul phantom + trailing vapor tail
+  const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), headMat);
+  head.position.y = 0.2;
+  group.add(head);
+
+  const wispTail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 6), bodyMat);
+  wispTail.rotation.x = Math.PI;
+  wispTail.position.y = -0.18;
+  group.add(wispTail);
+
+  return { group, materials: [bodyMat, headMat] };
 }

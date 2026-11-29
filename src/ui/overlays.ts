@@ -28,6 +28,7 @@ import { buildRewardItemArtSvg } from './rewardArt';
 import {
   getActiveSlot,
   getSpentTalentPoints,
+  getTalentMaxRank,
   MAX_TALENT_RANK,
   MAX_TOTAL_TALENT_POINTS,
   TALENT_DEFS,
@@ -277,7 +278,7 @@ export class OverlayManager {
         const curIdx = TALENT_TREE_ZONE_ORDER.indexOf(curNode.zone);
         const nextZone =
           TALENT_TREE_ZONE_ORDER[
-            (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
+          (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
           ];
         const anchor = pickZoneAnchorNode(nav.nodes, nextZone);
         nav.selectNode(anchor.key, true);
@@ -830,16 +831,22 @@ export class OverlayManager {
           : node.zone === 'trunk'
             ? '🪵 Trunk Ultimate'
             : '🌿 Elemental/Curse Branch';
+      const maxRank = getTalentMaxRank(node.talentId);
       const statusText = unlocked
-        ? `<span style="color:#78e08f">✓ UNLOCKED (${curRank}/${MAX_TALENT_RANK})</span>`
+        ? `<span style="color:#78e08f">✓ UNLOCKED (${curRank}/${maxRank})</span>`
         : canBuy
           ? `<span style="color:#ffd166">★ PRESS A / CLICK TO UNLOCK (1 ⭐)</span>`
           : curRank < node.rank - 1
             ? `<span style="color:#ff8a66">🔒 Requires ${def.branch} Rank ${node.rank === 2 ? 'I' : 'II'} first</span>`
             : `<span style="color:#938a7a">No unspent Talent Points</span>`;
+      const tierSpecific = def.rankDescriptions?.[node.rank - 1];
       const detail = node.isUltimate
         ? `<strong>${def.ultimateName}:</strong> ${def.ultimateDesc}`
-        : `${def.perRankSummary} · <em>Unlocks ${def.ultimateName} at Rank III on the Trunk.</em>`;
+        : tierSpecific
+          ? tierSpecific
+          : maxRank >= 3 && def.ultimateName
+            ? `${def.perRankSummary} · <em>Unlocks ${def.ultimateName} at Rank III on the Trunk.</em>`
+            : def.perRankSummary;
       inspector.innerHTML = `
         <div class="talent-inspector-head">
           <span style="color:${def.color};font-size:16px">${def.icon} <strong>${def.name}</strong> (${node.subLabel})</span>
@@ -887,14 +894,14 @@ export class OverlayManager {
       nodeMeta.set(node.key, { node, canBuy });
 
       const btn = document.createElement('button');
-      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${
-        unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
-      }`;
+      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
+        }`;
       btn.style.left = `${node.x}px`;
       btn.style.top = `${node.y}px`;
       btn.style.setProperty('--node-accent', def.color);
       btn.setAttribute('aria-disabled', String(!canBuy));
-      btn.title = `${def.name} (${node.subLabel}): ${node.isUltimate ? def.ultimateDesc : def.perRankSummary}`;
+      const tierHint = def.rankDescriptions?.[node.rank - 1];
+      btn.title = `${def.name} (${node.subLabel}): ${node.isUltimate ? def.ultimateDesc : (tierHint ?? def.perRankSummary)}`;
       btn.innerHTML = `
         <div class="tree-node-top">
           <span class="tree-node-icon" style="color:${def.color}">${def.icon}</span>
@@ -1055,11 +1062,11 @@ export class OverlayManager {
             <div class="music-mood-pills">
               <span style="font-size:11px;color:#938a7a;text-transform:uppercase;letter-spacing:0.08em;margin-right:4px;">Tempo:</span>
               ${moods
-                .map(
-                  (m) =>
-                    `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
-                )
-                .join('')}
+        .map(
+          (m) =>
+            `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
+        )
+        .join('')}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="talent-jump-btn" id="btn-music-room-settings">🎚 Volume Sliders</button>

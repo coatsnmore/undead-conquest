@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import {
   buildBossSoulMesh,
   buildCorpseMesh,
+  buildEnemySoulDropMesh,
+  buildMagicMissileSkullMesh,
+  buildMinionFadingSoulMesh,
   buildUnitRig,
   PALETTE,
   type BossSoulVisual,
@@ -77,6 +80,18 @@ import {
   TOWN_TELEPORT_DEPART_SEC,
   type SkeletonBreakdown,
 } from './hordeRules';
+import {
+  canRaiseCorpseWithSouls,
+  computeHordeReplenishSpiritCost,
+  computeMaxSouls,
+  computeStartingSouls,
+  evaluateMinionSoulFade,
+  getEnemySoulDropValue,
+  shouldMissileBeSkull,
+  SOUL_ECONOMY,
+  stepEnemySoulDrop,
+  stepSoulMeterUpkeep,
+} from './soulEconomy';
 import { SpatialHashGrid } from './spatialHash';
 import {
   ARCANE_UPRISING_TUNING,
@@ -134,11 +149,35 @@ interface Projectile {
   preferredTargetId: number | null;
   splashRadius?: number;
   fromPlayer?: boolean;
+  isSkullShot?: boolean;
   sourceLabel?: string;
   sourceUnitId?: number;
   sourceKind?: UnitKind;
   hitIds: Set<number>;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+}
+
+interface DroppedEnemySoul {
+  x: number;
+  z: number;
+  value: number;
+  age: number;
+  maxAge: number;
+  root: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+}
+
+interface DyingMinionAnim {
+  x: number;
+  z: number;
+  baseScale: number;
+  elapsed: number;
+  bodyRoot: THREE.Group;
+  bodyGroup: THREE.Group;
+  bodyMats: THREE.MeshStandardMaterial[];
+  soulGroup: THREE.Group;
+  soulMats: THREE.MeshBasicMaterial[];
 }
 
 interface FallenLieutenantRecord {
@@ -201,6 +240,14 @@ export class GameEngine {
   // Player resources & spell state
   private mana = 100;
   private maxMana = 100;
+  // Soul Resource Meter & Collectible Dropped Enemy Souls + Dying Minion Soul-Fade Animations
+  private souls = 12;
+  private maxSouls = 30;
+  private soulUpkeepPerSec = 0;
+  private soulsStarving = false;
+  private soulStarveTimer = 0;
+  private droppedSouls: DroppedEnemySoul[] = [];
+  private dyingMinions: DyingMinionAnim[] = [];
   private activeSpell: SpellId = 'magic_missile';
   private spellCooldowns: Record<SpellId, number> = {
     magic_missile: 0,
@@ -794,9 +841,14 @@ export class GameEngine {
     this.siphonHealAccum = 0;
     this.siphonToastTimer = 0;
 
-    // Reset spells & mana
+    // Reset spells, mana & Soul Economy Meter
     this.maxMana = 100 + state.manaRegenBonus * 4 + (state.maxManaBonus ?? 0);
     this.mana = this.maxMana;
+    this.maxSouls = computeMaxSouls(state.skeletonCap);
+    this.souls = computeStartingSouls(state.skeletonCap);
+    this.soulUpkeepPerSec = 0;
+    this.soulsStarving = false;
+    this.soulStarveTimer = 0;
     this.activeSpell = state.unlockedSpells[0] ?? 'magic_missile';
     this.spellCooldowns = {
       magic_missile: 0,
@@ -988,6 +1040,13 @@ export class GameEngine {
       this.arena.scene.remove(this.activeBossSoul.visual.root);
       this.activeBossSoul = null;
     }
+    for (const ds of this.droppedSouls) this.arena.scene.remove(ds.root);
+    this.droppedSouls.length = 0;
+    for (const dm of this.dyingMinions) {
+      this.arena.scene.remove(dm.bodyRoot);
+      this.arena.scene.remove(dm.soulGroup);
+    }
+    this.dyingMinions.length = 0;
     if (this.decisionBossRig) {
       this.arena.scene.remove(this.decisionBossRig);
       this.decisionBossRig = null;
@@ -1546,6 +1605,13 @@ export class GameEngine {
       this.arena.scene.remove(this.activeBossSoul.visual.root);
       this.activeBossSoul = null;
     }
+    for (const ds of this.droppedSouls) this.arena.scene.remove(ds.root);
+    this.droppedSouls.length = 0;
+    for (const dm of this.dyingMinions) {
+      this.arena.scene.remove(dm.bodyRoot);
+      this.arena.scene.remove(dm.soulGroup);
+    }
+    this.dyingMinions.length = 0;
     // Clamp cleanly inside walkable arena so the player can always reach and claim it
     const maxR = Math.max(2, this.arena.arenaRadius - 2.6);
     const dist = Math.hypot(x, z);
@@ -3012,7 +3078,9 @@ export class GameEngine {
       return;
     }
 
-    // 5. Update Corpses (1.5s automatic Skeleton Raise!)
+    // 5. Update Corpses (requires Souls & cap space!) + Collectible Enemy Souls + Horde Soul Upkeep
+    this.updateEnemySoulDrops(clampedDt);
+    this.updateSoulEconomy(clampedDt);
     this.updateCorpses(clampedDt);
 
     // 6. Update Projectiles, Lingering Zones, Hazards, Active Burn DoT & VFX
@@ -3022,8 +3090,9 @@ export class GameEngine {
     this.updateBurningUnits(clampedDt);
     this.vfx.updateAll(clampedDt);
 
-    // 7. Animate unit rigs & prune dead units
+    // 7. Animate unit rigs, dying horde minion soul fades & prune dead units
     this.updateVisualsAndCleanup(clampedDt);
+    this.updateDyingMinions(clampedDt);
 
     // 7b. Sample lightweight 15Hz kill-cam frame for Game Over Death Replay
     if (!this.battleEnded && this.player && !this.player.dead && this.deathReplay.shouldSample(clampedDt)) {
@@ -3590,6 +3659,7 @@ export class GameEngine {
         const offset = (b - (bolts - 1) / 2) * spreadStep;
         const a = baseAngle + offset;
         const prefId = lockPool.length > 0 ? lockPool[b % lockPool.length].id : null;
+        const useSkull = shouldMissileBeSkull(b, bolts);
         this.spawnProjectile(
           player.x + Math.cos(a) * 0.75,
           player.z + Math.sin(a) * 0.75,
@@ -3605,11 +3675,12 @@ export class GameEngine {
           homingRange,
           prefId,
           undefined,
-          true
+          true,
+          useSkull
         );
       }
 
-      // Magic Missile Rank 3 Ultimate: every 3rd cast launches a Map-Wide Seeker Rocket!
+      // Magic Missile Rank 3 Ultimate: every 3rd cast launches a Map-Wide Seeker Rocket (blazing golden skull)!
       if ((talents?.talent_missile ?? 0) >= 3 && this.missileCastCount % 3 === 0) {
         this.spawnProjectile(
           player.x + Math.cos(baseAngle) * 0.9,
@@ -3626,6 +3697,7 @@ export class GameEngine {
           64.0,
           null,
           3.4,
+          true,
           true
         );
         this.spawnFloatText(player.x, 2.3, player.z, 'SEEKER ROCKET!', '#ffb830');
@@ -6828,17 +6900,9 @@ export class GameEngine {
         this.callbacks.onBanner('👁 ARCHMAGE SLAIN — UPRISING BROKEN!');
       }
 
-      // Soul Siphon (innate starting heal-on-kill passive)
-      if (this.player && !this.player.dead) {
-        const healAmt = this.campaignState.soulSiphonHeal * (u.isBoss || u.kind === 'bear' ? 3 : 1);
-        if (this.player.hp < this.player.maxHp) {
-          const gained = Math.min(this.player.maxHp - this.player.hp, healAmt);
-          this.player.hp += gained;
-          this.siphonHealAccum += gained;
-          if (this.siphonToastTimer <= 0) this.siphonToastTimer = 0.22;
-        }
-        this.mana = Math.min(this.maxMana, this.mana + 2);
-      }
+      // Drop collectible 3D Enemy Soul pickup (replaces silent auto-siphon: player collects Souls to heal & fuel horde!)
+      const soulValue = getEnemySoulDropValue(u.kind, u.isBoss);
+      this.spawnEnemySoulDrop(u.x, u.z, soulValue);
 
       // Leave corpse marker that automatically raises into a Skeleton after 1.5s!
       const raiseSpeedMult = this.activeNode?.modifier?.includes('Rich Harvest') ? 0.8 : 1.0;
@@ -6901,8 +6965,209 @@ export class GameEngine {
           apprenticeElement: u.apprenticeElement,
         });
       }
-      // Friendly skeleton / golem bone burst
-      this.spawnBurstParticles(u.x, 0.7, u.z, PALETTE.bone, 10, 4.2);
+      // Friendly skeleton / lieutenant dying collapse + rising fading soul phantom animation!
+      this.spawnBurstParticles(u.x, 0.7, u.z, PALETTE.bone, 8, 3.8);
+      this.startMinionSoulFadeAnim(u);
+    }
+  }
+
+  private spawnEnemySoulDrop(x: number, z: number, value: number): void {
+    // Clamp cleanly inside walkable arena so dropped souls are always reachable
+    const maxR = Math.max(2, this.arena.arenaRadius - 1.8);
+    const ox = x + (Math.random() - 0.5) * 0.9;
+    const oz = z + (Math.random() - 0.5) * 0.9;
+    const dist = Math.hypot(ox, oz);
+    const sx = dist > maxR ? (ox / dist) * maxR : ox;
+    const sz = dist > maxR ? (oz / dist) * maxR : oz;
+
+    const { root, core, ring } = buildEnemySoulDropMesh(value);
+    root.position.set(sx, 0, sz);
+    this.arena.scene.add(root);
+    this.droppedSouls.push({
+      x: sx,
+      z: sz,
+      value,
+      age: 0,
+      maxAge: SOUL_ECONOMY.soulLifetimeSec,
+      root,
+      core,
+      ring,
+    });
+  }
+
+  private updateEnemySoulDrops(dt: number): void {
+    const player = this.player;
+    for (let i = this.droppedSouls.length - 1; i >= 0; i--) {
+      const ds = this.droppedSouls[i];
+      ds.age += dt;
+      ds.core.position.y = 0.62 + Math.sin(ds.age * 4.5 + i) * 0.14;
+      ds.core.rotation.y += dt * 3.1;
+      ds.core.rotation.x += dt * 1.4;
+      // Gently blink ring in the final 4 seconds before fading out
+      const remLife = ds.maxAge - ds.age;
+      if (remLife < 4.0) {
+        ds.root.visible = Math.floor(ds.age * 10) % 2 === 0;
+      }
+
+      const px = player && !player.dead ? player.x : 9999;
+      const pz = player && !player.dead ? player.z : 9999;
+      const step = stepEnemySoulDrop(ds, px, pz, dt);
+      ds.x = step.x;
+      ds.z = step.z;
+      ds.root.position.set(ds.x, 0, ds.z);
+
+      if (step.collected && player && !player.dead) {
+        this.souls = Math.min(this.maxSouls, this.souls + ds.value);
+        // Picking up Souls triggers Soul Siphon HP heal + Mana restore!
+        const healAmt = this.campaignState.soulSiphonHeal * ds.value;
+        if (player.hp < player.maxHp) {
+          const gained = Math.min(player.maxHp - player.hp, healAmt);
+          player.hp += gained;
+          this.siphonHealAccum += gained;
+          if (this.siphonToastTimer <= 0) this.siphonToastTimer = 0.22;
+        }
+        this.mana = Math.min(this.maxMana, this.mana + ds.value * SOUL_ECONOMY.soulManaRestorePerPoint);
+        this.spawnBurstParticles(player.x, 1.0, player.z, ds.value >= 2 ? 0xdf78ff : 0x56f0c8, 6, 3.6);
+        if (ds.value >= 2) {
+          this.spawnFloatText(player.x, 2.1, player.z, `+${ds.value} SOULS`, '#6df2cf');
+        }
+        this.arena.scene.remove(ds.root);
+        this.droppedSouls.splice(i, 1);
+        continue;
+      }
+
+      if (step.expired) {
+        this.arena.scene.remove(ds.root);
+        this.droppedSouls.splice(i, 1);
+      }
+    }
+  }
+
+  private updateSoulEconomy(dt: number): void {
+    // Keep maxSouls synced if cap grew mid-run
+    this.maxSouls = computeMaxSouls(this.campaignState.skeletonCap);
+
+    // Pause upkeep drain after the boss is slain so exploring the conquered town never starves your horde
+    if (this.activeBossSoul) {
+      this.soulUpkeepPerSec = 0;
+      this.soulsStarving = false;
+      return;
+    }
+
+    const skelCount = this.countAllSkeletons();
+    let ltCount = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.dead && u.faction === 'player' && (u.golemVariant || u.allyDragonElement || u.apprenticeElement)) {
+        ltCount++;
+      }
+    }
+
+    const spiritRootsRank = this.campaignState.talents?.talent_spirit_roots ?? 0;
+    const res = stepSoulMeterUpkeep(
+      this.souls,
+      this.maxSouls,
+      skelCount,
+      ltCount,
+      dt,
+      spiritRootsRank
+    );
+    this.souls = res.soulsAfter;
+    this.soulUpkeepPerSec = res.upkeepPerSec;
+    this.soulsStarving = res.starving;
+
+    // When Souls run completely dry with an oversized horde (>5 skeletons), excess skeletons slowly lose tether HP!
+    if (res.starving && skelCount > SOUL_ECONOMY.freeSkeletonGrace) {
+      this.soulStarveTimer -= dt;
+      if (this.soulStarveTimer <= 0) {
+        this.soulStarveTimer = 1.0;
+        const excess = skelCount - SOUL_ECONOMY.freeSkeletonGrace;
+        const targetsToDrain = Math.min(excess, 3);
+        let drained = 0;
+        for (let i = 0; i < this.units.length && drained < targetsToDrain; i++) {
+          const u = this.units[i];
+          if (!u.dead && u.faction === 'player' && isSkeletonKind(u.kind)) {
+            u.hp -= SOUL_ECONOMY.starveDamagePerSec;
+            this.spawnBurstParticles(u.x, 1.0, u.z, 0x56f0c8, 3, 2.0);
+            if (u.hp <= 0) {
+              this.killUnit(u, 'Soul Starvation');
+            }
+            drained++;
+          }
+        }
+      }
+    } else {
+      this.soulStarveTimer = 0.5;
+    }
+  }
+
+  private startMinionSoulFadeAnim(u: Unit): void {
+    const bodyMats: THREE.MeshStandardMaterial[] = [];
+    u.rig.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        const cloned = obj.material.clone();
+        cloned.transparent = true;
+        cloned.opacity = 1;
+        obj.material = cloned;
+        bodyMats.push(cloned);
+      }
+    });
+    if (u.rig.hpBarBg) u.rig.hpBarBg.visible = false;
+
+    const soulColor = u.allyDragonElement
+      ? 0xffe07a
+      : u.apprenticeElement
+        ? 0xdf78ff
+        : 0x6df2cf;
+    const { group: soulGroup, materials: soulMats } = buildMinionFadingSoulMesh(soulColor);
+    soulGroup.position.set(u.x, 0.65, u.z);
+    this.arena.scene.add(soulGroup);
+
+    this.dyingMinions.push({
+      x: u.x,
+      z: u.z,
+      baseScale: UNIT_STATS[u.kind].scale,
+      elapsed: 0,
+      bodyRoot: u.rig.root,
+      bodyGroup: u.rig.body,
+      bodyMats,
+      soulGroup,
+      soulMats,
+    });
+  }
+
+  private updateDyingMinions(dt: number): void {
+    for (let i = this.dyingMinions.length - 1; i >= 0; i--) {
+      const dm = this.dyingMinions[i];
+      dm.elapsed += dt;
+      const sample = evaluateMinionSoulFade(dm.elapsed);
+
+      dm.bodyRoot.scale.set(dm.baseScale, dm.baseScale * sample.bodyScaleY, dm.baseScale);
+      dm.bodyGroup.rotation.x = sample.bodyTiltRad;
+      for (const mat of dm.bodyMats) {
+        mat.opacity = sample.bodyOpacity;
+      }
+      if (sample.bodyOpacity <= 0.01) {
+        dm.bodyRoot.visible = false;
+      }
+
+      const driftR = 0.24 * sample.progress;
+      dm.soulGroup.position.set(
+        dm.x + Math.cos(sample.soulDriftRad) * driftR,
+        sample.soulY,
+        dm.z + Math.sin(sample.soulDriftRad) * driftR
+      );
+      dm.soulGroup.rotation.y += dt * 2.8;
+      dm.soulGroup.scale.setScalar(sample.soulScale);
+      for (const sm of dm.soulMats) {
+        sm.opacity = sample.soulOpacity;
+      }
+
+      if (sample.done) {
+        this.arena.scene.remove(dm.bodyRoot);
+        this.arena.scene.remove(dm.soulGroup);
+        this.dyingMinions.splice(i, 1);
+      }
     }
   }
 
@@ -6919,21 +7184,30 @@ export class GameEngine {
         continue;
       }
 
+      const spiritRootsRank = this.campaignState.talents?.talent_spirit_roots ?? 0;
+      const raiseCost = computeHordeReplenishSpiritCost(spiritRootsRank);
       const progress = Math.min(1, c.age / c.raiseDuration);
-      const canRaise = skeletonCount < this.campaignState.skeletonCap;
+      const hasCap = skeletonCount < this.campaignState.skeletonCap;
+      const canRaise = canRaiseCorpseWithSouls(
+        skeletonCount,
+        this.campaignState.skeletonCap,
+        this.souls,
+        spiritRootsRank
+      );
 
-      // Visual pulse on rising ring
+      // Visual pulse on rising ring (cyan-green when ready, dim violet when waiting for Souls, brown when at cap)
       const scale = 0.55 + progress * 0.55;
       c.ringMesh.scale.set(scale, scale, 1);
       (c.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(
-        canRaise ? PALETTE.necroGlow : 0x7a5c4a
+        canRaise ? PALETTE.necroGlow : hasCap ? 0x8a52c4 : 0x7a5c4a
       );
       (c.ringMesh.material as THREE.MeshBasicMaterial).opacity = canRaise
         ? 0.4 + progress * 0.55
-        : 0.25;
+        : 0.28;
 
       if (canRaise && c.age >= c.raiseDuration) {
         c.raised = true;
+        this.souls = Math.max(0, this.souls - raiseCost);
         skeletonCount++;
         if (this.campaignState) this.campaignState.corpsesRaised++;
         // Allow up to 2 friendly fireball-throwing Skeleton Mages once the player has >= 8 skeletons,
@@ -6985,13 +7259,15 @@ export class GameEngine {
     homingRange = 0,
     preferredTargetId: number | null = null,
     splashRadius?: number,
-    fromPlayer = false
+    fromPlayer = false,
+    useSkullMesh = false
   ): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    const mesh = new THREE.Mesh(projectileGeo, mat);
+    const mesh: THREE.Object3D = useSkullMesh
+      ? buildMagicMissileSkullMesh(color)
+      : new THREE.Mesh(projectileGeo, new THREE.MeshBasicMaterial({ color }));
     mesh.position.set(x, 0.85, z);
     mesh.rotation.y = Math.atan2(vx, vz);
-    mesh.scale.setScalar(visualScale);
+    mesh.scale.setScalar(useSkullMesh ? visualScale * 0.92 : visualScale);
     this.arena.scene.add(mesh);
 
     this.projectiles.push({
@@ -7010,6 +7286,7 @@ export class GameEngine {
       preferredTargetId,
       splashRadius,
       fromPlayer,
+      isSkullShot: useSkullMesh,
       hitIds: new Set<number>(),
       mesh,
     });
@@ -7070,6 +7347,9 @@ export class GameEngine {
       p.z += p.vz * dt;
       p.life -= dt;
       p.mesh.position.set(p.x, 0.85, p.z);
+      if (p.isSkullShot) {
+        p.mesh.rotation.z = Math.sin(this.battleElapsed * 18 + i) * 0.28;
+      }
 
       let expired = false;
       const nearby = this.grid.queryRadius(p.x, p.z, p.radius + 1.2, this.neighborScratch);
@@ -7321,10 +7601,13 @@ export class GameEngine {
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       if (u.dead) {
-        // Keep dying boss or player rig alive until their death cutscene completes
+        // Keep dying boss, player, or fading minion rigs alive until their death animation completes
         if (u === this.bossDeathUnit && this.cutsceneMode === 'boss_death') continue;
         if (u === this.player && this.cutsceneMode === 'player_death') continue;
-        this.arena.scene.remove(u.rig.root);
+        const isDyingMinion = this.dyingMinions.some((dm) => dm.bodyRoot === u.rig.root);
+        if (!isDyingMinion) {
+          this.arena.scene.remove(u.rig.root);
+        }
         this.unitMap.delete(u.id);
         this.units.splice(i, 1);
         continue;
@@ -7369,6 +7652,15 @@ export class GameEngine {
         rig.weaponPivot.rotation.x = Math.sin(u.swingAnim * Math.PI) * 1.15;
       } else {
         rig.weaponPivot.rotation.x = 0;
+      }
+
+      // Gentle wind/stride flutter on the Necromancer's ragged cape!
+      if (u.kind === 'necromancer') {
+        for (const child of rig.body.children) {
+          if (child.userData.isRaggedCape) {
+            child.rotation.x = 0.2 + Math.min(0.45, speed * 0.08) + Math.sin(this.battleElapsed * 6.5) * 0.07;
+          }
+        }
       }
 
       // Wing-flapping animation (Bats rapid flutter, Chickens flap, Flying Demons & Dragons beat powerfully)
@@ -7677,6 +7969,11 @@ export class GameEngine {
       musicMuted: sound.musicMuted,
       hpRegen: this.campaignState?.hpRegen ?? 0,
       soulSiphonHeal: this.campaignState?.soulSiphonHeal ?? 3,
+      souls: this.souls,
+      maxSouls: this.maxSouls,
+      soulUpkeepPerSec: this.soulUpkeepPerSec,
+      soulsStarving: this.soulsStarving,
+      droppedSoulCount: this.droppedSouls.length,
       cutscene: this.cutsceneBanner,
     };
   }

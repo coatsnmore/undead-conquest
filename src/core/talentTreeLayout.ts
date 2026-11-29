@@ -1,5 +1,5 @@
 import type { TalentId } from '../types';
-import { TALENT_DEFS, TALENT_ORDER } from './progression';
+import { getTalentMaxRank, TALENT_DEFS, TALENT_ORDER } from './progression';
 
 export type TalentTreeZone = 'branches' | 'trunk' | 'roots';
 
@@ -35,6 +35,7 @@ export const TALENT_TREE_CANVAS = {
 export const HORDE_ROOT_TALENTS: readonly TalentId[] = [
   'talent_conjure',
   'talent_regen',
+  'talent_spirit_roots',
   'talent_shield',
   'talent_command',
 ];
@@ -54,7 +55,7 @@ const RANK_POSITIONS: Record<
     zone: 'branches' | 'roots';
     r1: [number, number];
     r2: [number, number];
-    ult: [number, number];
+    ult?: [number, number];
     anchor: [number, number];
   }
 > = {
@@ -102,33 +103,39 @@ const RANK_POSITIONS: Record<
     ult: [605, 795],
   },
 
-  // === UNDERGROUND ROOTS: Horde & Undead Foundation Talents ===
+  // === UNDERGROUND ROOTS: Horde, Spirit Taproot & Undead Foundation Talents ===
   talent_conjure: {
     zone: 'roots',
-    anchor: [455, 1065],
-    r1: [295, 1185],
-    r2: [150, 1355],
+    anchor: [445, 1065],
+    r1: [165, 1185],
+    r2: [115, 1360],
     ult: [435, 995],
   },
   talent_regen: {
     zone: 'roots',
-    anchor: [490, 1075],
-    r1: [435, 1210],
-    r2: [375, 1385],
+    anchor: [485, 1075],
+    r1: [345, 1225],
+    r2: [310, 1390],
     ult: [435, 895],
+  },
+  talent_spirit_roots: {
+    zone: 'roots',
+    anchor: [520, 1080],
+    r1: [520, 1175],
+    r2: [520, 1345],
   },
   talent_shield: {
     zone: 'roots',
-    anchor: [550, 1075],
-    r1: [605, 1210],
-    r2: [665, 1385],
+    anchor: [555, 1075],
+    r1: [695, 1225],
+    r2: [730, 1390],
     ult: [605, 895],
   },
   talent_command: {
     zone: 'roots',
-    anchor: [585, 1065],
-    r1: [745, 1185],
-    r2: [890, 1355],
+    anchor: [595, 1065],
+    r1: [875, 1185],
+    r2: [925, 1360],
     ult: [605, 995],
   },
 };
@@ -143,6 +150,7 @@ export function buildTalentTreeLayout(): {
   for (const id of TALENT_ORDER) {
     const def = TALENT_DEFS[id];
     const pos = RANK_POSITIONS[id];
+    const maxRank = getTalentMaxRank(id);
     const shortUlt = def.ultimateName.replace(/^ULT:\s*/i, '');
 
     nodes.push(
@@ -154,7 +162,7 @@ export function buildTalentTreeLayout(): {
         x: pos.r1[0],
         y: pos.r1[1],
         label: def.branch,
-        subLabel: 'Rank I',
+        subLabel: id === 'talent_spirit_roots' ? 'Tier I (-50%)' : 'Rank I',
         isUltimate: false,
       },
       {
@@ -165,23 +173,12 @@ export function buildTalentTreeLayout(): {
         x: pos.r2[0],
         y: pos.r2[1],
         label: def.name,
-        subLabel: 'Rank II',
+        subLabel: id === 'talent_spirit_roots' ? 'Tier II (-75%)' : 'Rank II',
         isUltimate: false,
-      },
-      {
-        key: `${id}_r3`,
-        talentId: id,
-        rank: 3,
-        zone: 'trunk',
-        x: pos.ult[0],
-        y: pos.ult[1],
-        label: shortUlt,
-        subLabel: 'ULTIMATE',
-        isUltimate: true,
       }
     );
 
-    // Organic limb/root connection: trunk anchor -> Rank I -> Rank II -> Trunk Ultimate keystone
+    // Organic limb/root connection: trunk anchor -> Rank I -> Rank II
     edges.push(
       {
         fromX: pos.anchor[0],
@@ -200,8 +197,22 @@ export function buildTalentTreeLayout(): {
         talentId: id,
         requiredRank: 2,
         zone: pos.zone,
-      },
-      {
+      }
+    );
+
+    if (maxRank >= 3 && pos.ult) {
+      nodes.push({
+        key: `${id}_r3`,
+        talentId: id,
+        rank: 3,
+        zone: 'trunk',
+        x: pos.ult[0],
+        y: pos.ult[1],
+        label: shortUlt,
+        subLabel: 'ULTIMATE',
+        isUltimate: true,
+      });
+      edges.push({
         fromX: pos.r1[0],
         fromY: pos.r1[1],
         toX: pos.ult[0],
@@ -209,8 +220,8 @@ export function buildTalentTreeLayout(): {
         talentId: id,
         requiredRank: 3,
         zone: 'trunk',
-      }
-    );
+      });
+    }
   }
 
   return { nodes, edges };

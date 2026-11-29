@@ -504,21 +504,27 @@ describe('Difficulty Modes (3/5/7 Tiers), Balance Function & Persistent Talent P
     assert.ok(t10.threatIndex > t1.threatIndex * 2.5, 'Realm 10 threat must dramatically exceed Realm 1');
   });
 
-  it('3-slot SaveStore grants 1 free starting talent point, caps at 30 total, unlocks ultimates, and resets cleanly', () => {
+  it('3-slot SaveStore grants 1 free starting talent point, caps at 32 total (10x3 + 2-tier Spirit Taproot), unlocks ultimates, and resets cleanly', () => {
     const store = createDefaultSaveStore();
     const slot = getActiveSlot(store);
     assert.equal(store.slots.length, 3);
     assert.equal(slot.talentPoints, 1);
-    assert.equal(TALENT_ORDER.length, 10);
-    assert.equal(MAX_TOTAL_TALENT_POINTS, 30);
+    assert.equal(TALENT_ORDER.length, 11);
+    assert.equal(MAX_TOTAL_TALENT_POINTS, 32);
 
     // Unlock Rank 1..3 of Conjuration -> starts campaign with a Vanguard Clay Golem!
     assert.equal(unlockTalentPoint(slot, 'talent_conjure'), true);
     assert.equal(slot.talentPoints, 0);
-    awardTalentPoints(slot, 2);
+    awardTalentPoints(slot, 5);
     assert.equal(unlockTalentPoint(slot, 'talent_conjure'), true);
     assert.equal(unlockTalentPoint(slot, 'talent_conjure'), true);
-    assert.equal(unlockTalentPoint(slot, 'talent_conjure'), false, 'Rank capped at 3');
+    assert.equal(unlockTalentPoint(slot, 'talent_conjure'), false, 'Standard branch rank capped at 3');
+
+    // Spirit Taproot root system has exactly 2 tiers (Rank I: -50%, Rank II: -75%)
+    assert.equal(unlockTalentPoint(slot, 'talent_spirit_roots'), true);
+    assert.equal(unlockTalentPoint(slot, 'talent_spirit_roots'), true);
+    assert.equal(unlockTalentPoint(slot, 'talent_spirit_roots'), false, 'Spirit Taproot rank must be capped at 2 tiers');
+    assert.equal(slot.talents.talent_spirit_roots, 2);
 
     const run = createInitialCampaignState('campaign', 'standard', slot.talents, 0);
     assert.equal(run.golems.length, 1, 'Conjuration Rank 3 Ultimate should grant a starting Clay Golem');
@@ -538,12 +544,13 @@ describe('Difficulty Modes (3/5/7 Tiers), Balance Function & Persistent Talent P
     assert.equal(wiped.talentPoints, 1);
     assert.equal(wiped.highScores.length, 0);
     assert.equal(wiped.talents.talent_conjure, 0);
+    assert.equal(wiped.talents.talent_spirit_roots, 0);
   });
 
-  it('Full scrollable Talent Tree shapes Roots=Horde, Trunk=Ultimates, Branches=Elemental/Curse with 30 non-overlapping nodes', () => {
+  it('Full scrollable Talent Tree shapes 5 Roots=Horde, Trunk=Ultimates, Branches=Elemental/Curse with 32 non-overlapping nodes', () => {
     const { nodes, edges } = buildTalentTreeLayout();
-    assert.equal(nodes.length, 30, 'Full tree must draw all 10 branches x 3 ranks = 30 nodes');
-    assert.equal(edges.length, 30, 'Every node must have a connecting limb/root/vein edge');
+    assert.equal(nodes.length, 32, 'Full tree must draw 10x3 standard nodes + 2-tier Spirit Taproot = 32 nodes');
+    assert.equal(edges.length, 32, 'Every node must have a connecting limb/root/vein edge');
 
     const rootNodes = nodes.filter((n) => n.zone === 'roots');
     const trunkNodes = nodes.filter((n) => n.zone === 'trunk');
@@ -551,8 +558,14 @@ describe('Difficulty Modes (3/5/7 Tiers), Balance Function & Persistent Talent P
 
     assert.equal(trunkNodes.length, 10, 'Trunk must hold all 10 Rank III Ultimate talents');
     assert.ok(trunkNodes.every((n) => n.isUltimate && n.rank === 3));
+    assert.equal(HORDE_ROOT_TALENTS.length, 5, 'Underground Roots must include 5 root systems including Spirit Taproot');
     assert.equal(rootNodes.length, HORDE_ROOT_TALENTS.length * 2);
     assert.ok(rootNodes.every((n) => HORDE_ROOT_TALENTS.includes(n.talentId) && n.y > TALENT_TREE_CANVAS.soilY));
+    assert.equal(
+      nodes.filter((n) => n.talentId === 'talent_spirit_roots').length,
+      2,
+      'Spirit Taproot must have exactly 2 root tiers and no Rank III trunk node'
+    );
     assert.equal(branchNodes.length, ELEMENTAL_BRANCH_TALENTS.length * 2);
     assert.ok(branchNodes.every((n) => ELEMENTAL_BRANCH_TALENTS.includes(n.talentId) && n.y < 520));
 

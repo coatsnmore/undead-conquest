@@ -69,6 +69,11 @@ export interface HudSnapshot {
   musicMuted: boolean;
   hpRegen: number;
   soulSiphonHeal: number;
+  souls: number;
+  maxSouls: number;
+  soulUpkeepPerSec: number;
+  soulsStarving: boolean;
+  droppedSoulCount: number;
   cutscene: CutsceneBannerState;
 }
 
@@ -112,6 +117,10 @@ export class HudView {
   private hpValEl!: HTMLElement;
   private manaFillEl!: HTMLElement;
   private manaValEl!: HTMLElement;
+  private soulWrapEl!: HTMLElement;
+  private soulValEl!: HTMLElement;
+  private soulFillEl!: HTMLElement;
+  private soulStatusEl!: HTMLElement;
   private skelValEl!: HTMLElement;
   private corpseValEl!: HTMLElement;
   private enemyValEl!: HTMLElement;
@@ -242,6 +251,17 @@ export class HudView {
         </div>
 
         <div class="hud-center-deck">
+          <div class="gothic-panel soul-meter-wrap" id="hud-soul-wrap" title="Soul Meter — Collect Souls dropped by slain enemies to raise corpses, heal via Soul Siphon, and sustain your horde!">
+            <div class="soul-meter-head">
+              <span class="soul-meter-title">👻 Soul Meter</span>
+              <span class="soul-meter-val" id="hud-soul-val">12 / 30</span>
+              <span class="soul-meter-status" id="hud-soul-status">Upkeep: Free</span>
+            </div>
+            <div class="soul-meter-track">
+              <div class="soul-meter-fill" id="hud-soul-fill" style="width: 45%"></div>
+            </div>
+          </div>
+
           <div class="gothic-panel horde-strip">
             <div class="horde-stat">
               <span class="stat-dot" style="background: #dfd6c3"></span>
@@ -259,9 +279,9 @@ export class HudView {
               <span class="stat-dot" style="background: #f2c14e"></span>
               Gold: <strong id="hud-gold-val" style="color:#ffd166">0g</strong>
             </div>
-            <div class="horde-stat" title="Soul Siphon heals on every enemy kill; Undying Regeneration heals HP per second">
+            <div class="horde-stat" title="Pick up dropped Souls to trigger Soul Siphon healing & Mana; Undying Regeneration heals HP per second">
               <span class="stat-dot" style="background: #78e08f"></span>
-              <strong id="hud-sustain-val">Siphon +3</strong>
+              <strong id="hud-sustain-val">Siphon +2/soul</strong>
             </div>
             <div class="stance-badge aggressive" id="hud-stance">Swarm</div>
           </div>
@@ -347,6 +367,10 @@ export class HudView {
     this.hpValEl = root.querySelector('#hud-hp-val')!;
     this.manaFillEl = root.querySelector('#hud-mana-fill')!;
     this.manaValEl = root.querySelector('#hud-mana-val')!;
+    this.soulWrapEl = root.querySelector('#hud-soul-wrap')!;
+    this.soulValEl = root.querySelector('#hud-soul-val')!;
+    this.soulFillEl = root.querySelector('#hud-soul-fill')!;
+    this.soulStatusEl = root.querySelector('#hud-soul-status')!;
     this.skelValEl = root.querySelector('#hud-skel-val')!;
     this.corpseValEl = root.querySelector('#hud-corpse-val')!;
     this.enemyValEl = root.querySelector('#hud-enemy-val')!;
@@ -729,6 +753,20 @@ export class HudView {
     this.manaValEl.textContent = `${Math.floor(s.mana)}`;
     this.manaFillEl.style.height = `${Math.max(0, (s.mana / Math.max(1, s.maxMana)) * 100)}%`;
 
+    const soulPct = Math.max(0, Math.min(100, (s.souls / Math.max(1, s.maxSouls)) * 100));
+    this.soulFillEl.style.width = `${soulPct.toFixed(1)}%`;
+    this.soulValEl.textContent = `${Math.floor(s.souls)} / ${s.maxSouls}`;
+    this.soulWrapEl.classList.toggle('starving', s.soulsStarving);
+    this.soulWrapEl.classList.toggle('low', !s.soulsStarving && s.souls < 3);
+    const dropHint = s.droppedSoulCount > 0 ? ` · ${s.droppedSoulCount} on ground` : '';
+    if (s.soulsStarving) {
+      this.soulStatusEl.textContent = `⚠ STARVING (-${s.soulUpkeepPerSec.toFixed(1)}/s)${dropHint}`;
+    } else if (s.soulUpkeepPerSec > 0) {
+      this.soulStatusEl.textContent = `Drain -${s.soulUpkeepPerSec.toFixed(1)}/s${dropHint}`;
+    } else {
+      this.soulStatusEl.textContent = `Upkeep: Free${dropHint}`;
+    }
+
     const sb = s.skeletonBreakdown;
     this.skelValEl.textContent = `${s.skeletonCount}/${s.skeletonCap} (${sb.basic}S·${sb.archer}A·${sb.healer}H·${sb.brute}B)`;
     this.corpseValEl.textContent = `${s.corpseCount}`;
@@ -736,8 +774,8 @@ export class HudView {
     this.goldValEl.textContent = `${Math.floor(s.stolenGold)}g`;
     this.sustainValEl.textContent =
       s.hpRegen > 0
-        ? `Siphon +${s.soulSiphonHeal} · Regen +${s.hpRegen.toFixed(1)}/s`
-        : `Siphon +${s.soulSiphonHeal}/kill`;
+        ? `Siphon +${s.soulSiphonHeal}/soul · Regen +${s.hpRegen.toFixed(1)}/s`
+        : `Siphon +${s.soulSiphonHeal}/soul`;
 
     this.stanceEl.textContent = s.stance === 'aggressive' ? 'Aggressive Swarm' : 'Defensive Guard';
     this.stanceEl.className = `stance-badge ${s.stance}`;

@@ -71,6 +71,21 @@ import {
   computeTownTeleportPhase,
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
+import {
+  canRaiseCorpseWithSouls,
+  computeHordeReplenishSpiritCost,
+  computeHordeSoulUpkeepPerSec,
+  computeMaxSouls,
+  computeSpiritRootsCostMultiplier,
+  computeStartingSouls,
+  evaluateMinionSoulFade,
+  getEnemySoulDropValue,
+  MINION_DEATH_ANIM_DURATION_SEC,
+  shouldMissileBeSkull,
+  SOUL_ECONOMY,
+  stepEnemySoulDrop,
+  stepSoulMeterUpkeep,
+} from '../src/sim/soulEconomy';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
   SPELL_ORDER,
@@ -461,5 +476,69 @@ describe('Cross-Module Seam Contracts', () => {
     grid.clear();
     assert.equal(grid.queryRadius(0, 0, 50).length, 0, 'Cleared grid must return zero stale entities');
     assert.equal(grid.getOccupiedCells().length, 0);
+  });
+
+  it('Seam 6: Soul Economy pickups, corpse raise cost, horde upkeep starvation, dying minion soul fade & skull missile shots', () => {
+    const maxS = computeMaxSouls(20);
+    const startS = computeStartingSouls(20);
+    assert.ok(maxS >= 30 && startS > 0 && startS < maxS);
+
+    // Enemy soul drop scaling (standard < elite < boss)
+    assert.equal(getEnemySoulDropValue('militia', false), 1);
+    assert.equal(getEnemySoulDropValue('knight', false), 2);
+    assert.equal(getEnemySoulDropValue('giant', false), 3);
+    assert.equal(getEnemySoulDropValue('king_fire', true), 6);
+
+    // Free grace horde has zero upkeep; oversized hordes drain Souls and starve when empty
+    assert.equal(computeHordeSoulUpkeepPerSec(5, 1), 0);
+    const heavyDrain = computeHordeSoulUpkeepPerSec(18, 3);
+    assert.ok(heavyDrain > 1.5, 'Large horde must incur meaningful Soul upkeep');
+    const drained = stepSoulMeterUpkeep(0.5, maxS, 18, 3, 2.0);
+    assert.equal(drained.soulsAfter, 0);
+    assert.equal(drained.starving, true, 'Running out of Souls with excess horde must trigger starvation');
+
+    // Corpses require BOTH cap space AND sufficient Souls to raise
+    assert.equal(canRaiseCorpseWithSouls(4, 15, 0), false, 'Cannot raise corpses with 0 Souls');
+    assert.equal(canRaiseCorpseWithSouls(4, 15, SOUL_ECONOMY.raiseSkeletonCost), true);
+    assert.equal(canRaiseCorpseWithSouls(15, 15, 20), false);
+
+    // Spirit Taproot 2-tier root talent: Tier I = 50% less Spirit (0.5x), Tier II = 75% less Spirit (0.25x)
+    assert.equal(computeSpiritRootsCostMultiplier(0), 1.0);
+    assert.equal(computeSpiritRootsCostMultiplier(1), 0.5);
+    assert.equal(computeSpiritRootsCostMultiplier(2), 0.25);
+    assert.equal(computeHordeReplenishSpiritCost(0), SOUL_ECONOMY.raiseSkeletonCost);
+    assert.equal(computeHordeReplenishSpiritCost(1), SOUL_ECONOMY.raiseSkeletonCost * 0.5);
+    assert.equal(computeHordeReplenishSpiritCost(2), SOUL_ECONOMY.raiseSkeletonCost * 0.25);
+    assert.ok(Math.abs(computeHordeSoulUpkeepPerSec(18, 3, 1) - heavyDrain * 0.5) < 1e-9);
+    assert.ok(Math.abs(computeHordeSoulUpkeepPerSec(18, 3, 2) - heavyDrain * 0.25) < 1e-9);
+    assert.equal(canRaiseCorpseWithSouls(4, 15, 0.75, 0), false);
+    assert.equal(canRaiseCorpseWithSouls(4, 15, 0.75, 1), true, 'Tier I Spirit Taproot allows raising at 50% Spirit cost');
+    assert.equal(canRaiseCorpseWithSouls(4, 15, 0.38, 1), false);
+    assert.equal(canRaiseCorpseWithSouls(4, 15, 0.38, 2), true, 'Tier II Spirit Taproot allows raising at 25% Spirit cost (-75%)');
+
+    // Dropped enemy Soul magnetic pull & pickup
+    const farSoul = stepEnemySoulDrop({ x: 12, z: 0, age: 1, maxAge: 22 }, 0, 0, 0.1);
+    assert.equal(farSoul.pulling, false);
+    assert.equal(farSoul.collected, false);
+    const nearSoul = stepEnemySoulDrop({ x: 3.0, z: 0, age: 1, maxAge: 22 }, 0, 0, 0.25);
+    assert.equal(nearSoul.pulling, true);
+    assert.ok(nearSoul.x < 3.0);
+    const pickedSoul = stepEnemySoulDrop({ x: 0.8, z: 0, age: 1, maxAge: 22 }, 0, 0, 0.1);
+    assert.equal(pickedSoul.collected, true);
+
+    // Dying horde minion collapse + rising fading soul animation curve
+    const mStart = evaluateMinionSoulFade(0);
+    const mMid = evaluateMinionSoulFade(MINION_DEATH_ANIM_DURATION_SEC * 0.5);
+    const mEnd = evaluateMinionSoulFade(MINION_DEATH_ANIM_DURATION_SEC);
+    assert.equal(mStart.bodyOpacity, 1);
+    assert.ok(mMid.soulY > mStart.soulY && mMid.bodyScaleY < 0.3 && mMid.soulOpacity > 0.2);
+    assert.equal(mEnd.done, true);
+    assert.equal(mEnd.bodyOpacity, 0);
+    assert.equal(mEnd.soulOpacity, 0);
+
+    // Random Magic Missile skull shots trigger cleanly
+    assert.equal(shouldMissileBeSkull(0, 1, () => 0.1), true);
+    assert.equal(shouldMissileBeSkull(0, 1, () => 0.9), false);
+    assert.equal(shouldMissileBeSkull(1, 3, () => 0.6), true);
   });
 });

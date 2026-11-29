@@ -12,6 +12,8 @@ export interface TalentDef {
   name: string;
   branch: string;
   color: string;
+  maxRank?: number;
+  rankDescriptions?: readonly string[];
   perRankSummary: string;
   ultimateName: string;
   ultimateDesc: string;
@@ -28,10 +30,10 @@ export const TALENT_ORDER: TalentId[] = [
   'talent_regen',
   'talent_conjure',
   'talent_command',
+  'talent_spirit_roots',
 ];
 
 export const MAX_TALENT_RANK = 3;
-export const MAX_TOTAL_TALENT_POINTS = TALENT_ORDER.length * MAX_TALENT_RANK; // 30 points total
 
 export const TALENT_DEFS: Record<TalentId, TalentDef> = {
   talent_missile: {
@@ -134,7 +136,31 @@ export const TALENT_DEFS: Record<TalentId, TalentDef> = {
     ultimateName: 'ULT: Lieutenant Resurrection',
     ultimateDesc: 'Skeletal Healers revive fallen Lieutenants (Golems, Cultists & Undead Dragons) mid-battle!',
   },
+  talent_spirit_roots: {
+    id: 'talent_spirit_roots',
+    icon: '👻',
+    name: 'Spirit Taproot',
+    branch: 'Spirit Roots',
+    color: '#56f0c8',
+    maxRank: 2,
+    rankDescriptions: [
+      'Rank I: Horde takes 50% less Spirit (Souls) to replenish & sustain (50% cost).',
+      'Rank II: Horde takes 75% less Spirit (Souls) to replenish & sustain (only 25% cost!).',
+    ],
+    perRankSummary: 'Rank I: -50% Spirit cost to replenish & sustain horde · Rank II: -75% Spirit cost',
+    ultimateName: '',
+    ultimateDesc: '',
+  },
 };
+
+export function getTalentMaxRank(talentId: TalentId): number {
+  return TALENT_DEFS[talentId]?.maxRank ?? MAX_TALENT_RANK;
+}
+
+export const MAX_TOTAL_TALENT_POINTS = TALENT_ORDER.reduce(
+  (sum, id) => sum + getTalentMaxRank(id),
+  0
+); // 32 points total (10 × 3-rank + 1 × 2-rank Spirit Taproot)
 
 export interface SaveSlotData {
   slotIndex: number;
@@ -170,6 +196,7 @@ export function createEmptyTalents(): TalentRanks {
     talent_regen: 0,
     talent_conjure: 0,
     talent_command: 0,
+    talent_spirit_roots: 0,
   };
 }
 
@@ -281,7 +308,8 @@ export function getSpentTalentPoints(talents: TalentRanks): number {
 
 export function unlockTalentPoint(slot: SaveSlotData, talentId: TalentId): boolean {
   const curRank = slot.talents[talentId] ?? 0;
-  if (slot.talentPoints <= 0 || curRank >= MAX_TALENT_RANK) return false;
+  const maxRank = getTalentMaxRank(talentId);
+  if (slot.talentPoints <= 0 || curRank >= maxRank) return false;
   if (getSpentTalentPoints(slot.talents) >= MAX_TOTAL_TALENT_POINTS) return false;
   slot.talents[talentId] = curRank + 1;
   slot.talentPoints -= 1;
