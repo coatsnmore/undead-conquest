@@ -1873,3 +1873,105 @@ export function buildEnvironmentProps(arenaRadius: number): {
 
   return { group, braziers, rotors };
 }
+
+export interface BossSoulVisual {
+  root: THREE.Group;
+  core: THREE.Mesh;
+  outerRing: THREE.Mesh;
+  innerRing: THREE.Mesh;
+  orbitGroup: THREE.Group;
+  beam: THREE.Mesh;
+}
+
+/**
+ * Builds a gleaming, unmistakable 3D Boss Soul pickup relic with orbiting wisps,
+ * counter-rotating arcane rings, glowing ground sigil, and skyward soul beacon.
+ */
+export function buildBossSoulMesh(
+  primaryHex: number,
+  secondaryHex: number,
+  orbScale = 1.15,
+  isNecromancer = false
+): BossSoulVisual {
+  const root = new THREE.Group();
+
+  // Ground pulsing sigil ring
+  const groundRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.95 * orbScale, 1.32 * orbScale, 28),
+    new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+    })
+  );
+  groundRing.rotation.x = -Math.PI / 2;
+  groundRing.position.y = 0.06;
+  root.add(groundRing);
+
+  // Tall translucent skyward beacon column so player always sees the Boss Soul across the town
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18 * orbScale, 0.56 * orbScale, 9.5, 10, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beam.position.y = 4.75;
+  root.add(beam);
+
+  // Faceted floating Soul Core (octahedron diamond)
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.54 * orbScale, 0),
+    new THREE.MeshStandardMaterial({
+      color: secondaryHex,
+      emissive: primaryHex,
+      emissiveIntensity: 1.55,
+      roughness: 0.2,
+      metalness: 0.3,
+      flatShading: true,
+    })
+  );
+  core.position.y = 1.35;
+  root.add(core);
+
+  // Outer rotating arcane halo
+  const outerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.86 * orbScale, 0.065 * orbScale, 6, 18),
+    new THREE.MeshBasicMaterial({ color: primaryHex })
+  );
+  outerRing.position.y = 1.35;
+  outerRing.rotation.x = Math.PI * 0.34;
+  root.add(outerRing);
+
+  // Inner counter-rotating ring
+  const innerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.68 * orbScale, 0.048 * orbScale, 6, 16),
+    new THREE.MeshBasicMaterial({ color: secondaryHex })
+  );
+  innerRing.position.y = 1.35;
+  innerRing.rotation.y = Math.PI * 0.28;
+  root.add(innerRing);
+
+  // Orbiting soul wisps (Rival Necromancer souls carry extra crackling wisps to signal extra magic!)
+  const orbitGroup = new THREE.Group();
+  orbitGroup.position.y = 1.35;
+  const wispCount = isNecromancer ? 6 : 4;
+  const wispGeo = new THREE.OctahedronGeometry(0.14 * orbScale, 0);
+  for (let i = 0; i < wispCount; i++) {
+    const a = (i / wispCount) * Math.PI * 2;
+    const rad = (isNecromancer ? 1.15 : 0.96) * orbScale;
+    const wisp = new THREE.Mesh(
+      wispGeo,
+      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? secondaryHex : primaryHex })
+    );
+    wisp.position.set(Math.cos(a) * rad, Math.sin(a * 2) * 0.26, Math.sin(a) * rad);
+    orbitGroup.add(wisp);
+  }
+  root.add(orbitGroup);
+
+  return { root, core, outerRing, innerRing, orbitGroup, beam };
+}

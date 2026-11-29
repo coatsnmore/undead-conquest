@@ -2,12 +2,7 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-- add boss soul items you have to pick up to end the round. they do not despawn until the player picks them up. they should be thematic to the boss. fire explosion for the fire lord, ice explosion for the ice lord, etc. other necromancers souls should look like theyre automatically absorbed during pickup to sugges their have 
-extra magic in them
-- dont automatically leave current town when rounds end. wait until the player picks up the boss soul.
-- add zoom in death scenes for all the bosses. it should be brief and quick. add a similar death scene for the player, but make it slow mow and last 2-3 seconds. then the player should be fade away into particles and let the scene last as the background during the game over menu.
-- add unique art for each unique town in the game. make it similar in style to the background map. make it thematic look like what the title suggests. these small scenes should include the entities that live there.. people, dogs, buildings, etc.
-- 
+- instead of soul siphon just happening it should be that all the people dropped souls and the player has to pick them up. add a new soul meter. the horde needs a soul resource to be managed. it is currently too strong. it should balanced with a cost to the player beyond corpses. add an animation for horde minions dying and their souls fading away
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
 - Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
@@ -31,6 +26,18 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- make rival necromancvers more powerful. give them larger hordes tier two spells.
+- bone shield should show skulls floating around the player.
+- the player animation for arrival teleportation should be the horde coming from the ground in an erupting light and dirt and the horde crawling out of the ground. it should last 2 seconds.
+- town rounds shouldnt end until all the currently spawned enemes are dead.
+- decision points in the game e.g. recruit or harvesting a dragon should be a dialogue scene between the boss and the player. it should zoom in on the scene to fit both the player and boss. it should last about 5-10 seconds. it should have new heroic music that is thematic to that town.
+- give the bosses more moves
+- omniking should have multiple stages. by the end, there should be elemental damage happening everywhere. fire, ice, lightning, arcane.
+- add a rival necro event to the omniking event. it should be in a random stage. the rival should get stronger with each stage.
+- add boss soul items you have to pick up to end the round. they do not despawn until the player picks them up. they should be thematic to the boss. fire explosion for the fire lord, ice explosion for the ice lord, etc. other necromancers souls should look like theyre automatically absorbed during pickup to sugges their have extra magic in them
+- dont automatically leave current town when rounds end. wait until the player picks up the boss soul.
+- add zoom in death scenes for all the bosses. it should be brief and quick. add a similar death scene for the player, but make it slow mow and last 2-3 seconds. then the player should be fade away into particles and let the scene last as the background during the game over menu.
+- add unique art for each unique town in the game. make it similar in style to the background map. make it thematic look like what the title suggests. these small scenes should include the entities that live there.. people, dogs, buildings, etc.
 - add item art for all rewards that are thematic to the item. grimoire should look like a book, the dagger a dagger, arcane as a crystal, apprentice, dragon, should show that person, place, or thing.
 - bone shield last until its broken from damage, not from a timer.
 - move scroll wheel zoom control to ctrl+middle mouse button

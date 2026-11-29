@@ -26,6 +26,12 @@ import {
   getMapParchmentPalette,
 } from '../src/campaign/mapLayout';
 import {
+  ALL_UNIQUE_TOWN_ART_IDS,
+  buildUniqueTownSceneSvg,
+  getTownArtMetadata,
+  resolveUniqueTownArtId,
+} from '../src/campaign/townArt';
+import {
   CAMERA_ZOOM_CONFIG,
   clampCameraZoomFrustum,
   computePinchZoomFrustum,
@@ -79,7 +85,9 @@ import {
   BOSS_MUSIC_TRACKS,
   clampVolume,
   DEFAULT_AUDIO_SETTINGS,
+  getHeroicTownStep,
   getKingMelodyStep,
+  HEROIC_TOWN_MELODIES,
   HORDE_SFX_PROFILE,
   isKingMusicTheme,
   KING_MUSIC_SECTIONS,
@@ -91,6 +99,33 @@ import {
   DeathReplayRecorder,
   describeAttackerLabel,
 } from '../src/sim/deathReplay';
+import {
+  BOSS_MOVE_KITS,
+  computeOmnikingRivalScaling,
+  OMNIKING_ELEMENT_VISUALS,
+  OMNIKING_STAGES,
+  pickOmnikingRivalStage,
+  resolveOmnikingStage,
+} from '../src/sim/bossPhases';
+import {
+  canEndTownRound,
+  canUnsealBossSoul,
+  resolveBossSoulSpec,
+  stepBossSoulPickup,
+} from '../src/sim/bossSouls';
+import {
+  buildDecisionDialogueScript,
+  computeTwoShotCameraFrame,
+  DECISION_DIALOGUE_DURATION_SEC,
+  getActiveDecisionBeat,
+  resolveDecisionDialogueKind,
+} from '../src/sim/decisionDialogue';
+import {
+  BOSS_DEATH_SCENE_CONFIG,
+  evaluateBossDeathScene,
+  evaluatePlayerDeathScene,
+  PLAYER_DEATH_SCENE_CONFIG,
+} from '../src/sim/deathScenes';
 import { HAZARD_TUNING } from '../src/sim/hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
@@ -104,6 +139,7 @@ import {
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeFlyDashArc,
+  computeGroundEmergeArrival,
   computeOffscreenSpawnRadius,
   computeTownTeleportPhase,
   computeUnitScaling,
@@ -134,6 +170,7 @@ import {
   isUprisingEligibleLieutenant,
   pickRivalNecroSpell,
   pickSpecialEventForNode,
+  RIVAL_NECRO_TUNING,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
   SQUIRREL_KING_BOSS_NAMES,
@@ -1683,6 +1720,270 @@ describe('Mountain Town & Special Events Invariants', () => {
       assert.ok(
         !/duration|\+\d+(\.\d+)?s\s*shield/i.test(`${si.title} ${si.description}`),
         `Shield upgrade "${si.id}" must grant Shield HP instead of duration timers`
+      );
+    }
+
+    // 27. Boss Soul Pickups: thematic explosions, Rival Necromancer auto-absorption & never despawning
+    const fireKingSoul = resolveBossSoulSpec('king_fire', 'fire', 'King Ignar');
+    const iceKingSoul = resolveBossSoulSpec('king_ice', 'ice', 'King Boreas');
+    const stormKingSoul = resolveBossSoulSpec('king_lightning', 'lightning', 'King Voltus');
+    const omniSoul = resolveBossSoulSpec('omniking', 'omni', 'Aurelius');
+    const rivalNecroSoul = resolveBossSoulSpec('rival_necromancer', 'fire', 'Malakor');
+    assert.equal(fireKingSoul.explosionKind, 'fire');
+    assert.equal(iceKingSoul.explosionKind, 'ice');
+    assert.equal(stormKingSoul.explosionKind, 'lightning');
+    assert.equal(omniSoul.explosionKind, 'omni');
+    assert.equal(rivalNecroSoul.explosionKind, 'necro_absorb');
+    assert.equal(rivalNecroSoul.autoAbsorbStream, true, 'Rival Necromancer soul must automatically stream into the player');
+    assert.ok(
+      rivalNecroSoul.magnetRadius > fireKingSoul.magnetRadius,
+      'Rival Necromancer soul must have wider magnetic auto-absorption pull'
+    );
+    assert.equal(fireKingSoul.neverDespawns, true);
+
+    // Waiting 600s far from the soul must NEVER despawn or auto-collect it
+    let waitingSoul = { x: 10, z: 0, collected: false };
+    for (let s = 0; s < 600; s++) {
+      const st = stepBossSoulPickup(waitingSoul, 0, 0, fireKingSoul, 1.0);
+      assert.equal(st.collected, false, 'Boss soul must never auto-collect or despawn while player is away');
+      waitingSoul = { x: st.x, z: st.z, collected: st.collected };
+    }
+    // Walking close to the Rival Necromancer soul triggers streaming auto-absorption and collects it
+    let necroSoulPos = { x: 4.5, z: 0, collected: false };
+    let sawAutoStream = false;
+    for (let i = 0; i < 40 && !necroSoulPos.collected; i++) {
+      const st = stepBossSoulPickup(necroSoulPos, 0, 0, rivalNecroSoul, 0.05);
+      if (st.streamingAutoAbsorb && st.pulling) sawAutoStream = true;
+      necroSoulPos = { x: st.x, z: st.z, collected: st.collected };
+    }
+    assert.equal(sawAutoStream, true, 'Approaching Rival Necromancer soul must trigger visual auto-absorption stream');
+    assert.equal(necroSoulPos.collected, true, 'Player must collect the Boss Soul once close enough');
+
+    // 28. Brief Boss Zoom-In Death Scene & 2-3s Slow-Mo Player Death Scene (fading into particles)
+    assert.ok(
+      BOSS_DEATH_SCENE_CONFIG.durationSec >= 0.8 && BOSS_DEATH_SCENE_CONFIG.durationSec <= 1.4,
+      'Boss death zoom-in scene must be brief and quick (~1s)'
+    );
+    const bossStart = evaluateBossDeathScene(0);
+    const bossMid = evaluateBossDeathScene(BOSS_DEATH_SCENE_CONFIG.durationSec * 0.75);
+    const bossEnd = evaluateBossDeathScene(BOSS_DEATH_SCENE_CONFIG.durationSec);
+    assert.equal(bossStart.shouldBurst, false);
+    assert.equal(bossMid.shouldBurst, true);
+    assert.equal(bossEnd.done, true);
+
+    assert.ok(
+      PLAYER_DEATH_SCENE_CONFIG.durationSec >= 2.0 && PLAYER_DEATH_SCENE_CONFIG.durationSec <= 3.0,
+      'Player death scene must last 2-3 seconds'
+    );
+    assert.ok(PLAYER_DEATH_SCENE_CONFIG.timeScale <= 0.35, 'Player death scene must run in slow motion');
+    const pStart = evaluatePlayerDeathScene(0);
+    const pMid = evaluatePlayerDeathScene(PLAYER_DEATH_SCENE_CONFIG.durationSec * 0.65);
+    const pEnd = evaluatePlayerDeathScene(PLAYER_DEATH_SCENE_CONFIG.durationSec);
+    assert.equal(pStart.bodyOpacity, 1);
+    assert.equal(pStart.fadeActive, false);
+    assert.equal(pMid.fadeActive, true);
+    assert.ok(pMid.bodyOpacity < 0.85 && pMid.bodyOpacity > 0.05, 'Player must smoothly fade away mid-scene');
+    assert.equal(pEnd.done, true);
+    assert.equal(pEnd.bodyOpacity, 0, 'Player must be fully faded into particles by the end of the death scene');
+
+    // 29. Unique parchment-map-style town illustrations for every unique town (with buildings, people & dogs)
+    assert.ok(ALL_UNIQUE_TOWN_ART_IDS.length >= 35, 'Must define unique parchment scenes for all unique towns & lairs');
+    const uniqueTownSamples: Array<Pick<CampaignNode, 'name' | 'type' | 'townTheme' | 'dragonElement'>> = [
+      { name: 'Millbrook Hamlet', type: 'graveyard', townTheme: 'neutral' },
+      { name: 'Oakhaven Village', type: 'graveyard', townTheme: 'neutral' },
+      { name: 'Stonebridge Crossing', type: 'treasury', townTheme: 'neutral' },
+      { name: 'Wheatfield Parish', type: 'graveyard', townTheme: 'neutral' },
+      { name: 'Ironpeak Hold', type: 'foundry', townTheme: 'mountain' },
+      { name: 'Cragwatch Village', type: 'graveyard', townTheme: 'mountain' },
+      { name: 'Highstone Ridge', type: 'treasury', townTheme: 'mountain' },
+      { name: 'Granite Hollow', type: 'foundry', townTheme: 'mountain' },
+      { name: 'Blackwood Clearing', type: 'graveyard', townTheme: 'forest' },
+      { name: 'Thornhollow Grove', type: 'shrine', townTheme: 'forest' },
+      { name: 'Elderpine Woods', type: 'graveyard', townTheme: 'forest' },
+      { name: 'Briarwatch Timber', type: 'foundry', townTheme: 'forest' },
+      { name: 'Hexspire Temple', type: 'shrine', townTheme: 'temple' },
+      { name: 'Sanctum of Glyphs', type: 'shrine', townTheme: 'temple' },
+      { name: 'Obsidian Altar', type: 'shrine', townTheme: 'temple' },
+      { name: 'Moonwell Temple', type: 'shrine', townTheme: 'temple' },
+      { name: 'Ashenforge Town', type: 'foundry', townTheme: 'fire' },
+      { name: 'Emberhearth', type: 'graveyard', townTheme: 'fire' },
+      { name: 'Scorchwall Keep', type: 'foundry', townTheme: 'fire' },
+      { name: 'Cinder Market', type: 'treasury', townTheme: 'fire' },
+      { name: 'Frostgate Town', type: 'graveyard', townTheme: 'ice' },
+      { name: 'Rimebrook', type: 'graveyard', townTheme: 'ice' },
+      { name: 'Glacier Garrison', type: 'foundry', townTheme: 'ice' },
+      { name: 'Snowdrift Bastion', type: 'treasury', townTheme: 'ice' },
+      { name: 'Stormwatch Hold', type: 'foundry', townTheme: 'lightning' },
+      { name: 'Thunder Crag', type: 'graveyard', townTheme: 'lightning' },
+      { name: 'Spirebolt Mint', type: 'treasury', townTheme: 'lightning' },
+      { name: 'Tempest Bastion', type: 'foundry', townTheme: 'lightning' },
+      { name: 'Cinder Crater', type: 'dragon_lair', townTheme: 'fire', dragonElement: 'fire' },
+      { name: 'Glacier Hollow', type: 'dragon_lair', townTheme: 'ice', dragonElement: 'ice' },
+      { name: 'Stormspire Summit', type: 'dragon_lair', townTheme: 'lightning', dragonElement: 'lightning' },
+      { name: 'The Eternal Throne', type: 'castle', townTheme: 'omni' },
+      { name: 'Ashen Barony Keep', type: 'castle', townTheme: 'fire' },
+    ];
+    const resolvedArtIds = new Set<string>();
+    for (const sample of uniqueTownSamples) {
+      const artId = resolveUniqueTownArtId(sample);
+      resolvedArtIds.add(artId);
+      const meta = getTownArtMetadata(artId);
+      assert.ok(meta.buildings.length >= 1, `Town "${sample.name}" art must specify buildings/landmarks`);
+      assert.ok(meta.entities.length >= 2, `Town "${sample.name}" art must include living inhabitants`);
+      const svg = buildUniqueTownSceneSvg(sample, { variant: 'card' });
+      assert.ok(svg.includes('<svg') && svg.includes(`data-town-art="${artId}"`));
+      assert.ok(svg.includes('town-entity-person'), `Town "${sample.name}" scene must depict people`);
+      assert.ok(svg.includes('town-entity-dog'), `Town "${sample.name}" scene must depict dogs`);
+    }
+    assert.equal(
+      resolvedArtIds.size,
+      uniqueTownSamples.length,
+      'Every distinct town name must resolve to its own unique parchment scene'
+    );
+
+    // 30. Expanded Boss Move Kits, 4-Stage Omniking Elemental Chaos & Random-Stage Scaling Rival Necromancer
+    const expectedMinMoves: Array<[UnitKind, number]> = [
+      ['champion', 4],
+      ['king', 4],
+      ['king_fire', 5],
+      ['king_ice', 5],
+      ['king_lightning', 5],
+      ['dragon_fire', 5],
+      ['dragon_ice', 5],
+      ['dragon_lightning', 5],
+      ['arcane_archmage', 4],
+      ['squirrel_king', 4],
+      ['rival_necromancer', 4],
+      ['omniking', 6],
+    ];
+    for (const [kind, minMoves] of expectedMinMoves) {
+      const kit = BOSS_MOVE_KITS[kind];
+      assert.ok(kit, `Boss "${kind}" must have an expanded move kit`);
+      assert.ok(kit.moveCount >= minMoves, `Boss "${kind}" must have at least ${minMoves} moves`);
+      assert.equal(kit.moveNames.length, kit.moveCount);
+    }
+
+    // Omniking 4 escalating stages culminating in Fire + Ice + Lightning + Arcane everywhere!
+    assert.equal(OMNIKING_STAGES.length, 4);
+    const st1 = resolveOmnikingStage(0.95);
+    const st2 = resolveOmnikingStage(0.68);
+    const st3 = resolveOmnikingStage(0.42);
+    const st4 = resolveOmnikingStage(0.15);
+    assert.equal(st1.stage, 1);
+    assert.equal(st2.stage, 2);
+    assert.equal(st3.stage, 3);
+    assert.equal(st4.stage, 4);
+    assert.ok(
+      st4.ambientStormIntervalSec < st3.ambientStormIntervalSec &&
+        st3.ambientStormIntervalSec < st2.ambientStormIntervalSec &&
+        st2.ambientStormIntervalSec < st1.ambientStormIntervalSec,
+      'Omniking ambient elemental storms must accelerate with every stage'
+    );
+    assert.ok(
+      st4.ambientStormBurstCount >= 5 && st4.specialCooldownMult < st1.specialCooldownMult,
+      'Final Omniking stage must unleash intense elemental chaos everywhere'
+    );
+    for (const el of ['fire', 'ice', 'lightning', 'arcane'] as const) {
+      assert.ok(
+        st4.activeElements.includes(el),
+        `Final Omniking stage must include "${el}" elemental damage everywhere`
+      );
+      assert.ok(OMNIKING_ELEMENT_VISUALS[el].label.length > 0);
+    }
+
+    // Random-stage Rival Necromancer ambush in the Omniking fight scales strictly stronger with each stage
+    const sampledStages = new Set<number>([
+      pickOmnikingRivalStage(() => 0.05),
+      pickOmnikingRivalStage(() => 0.3),
+      pickOmnikingRivalStage(() => 0.6),
+      pickOmnikingRivalStage(() => 0.9),
+    ]);
+    assert.deepEqual([...sampledStages].sort(), [1, 2, 3, 4], 'Omniking Rival event must be able to trigger in any stage 1..4');
+    const r1 = computeOmnikingRivalScaling(1);
+    const r2 = computeOmnikingRivalScaling(2);
+    const r3 = computeOmnikingRivalScaling(3);
+    const r4 = computeOmnikingRivalScaling(4);
+    assert.ok(r1.hpMult < r2.hpMult && r2.hpMult < r3.hpMult && r3.hpMult < r4.hpMult, 'Omniking Rival HP must grow every stage');
+    assert.ok(r1.damageMult < r2.damageMult && r2.damageMult < r3.damageMult && r3.damageMult < r4.damageMult, 'Omniking Rival damage must grow every stage');
+    assert.ok(r1.minionCount < r2.minionCount && r2.minionCount < r3.minionCount && r3.minionCount < r4.minionCount, 'Omniking Rival horde count must grow every stage');
+    assert.ok(r4.maxSpellTier === 3 && r4.scaleMult > r1.scaleMult);
+
+    // 31. 2.0-second Erupting-Ground Horde Arrival Animation invariants
+    assert.equal(TOWN_TELEPORT_ARRIVE_SEC, 2.0, 'Town arrival ground-emergence animation must last exactly 2.0s');
+    const emergeStart = computeGroundEmergeArrival(0);
+    const emergeMid = computeGroundEmergeArrival(0.45);
+    const emergeEnd = computeGroundEmergeArrival(1.0);
+    assert.ok(emergeStart.emergeY <= -1.5, 'Horde must begin buried underground before erupting');
+    assert.ok(emergeStart.crawlPitch > 0.4 && emergeStart.eruptionIntensity > 0.9);
+    assert.ok(emergeMid.emergeY > emergeStart.emergeY && emergeMid.emergeY < 0);
+    assert.equal(emergeEnd.emergeY, 0, 'Horde must finish standing cleanly at ground level');
+    assert.ok(Math.abs(emergeEnd.crawlPitch) < 0.01);
+
+    // 32. Town round-end gate: all currently spawned enemies must be dead before Boss Soul unseals & round ends
+    assert.equal(canUnsealBossSoul(5), false);
+    assert.equal(canUnsealBossSoul(1), false);
+    assert.equal(canUnsealBossSoul(0), true);
+    assert.equal(canEndTownRound(3, true), false, 'Round must NOT end while spawned enemies remain alive');
+    assert.equal(canEndTownRound(0, false), false, 'Round must NOT end until Boss Soul is picked up');
+    assert.equal(canEndTownRound(0, true), true, 'Round ends once all spawned enemies are dead AND Boss Soul is claimed');
+
+    // 33. Boss-Player Decision Dialogue scenes (5-10s two-shot framing) & Heroic Town-Themed Music
+    assert.ok(
+      DECISION_DIALOGUE_DURATION_SEC >= 5.0 && DECISION_DIALOGUE_DURATION_SEC <= 10.0,
+      'Decision dialogue cutscene must last 5-10 seconds'
+    );
+    assert.equal(resolveDecisionDialogueKind({ type: 'dragon_lair' }), 'dragon_decision');
+    assert.equal(resolveDecisionDialogueKind({ type: 'castle', kingElement: 'fire' }), 'king_decision');
+    assert.equal(resolveDecisionDialogueKind({ type: 'castle', kingElement: 'omni' }), 'omniking_decision');
+    assert.equal(resolveDecisionDialogueKind({ type: 'shrine', specialEvent: 'arcane_uprising' }), 'archmage_decision');
+    assert.equal(resolveDecisionDialogueKind({ type: 'graveyard', specialEvent: 'rival_necromancer' }), 'rival_decision');
+
+    const dragonScript = buildDecisionDialogueScript({
+      kind: 'dragon_decision',
+      bossName: 'Ignis, the Cinder Wyrm',
+      bossKind: 'dragon_fire',
+      townTheme: 'fire',
+      dragonElement: 'fire',
+    });
+    const beat1 = getActiveDecisionBeat(dragonScript, 1.0);
+    const beat2 = getActiveDecisionBeat(dragonScript, dragonScript.beatSplitSec + 0.5);
+    assert.equal(beat1.speakerSide, 'boss', 'Boss must speak first in decision dialogue');
+    assert.equal(beat2.speakerSide, 'player', 'Player Necromancer must reply in beat 2');
+    assert.ok(beat1.quote.length > 20 && beat2.quote.length > 20);
+
+    // Two-shot camera frames midpoint between player & boss with zoomed-in frustum
+    const twoShot = computeTwoShotCameraFrame({ x: 0, z: 0 }, { x: 4.4, z: -1.4 });
+    assert.ok(Math.abs(twoShot.camX - 2.2) < 0.05 && Math.abs(twoShot.camZ - -0.7) < 0.05);
+    assert.ok(twoShot.zoomFrustum >= 11.4 && twoShot.zoomFrustum <= 16.8);
+
+    // Heroic town-themed music covers every town theme with non-empty melodies
+    const heroicThemes = ['fire', 'ice', 'lightning', 'forest', 'mountain', 'temple', 'neutral', 'omni', 'default'] as const;
+    for (const ht of heroicThemes) {
+      const spec = HEROIC_TOWN_MELODIES[ht];
+      assert.ok(spec && spec.melody.length === 16, `Heroic theme "${ht}" must define a 16-step melody`);
+      const step0 = getHeroicTownStep(ht, 0);
+      assert.ok(step0.note !== null && step0.note > 200, `Heroic theme "${ht}" must start on a triumphant downbeat note`);
+    }
+
+    // 34. Empowered Rival Necromancers: stronger stats, larger undead hordes & consistent Tier II spells
+    assert.ok(
+      UNIT_STATS.rival_necromancer.maxHp >= 1900 && UNIT_STATS.rival_necromancer.damage >= 55,
+      'Rival Necromancer must have substantially stronger HP & damage'
+    );
+    assert.ok(
+      RIVAL_NECRO_TUNING.bossInitialHorde >= 14 && RIVAL_NECRO_TUNING.bossMaxMinions >= 16,
+      'Rival Necromancer bosses must command large undead hordes'
+    );
+    assert.ok(
+      RIVAL_NECRO_TUNING.acolyteInitialHorde >= 8 && RIVAL_NECRO_TUNING.acolyteMaxMinions >= 10,
+      'Rival Necromancer wave acolytes must also command larger undead hordes'
+    );
+    assert.equal(RIVAL_NECRO_TUNING.defaultSpellTier, 2);
+    for (let i = 0; i < 8; i++) {
+      assert.equal(
+        pickRivalNecroSpell(i, 2).tier,
+        2,
+        'Empowered Rival Necromancers with maxTier=2 must consistently cast Tier II spells'
       );
     }
   });

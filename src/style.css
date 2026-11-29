@@ -1765,6 +1765,31 @@ body.pseudo-fullscreen #app {
 }
 
 /* Title Screen Hellfire Background */
+.overlay-backdrop.defeat-live-backdrop {
+  background: radial-gradient(
+    circle at center,
+    rgba(8, 10, 14, 0.22) 0%,
+    rgba(8, 6, 12, 0.56) 62%,
+    rgba(5, 4, 8, 0.78) 100%
+  );
+  animation: fadeDefeatMenuIn 0.75s ease-out both;
+}
+
+.defeat-card-live {
+  background: linear-gradient(180deg, rgba(18, 14, 24, 0.8) 0%, rgba(11, 9, 16, 0.84) 100%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+@keyframes fadeDefeatMenuIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .overlay-backdrop.title-fire {
   background:
     radial-gradient(ellipse 85% 48% at 50% 105%, rgba(235, 84, 24, 0.52) 0%, rgba(155, 32, 14, 0.32) 38%, rgba(9, 6, 10, 0.86) 78%),
@@ -2401,6 +2426,46 @@ body.pseudo-fullscreen #app {
 .map-node-btn.parchment-node {
   z-index: 3;
   box-shadow: 0 7px 18px rgba(24, 14, 8, 0.62);
+  padding: 6px 7px 7px;
+}
+
+.node-town-vignette {
+  position: relative;
+  width: 100%;
+  height: 46px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid rgba(110, 82, 46, 0.7);
+  margin-bottom: 4px;
+  box-shadow: inset 0 0 8px rgba(42, 26, 12, 0.35);
+}
+
+.town-vignette-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.node-corner-glyph {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(18, 13, 18, 0.72);
+  border: 1px solid rgba(212, 166, 68, 0.45);
+}
+
+.reward-town-banner {
+  width: min(290px, 76%);
+  height: 92px;
+  margin: 6px auto 10px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1.5px solid rgba(197, 159, 86, 0.72);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), inset 0 0 12px rgba(48, 30, 14, 0.3);
 }
 
 .map-node-btn.parchment-node.locked {

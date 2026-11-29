@@ -292,26 +292,66 @@ export class ArenaScene {
     this.reticleGroup.add(this.reticleAoeRing);
     this.scene.add(this.reticleGroup);
 
-    // Bone Shield orbiting shards group
+    // Bone Shield orbiting floating 3D skulls group
     this.shieldGroup = new THREE.Group();
     this.shieldGroup.visible = false;
-    const boneGeo = new THREE.BoxGeometry(0.16, 0.56, 0.12);
-    const boneMat = new THREE.MeshStandardMaterial({
+    const skullBoneMat = new THREE.MeshStandardMaterial({
       color: PALETTE.bone,
       emissive: 0x3b6e58,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.85,
       flatShading: true,
     });
+    const skullEyeMat = new THREE.MeshBasicMaterial({ color: 0x7be8c4 });
+    const skullCavityMat = new THREE.MeshBasicMaterial({ color: 0x11181c });
+    const craniumGeo = new THREE.BoxGeometry(0.28, 0.24, 0.26);
+    const jawGeo = new THREE.BoxGeometry(0.18, 0.1, 0.16);
+    const eyeGeo = new THREE.BoxGeometry(0.06, 0.055, 0.04);
+    const noseGeo = new THREE.BoxGeometry(0.04, 0.045, 0.04);
+    const wispGeo = new THREE.OctahedronGeometry(0.06, 0);
+    const wispMat = new THREE.MeshBasicMaterial({
+      color: 0x7be8c4,
+      transparent: true,
+      opacity: 0.72,
+    });
+
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const shard = new THREE.Mesh(boneGeo, boneMat);
-      shard.position.set(Math.cos(a) * 1.15, 0.95, Math.sin(a) * 1.15);
-      shard.rotation.y = -a;
-      shard.rotation.z = 0.25;
-      this.shieldGroup.add(shard);
+      const skull = new THREE.Group();
+      skull.userData.isBoneShieldSkull = true;
+      skull.userData.skullIndex = i;
+
+      const cranium = new THREE.Mesh(craniumGeo, skullBoneMat);
+      cranium.position.y = 0.06;
+      skull.add(cranium);
+
+      const jaw = new THREE.Mesh(jawGeo, skullBoneMat);
+      jaw.position.set(0, -0.09, 0.03);
+      skull.add(jaw);
+
+      // Glowing spectral eye sockets facing outward
+      const eyeL = new THREE.Mesh(eyeGeo, skullEyeMat);
+      eyeL.position.set(-0.065, 0.05, 0.125);
+      skull.add(eyeL);
+      const eyeR = new THREE.Mesh(eyeGeo, skullEyeMat);
+      eyeR.position.set(0.065, 0.05, 0.125);
+      skull.add(eyeR);
+
+      const nose = new THREE.Mesh(noseGeo, skullCavityMat);
+      nose.position.set(0, -0.015, 0.125);
+      skull.add(nose);
+
+      // Trailing soul wisp behind each floating skull
+      const wisp = new THREE.Mesh(wispGeo, wispMat);
+      wisp.position.set(0, 0.02, -0.17);
+      skull.add(wisp);
+
+      skull.position.set(Math.cos(a) * 1.24, 1.05, Math.sin(a) * 1.24);
+      // Orient skull face outward from the Necromancer
+      skull.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
+      this.shieldGroup.add(skull);
     }
     const shieldDome = new THREE.Mesh(
-      new THREE.RingGeometry(0.95, 1.15, 24),
+      new THREE.RingGeometry(0.95, 1.18, 28),
       new THREE.MeshBasicMaterial({
         color: 0x7be8c4,
         transparent: true,

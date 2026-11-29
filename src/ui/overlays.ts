@@ -17,6 +17,7 @@ import {
   computeRegionMapLayout,
   getMapParchmentPalette,
 } from '../campaign/mapLayout';
+import { buildUniqueTownSceneSvg } from '../campaign/townArt';
 import type { MenuGamepadEvent } from '../core/input';
 import {
   isFullscreenActive,
@@ -1577,14 +1578,18 @@ export class OverlayManager {
       const eventBadgeHtml = evMeta
         ? `<div class="node-event-badge" style="color:${evMeta.accentColor};border-color:${evMeta.accentColor}">${evMeta.shortBadge}</div>`
         : '';
+      const townArtSvg = buildUniqueTownSceneSvg(node, { variant: 'card' });
+      const nodeCornerGlyph = dragonMeta
+        ? `${dragonMeta.icon}🐉`
+        : castleKingMeta
+          ? `${castleKingMeta.icon}👑`
+          : `${themeMeta.icon}`;
       btn.innerHTML = `
         ${eventBadgeHtml}
-        <div class="node-icon">${dragonMeta
-          ? `${dragonMeta.icon}🐉`
-          : castleKingMeta
-            ? `${castleKingMeta.icon}👑`
-            : `${themeMeta.icon}`
-        }</div>
+        <div class="node-town-vignette">
+          ${townArtSvg}
+          <span class="node-corner-glyph" aria-hidden="true">${nodeCornerGlyph}</span>
+        </div>
         <div class="node-name">${node.name}</div>
         <div class="node-type" style="color:${isAvailable ? themeMeta.color : ''}">${dragonMeta
           ? dragonMeta.label
@@ -2146,6 +2151,7 @@ export class OverlayManager {
     const eventBannerHtml = evMeta
       ? `<div class="reward-event-banner" style="color:${evMeta.accentColor};border-color:${evMeta.accentColor}">${evMeta.shortBadge} · ${evMeta.label}</div>`
       : '';
+    const townBannerArtHtml = `<div class="reward-town-banner">${buildUniqueTownSceneSvg(node, { variant: 'banner' })}</div>`;
     const hotkeyHint =
       options.length >= 3
         ? 'Click a card or press 1 / 2 / 3 to claim.'
@@ -2158,6 +2164,7 @@ export class OverlayManager {
         <div class="gothic-panel reward-modal">
           <div class="title-eyebrow" style="${isDragonChoice ? 'color:#ffd166' : evMeta ? `color:${evMeta.accentColor}` : ''}">${eyebrow}</div>
           ${eventBannerHtml}
+          ${townBannerArtHtml}
           <h2 class="map-title" style="margin-bottom:6px">${headline}</h2>
           <p style="margin:0;font-size:13px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;">
             ${sub}
@@ -2291,8 +2298,8 @@ export class OverlayManager {
     const hasReplayFrames = Boolean(deathReplay && deathReplay.frames.length > 0);
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel defeat-card defeat-card-wide">
+      <div class="overlay-backdrop defeat-live-backdrop">
+        <div class="gothic-panel defeat-card defeat-card-wide defeat-card-live">
           <div class="title-eyebrow" style="color:#c93338">Conquest Ended · Run Score ${formatNumber(runScore)}</div>
           <h1 class="title-main" style="font-size:34px">Banished to Dust</h1>
           <p class="title-sub" style="margin:6px auto 12px">${narrative ? narrative.headline : reason}</p>

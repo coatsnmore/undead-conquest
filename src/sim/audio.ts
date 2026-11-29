@@ -12,7 +12,7 @@ import type { TownTheme } from '../types';
  *   * Magic Temple: Ethereal shimmering choir pads & harmonic overtones
  *   * Lightning / Omni: Storm pulse synth + layered multi-instrument climax
  */
-export type MusicMood = 'title' | 'battle' | 'miniboss' | 'boss';
+export type MusicMood = 'title' | 'battle' | 'miniboss' | 'boss' | 'heroic';
 
 /**
  * Audio mix profile for non-player horde/minion/mage spells:
@@ -385,6 +385,100 @@ export function isKingMusicTheme(theme: TownTheme | 'default'): theme is KingThe
   return theme === 'fire' || theme === 'ice' || theme === 'lightning' || theme === 'omni';
 }
 
+export interface HeroicTownThemeSpec {
+  theme: TownTheme | 'default';
+  title: string;
+  leadInstrument: 'trumpet' | 'celesta' | 'horn' | 'choir' | 'synth' | 'guitar';
+  bassRoots: readonly [number, number, number, number];
+  /** 16-step uplifting heroic fanfare melody (Hz, or null for breath/rest) */
+  melody: readonly (number | null)[];
+}
+
+/**
+ * Heroic town-themed triumph music played during Boss-Player Decision Dialogue scenes
+ * (e.g. Recruit vs. Harvest Dragon, King Crown Boon, Special Event Parley).
+ */
+export const HEROIC_TOWN_MELODIES: Readonly<Record<TownTheme | 'default', HeroicTownThemeSpec>> = {
+  fire: {
+    theme: 'fire',
+    title: 'Pyre of Triumph',
+    leadInstrument: 'guitar',
+    bassRoots: [73.42, 87.31, 98.0, 110.0],
+    melody: [293.66, 369.99, 440.0, 587.33, null, 523.25, 440.0, 392.0, 440.0, 523.25, 587.33, 659.25, 587.33, 440.0, 523.25, 587.33],
+  },
+  ice: {
+    theme: 'ice',
+    title: 'Aurora Crown Anthem',
+    leadInstrument: 'celesta',
+    bassRoots: [65.41, 73.42, 87.31, 98.0],
+    melody: [523.25, 659.25, 783.99, 1046.5, null, 880.0, 783.99, 659.25, 587.33, 659.25, 783.99, 880.0, 783.99, 659.25, 783.99, 1046.5],
+  },
+  lightning: {
+    theme: 'lightning',
+    title: 'Skybreaker Fanfare',
+    leadInstrument: 'synth',
+    bassRoots: [82.41, 98.0, 110.0, 123.47],
+    melody: [329.63, 415.3, 493.88, 659.25, 587.33, 493.88, 440.0, 493.88, 554.37, 659.25, 739.99, 830.61, 659.25, 554.37, 659.25, 830.61],
+  },
+  forest: {
+    theme: 'forest',
+    title: 'Verdant Banner March',
+    leadInstrument: 'horn',
+    bassRoots: [73.42, 82.41, 98.0, 110.0],
+    melody: [293.66, 329.63, 392.0, 440.0, null, 493.88, 440.0, 392.0, 329.63, 392.0, 440.0, 587.33, 523.25, 440.0, 493.88, 587.33],
+  },
+  mountain: {
+    theme: 'mountain',
+    title: 'Highpeak Valor',
+    leadInstrument: 'horn',
+    bassRoots: [65.41, 82.41, 98.0, 73.42],
+    melody: [261.63, 329.63, 392.0, 523.25, null, 493.88, 392.0, 329.63, 349.23, 440.0, 523.25, 587.33, 523.25, 392.0, 440.0, 523.25],
+  },
+  temple: {
+    theme: 'temple',
+    title: 'Sanctum Ascension',
+    leadInstrument: 'choir',
+    bassRoots: [73.42, 87.31, 98.0, 82.41],
+    melody: [440.0, 523.25, 587.33, 659.25, null, 587.33, 523.25, 440.0, 493.88, 587.33, 659.25, 783.99, 659.25, 587.33, 659.25, 880.0],
+  },
+  neutral: {
+    theme: 'neutral',
+    title: 'Conqueror of the Shire',
+    leadInstrument: 'trumpet',
+    bassRoots: [73.42, 98.0, 110.0, 73.42],
+    melody: [293.66, 369.99, 440.0, 587.33, 554.37, 440.0, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99, 587.33, 440.0, 554.37, 587.33],
+  },
+  omni: {
+    theme: 'omni',
+    title: 'Eternal Sovereign Coronation',
+    leadInstrument: 'trumpet',
+    bassRoots: [73.42, 87.31, 110.0, 130.81],
+    melody: [440.0, 554.37, 659.25, 880.0, null, 783.99, 659.25, 587.33, 523.25, 659.25, 783.99, 880.0, 739.99, 659.25, 783.99, 880.0],
+  },
+  default: {
+    theme: 'default',
+    title: 'Banner of Undeath',
+    leadInstrument: 'trumpet',
+    bassRoots: [73.42, 98.0, 110.0, 73.42],
+    melody: [293.66, 369.99, 440.0, 587.33, null, 493.88, 440.0, 369.99, 392.0, 440.0, 493.88, 587.33, 554.37, 440.0, 493.88, 587.33],
+  },
+};
+
+export function getHeroicTownStep(
+  theme: TownTheme | 'default',
+  step: number
+): { spec: HeroicTownThemeSpec; note: number | null; bassRoot: number; stepInBar: number } {
+  const spec = HEROIC_TOWN_MELODIES[theme] ?? HEROIC_TOWN_MELODIES.default;
+  const idx = ((Math.floor(step) % spec.melody.length) + spec.melody.length) % spec.melody.length;
+  const barIdx = Math.floor(idx / 4) % spec.bassRoots.length;
+  return {
+    spec,
+    note: spec.melody[idx],
+    bassRoot: spec.bassRoots[barIdx],
+    stepInBar: idx % 4,
+  };
+}
+
 /**
  * Pure deterministic lookup for the active King boss melody/trumpet-solo note at a given sequencer step.
  */
@@ -675,9 +769,11 @@ class SoundEngine {
           ? 235
           : this.musicMood === 'miniboss'
             ? 285
-            : this.musicMood === 'battle'
-              ? 355
-              : 500;
+            : this.musicMood === 'heroic'
+              ? 335
+              : this.musicMood === 'battle'
+                ? 355
+                : 500;
       this.musicTimer = window.setTimeout(tick, intervalMs);
     };
     tick();
@@ -691,6 +787,54 @@ class SoundEngine {
     const sub = step % 6;
     const mood = this.musicMood;
     const theme = this.musicTheme;
+
+    // 0. Heroic Town-Themed Parley / Decision Anthem (soaring major-key fanfare tailored to each town!)
+    if (mood === 'heroic') {
+      const h = getHeroicTownStep(theme, step);
+      // Warm heroic brass/string pedal on bar downbeat
+      if (h.stepInBar === 0) {
+        this.playMountainHorn(ctx, dest, h.bassRoot * 2, 1.32, 0.12);
+        this.playEtherealPad(ctx, dest, h.bassRoot * 4, 1.25, 0.055);
+      }
+      // Noble ceremonial snare/timpani cadence
+      if (h.stepInBar === 0 || h.stepInBar === 2) {
+        const drum = ctx.createOscillator();
+        const dGain = ctx.createGain();
+        drum.type = 'sine';
+        drum.frequency.setValueAtTime(h.stepInBar === 0 ? 115 : 88, now);
+        drum.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+        dGain.gain.setValueAtTime(0.16, now);
+        dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        drum.connect(dGain).connect(dest);
+        drum.start(now);
+        drum.stop(now + 0.2);
+      }
+      if (h.note !== null) {
+        const dur = h.stepInBar === 3 ? 0.62 : 0.34;
+        if (h.spec.leadInstrument === 'celesta') {
+          this.playIceBell(ctx, dest, h.note, 0.13);
+          this.playTrumpetNote(ctx, dest, h.note * 0.5, dur, 0.085);
+        } else if (h.spec.leadInstrument === 'guitar') {
+          this.playTrumpetNote(ctx, dest, h.note, dur, 0.115);
+          if (h.stepInBar === 0 || h.stepInBar === 2) {
+            this.playDistortedGuitarChord(ctx, dest, h.bassRoot * 2, 0.3, 0.085);
+          }
+        } else if (h.spec.leadInstrument === 'choir') {
+          this.playIceBell(ctx, dest, h.note, 0.1);
+          this.playEtherealPad(ctx, dest, h.note, 0.65, 0.08);
+        } else if (h.spec.leadInstrument === 'horn') {
+          this.playMountainHorn(ctx, dest, h.note * 0.5, dur * 1.1, 0.12);
+          this.playTrumpetNote(ctx, dest, h.note, dur * 0.9, 0.09);
+        } else if (h.spec.leadInstrument === 'synth') {
+          this.playPluckArp(ctx, dest, h.note, 0.14, 'sawtooth');
+          this.playTrumpetNote(ctx, dest, h.note * 0.5, dur, 0.1);
+        } else {
+          // Royal heroic solo trumpet fanfare!
+          this.playSoloTrumpetNote(ctx, dest, h.note, dur, 0.135, h.stepInBar === 3);
+        }
+      }
+      return;
+    }
 
     // 1. Foundation bass drone on downbeat (present in all themes, punchier in mini-boss & boss)
     if (sub === 0 || (mood === 'boss' && sub === 3)) {
@@ -1865,6 +2009,103 @@ class SoundEngine {
       osc.start(now + i * 0.11);
       osc.stop(now + i * 0.11 + 0.48);
     });
+  }
+
+  public playBossDeathZoom(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep dramatic bass impact + metallic shatter sweep
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.72);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + 0.75);
+    osc.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
+    osc.start(now);
+    osc.stop(now + 0.8);
+    this.noiseBurst(ctx, 0.32, 720, 0.11);
+  }
+
+  public playBossSoulPickup(
+    theme: 'fire' | 'ice' | 'lightning' | 'omni' | 'necromancer' | 'arcane' | 'squirrel' | 'champion'
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Thematic explosion accent
+    if (theme === 'fire') {
+      this.noiseBurst(ctx, 0.45, 860, 0.14);
+    } else if (theme === 'ice') {
+      this.noiseBurst(ctx, 0.34, 2400, 0.11);
+    } else if (theme === 'lightning') {
+      this.noiseBurst(ctx, 0.28, 3200, 0.13);
+    } else if (theme === 'omni') {
+      this.noiseBurst(ctx, 0.55, 1600, 0.15);
+    }
+
+    // Harmonic soul-claim chord (Rival Necromancer gets eerie rising arcane shimmer)
+    const freqs =
+      theme === 'necromancer'
+        ? [293.66, 349.23, 440, 587.33, 698.46, 880]
+        : theme === 'ice'
+          ? [392, 523.25, 659.25, 783.99]
+          : theme === 'lightning'
+            ? [329.63, 493.88, 659.25, 987.77]
+            : theme === 'omni'
+              ? [220, 329.63, 440, 554.37, 659.25, 880]
+              : [261.63, 329.63, 392, 523.25];
+
+    freqs.forEach((f, idx) => {
+      const t0 = now + idx * (theme === 'necromancer' ? 0.065 : 0.08);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = theme === 'necromancer' || theme === 'arcane' ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+      if (theme === 'necromancer') {
+        osc.frequency.exponentialRampToValueAtTime(f * 1.18, t0 + 0.55);
+      }
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.09, t0 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.65);
+      osc.connect(gain).connect(this.getSfxOutput(ctx));
+      osc.start(t0);
+      osc.stop(t0 + 0.68);
+    });
+  }
+
+  public playPlayerDeathSlowMo(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Slow-motion falling dark minor chord + ghostly wind exhale
+    const chord = [220, 174.61, 130.81, 87.31];
+    chord.forEach((f, idx) => {
+      const t0 = now + idx * 0.14;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === chord.length - 1 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, t0 + 1.9);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(620, t0);
+      filter.frequency.exponentialRampToValueAtTime(140, t0 + 1.9);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.08, t0 + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 2.05);
+      osc.connect(filter).connect(gain).connect(this.getSfxOutput(ctx));
+      osc.start(t0);
+      osc.stop(t0 + 2.1);
+    });
+    this.noiseBurst(ctx, 1.35, 420, 0.09);
   }
 
   private noiseBurst(ctx: AudioContext, duration: number, cutoffHz: number, volume: number): void {

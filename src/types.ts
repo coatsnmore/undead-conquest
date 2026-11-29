@@ -655,15 +655,15 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     scale: 1.78,
   },
   rival_necromancer: {
-    maxHp: 1380,
-    speed: 3.55,
-    radius: 0.78,
-    damage: 40,
-    attackRange: 12.4,
-    attackCooldown: 1.72,
-    armor: 7,
-    threatPriority: 4.9,
-    scale: 1.54,
+    maxHp: 1950,
+    speed: 3.85,
+    radius: 0.82,
+    damage: 56,
+    attackRange: 13.0,
+    attackCooldown: 1.45,
+    armor: 11,
+    threatPriority: 5.2,
+    scale: 1.66,
   },
   champion: {
     maxHp: 1050,
@@ -829,8 +829,10 @@ export interface Unit {
   strafeTimer?: number;
   rivalSummonTimer?: number;
   squirrelSummonTimer?: number;
-  rivalMaxSpellTier?: 1 | 2;
+  rivalMaxSpellTier?: 1 | 2 | 3;
   isRivalMinion?: boolean;
+  isOmnikingRival?: boolean;
+  omnikingRivalStage?: number;
   dropHeight?: number;
   dropVy?: number;
   dead: boolean;

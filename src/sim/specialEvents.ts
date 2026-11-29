@@ -52,7 +52,7 @@ export const SPECIAL_EVENT_META: Record<SpecialEventId, SpecialEventMeta> = {
     icon: '💀',
     accentColor: '#ff4d6d',
     description:
-      'A rival Necromancer contests your dominion with their own undead horde (charging warriors, strafing archers & fireball mages) and casts Tier I–II dark spells!',
+      'A powerful rival Necromancer contests your dominion with a massive crimson undead horde (warriors, archers, mages & brutes) and casts devastating Tier II dark spells!',
     rewardHint: 'Rival Grimoire · Spell Tier & Horde',
     eligibleThemes: ['neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning'],
   },
@@ -96,6 +96,27 @@ export function computeSquirrelEventWaveCount(
   return Math.max(7, 9 + realmBonus + diffBonus);
 }
 
+/**
+ * Tuning constants for empowered Rival Necromancers (both Event Bosses & Wave Acolytes):
+ * Larger crimson undead legions and consistent Tier II spells!
+ */
+export const RIVAL_NECRO_TUNING = {
+  bossInitialHorde: 15,
+  bossMaxMinions: 18,
+  bossSummonBatch: 5,
+  bossSummonCooldownSec: 7.2,
+  bossSpellCooldownSec: 3.5,
+  bossSpellPowerScale: 0.68,
+  acolyteInitialHorde: 8,
+  acolyteMaxMinions: 10,
+  acolyteSummonBatch: 3,
+  acolyteSummonCooldownSec: 9.0,
+  acolyteSpellCooldownSec: 4.2,
+  acolyteSpellPowerScale: 0.54,
+  acolyteHpRatio: 0.78,
+  defaultSpellTier: 2 as const,
+} as const;
+
 export const RIVAL_NECRO_ALLOWED_SPELLS: readonly SpellId[] = [
   'magic_missile',
   'firestorm',
@@ -104,7 +125,7 @@ export const RIVAL_NECRO_ALLOWED_SPELLS: readonly SpellId[] = [
 ];
 
 /**
- * Deterministically picks a spell and Tier (strictly capped at Tier 2 or below)
+ * Deterministically picks a spell and Tier (full Tier II when maxTier >= 2, strictly <= 2)
  * for a Rival Necromancer boss or elite enemy.
  */
 export function pickRivalNecroSpell(
@@ -112,8 +133,7 @@ export function pickRivalNecroSpell(
   maxTier: 1 | 2 = 2
 ): { spellId: SpellId; tier: 1 | 2 } {
   const spellId = RIVAL_NECRO_ALLOWED_SPELLS[Math.abs(cycleIdx) % RIVAL_NECRO_ALLOWED_SPELLS.length];
-  const rawTier = maxTier <= 1 ? 1 : cycleIdx % 3 === 0 ? 1 : 2;
-  const tier: 1 | 2 = rawTier === 2 ? 2 : 1;
+  const tier: 1 | 2 = maxTier >= 2 ? 2 : 1;
   return { spellId, tier };
 }
 

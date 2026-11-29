@@ -1,0 +1,465 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildDragonChoiceRewards,
+  buildKingSlayRewards,
+  buildNodeRewards,
+  buildShopItems,
+  createInitialCampaignState,
+  enterRegion,
+  getAvailableNodeIds,
+  getAvailableRegionIds,
+  recordShopPurchase,
+  rerollShop,
+  SHOP_REROLL_COST,
+} from '../src/campaign/mapGen';
+import {
+  buildUniqueTownSceneSvg,
+  getTownArtMetadata,
+  resolveUniqueTownArtId,
+} from '../src/campaign/townArt';
+import {
+  applyTalentsToCampaignState,
+  createDefaultSaveStore,
+  getActiveSlot,
+  loadSaveStore,
+  saveCampaignSnapshot,
+  saveStore,
+  unlockTalentPoint,
+} from '../src/core/progression';
+import { telemetry } from '../src/core/telemetry';
+import {
+  getShopBoothArchetype,
+  getShopMarketCrowdPlan,
+  resolveShopTownContext,
+} from '../src/scene/shopSceneLayout';
+import {
+  getHeroicTownStep,
+  getKingMelodyStep,
+  HEROIC_TOWN_MELODIES,
+  isKingMusicTheme,
+} from '../src/sim/audio';
+import {
+  BOSS_MOVE_KITS,
+  computeOmnikingRivalScaling,
+  resolveOmnikingStage,
+} from '../src/sim/bossPhases';
+import {
+  canEndTownRound,
+  canUnsealBossSoul,
+  resolveBossSoulSpec,
+  stepBossSoulPickup,
+} from '../src/sim/bossSouls';
+import {
+  buildDeathNarrative,
+  DeathReplayRecorder,
+} from '../src/sim/deathReplay';
+import {
+  evaluateBossDeathScene,
+  evaluatePlayerDeathScene,
+} from '../src/sim/deathScenes';
+import {
+  buildDecisionDialogueScript,
+  computeTwoShotCameraFrame,
+  getActiveDecisionBeat,
+  resolveDecisionDialogueKind,
+} from '../src/sim/decisionDialogue';
+import {
+  BOSS_CROWN_SPECS,
+  computeBoneShieldMaxHp,
+  computeGroundEmergeArrival,
+  computeTownTeleportPhase,
+  TOWN_TELEPORT_ARRIVE_SEC,
+} from '../src/sim/hordeRules';
+import { SpatialHashGrid } from '../src/sim/spatialHash';
+import {
+  SPELL_ORDER,
+  type CampaignNode,
+  type CampaignState,
+  type Difficulty,
+  type UnitKind,
+} from '../src/types';
+import { buildRewardItemArtSvg, resolveRewardArtDescriptor } from '../src/ui/rewardArt';
+
+function resolveNodeBossKind(node: CampaignNode, state: CampaignState): UnitKind {
+  if (node.type === 'castle') {
+    const kEl = node.kingElement ?? state.activeKingElement;
+    return kEl === 'omni'
+      ? 'omniking'
+      : kEl === 'ice'
+        ? 'king_ice'
+        : kEl === 'lightning'
+          ? 'king_lightning'
+          : 'king_fire';
+  }
+  if (node.type === 'dragon_lair') {
+    return node.dragonElement === 'ice'
+      ? 'dragon_ice'
+      : node.dragonElement === 'lightning'
+        ? 'dragon_lightning'
+        : 'dragon_fire';
+  }
+  if (node.specialEvent === 'arcane_uprising') return 'arcane_archmage';
+  if (node.specialEvent === 'rival_necromancer') return 'rival_necromancer';
+  if (node.specialEvent === 'forest_squirrels') return 'squirrel_king';
+  return 'champion';
+}
+
+function assertCampaignStateHealthy(s: CampaignState, label: string): void {
+  assert.ok(Number.isFinite(s.royalGold) && s.royalGold >= 0 && s.royalGold <= 100, `${label}: royalGold valid`);
+  assert.ok(Number.isFinite(s.stolenGold) && s.stolenGold >= 0, `${label}: stolenGold non-negative`);
+  assert.ok(Number.isFinite(s.skeletonCap) && s.skeletonCap >= 1, `${label}: skeletonCap >= 1`);
+  assert.ok(
+    Number.isFinite(s.startingSkeletons) && s.startingSkeletons <= s.skeletonCap,
+    `${label}: startingSkeletons <= skeletonCap`
+  );
+  assert.ok(Number.isFinite(s.spellPower) && s.spellPower > 0, `${label}: spellPower finite > 0`);
+  assert.ok(Number.isFinite(s.shieldHpBonus) && s.shieldHpBonus >= 0, `${label}: shieldHpBonus >= 0`);
+  assert.ok(Number.isFinite(s.maxHpBonus), `${label}: maxHpBonus finite`);
+  assert.ok(Number.isFinite(s.hpRegen) && s.hpRegen >= 0, `${label}: hpRegen >= 0`);
+  for (const sp of SPELL_ORDER) {
+    const lvl = s.spellLevels[sp];
+    assert.ok(lvl >= 1 && lvl <= 3, `${label}: spell "${sp}" level must remain in 1..3 (got ${lvl})`);
+  }
+}
+
+describe('Cross-Module Seam Contracts', () => {
+  it('Seam 1: Full 10-Realm Atlas traversal, region entry healing & SaveStore JSON round-trip / corrupt recovery', () => {
+    const difficulties: Difficulty[] = ['easy', 'standard', 'hard'];
+    for (const diff of difficulties) {
+      const state = createInitialCampaignState('campaign', diff);
+      state.golems.push({ id: 'g0', variant: 'clay', name: 'Clay Colossus', maxHp: 380, hp: 90, damage: 20 });
+      state.dragons.push({
+        id: 'd0',
+        element: 'fire',
+        name: 'Ignis',
+        maxHp: 690,
+        hp: 210,
+        damage: 48,
+      });
+      state.apprentices.push({
+        id: 'a0',
+        element: 'ice',
+        name: 'Frost Acolyte',
+        maxHp: 195,
+        hp: 60,
+        damage: 30,
+      });
+
+      let realmsVisited = 1;
+      for (let step = 0; step < 12; step++) {
+        // Walk from Tier 0 to Castle inside current region
+        const availNodes = getAvailableNodeIds(state);
+        assert.ok(availNodes.size >= 1, `[${diff}] Realm ${state.realmLevel} must expose start nodes`);
+        const castle = state.nodes.find((n) => n.type === 'castle');
+        assert.ok(castle, `[${diff}] Realm ${state.realmLevel} must contain a Castle`);
+
+        // Mark active region cleared to advance Atlas
+        const curRegion = state.regionAtlas.find((r) => r.id === state.currentRegionId);
+        assert.ok(curRegion, `[${diff}] Active region must exist in regionAtlas`);
+        curRegion.cleared = true;
+
+        if (state.realmLevel >= state.maxRealmLevels) {
+          assert.equal(curRegion.element, 'omni', `[${diff}] Final Realm 10 must be Omniking`);
+          break;
+        }
+
+        const nextRegionIds = getAvailableRegionIds(state);
+        assert.ok(nextRegionIds.size >= 1, `[${diff}] Cleared Realm ${state.realmLevel} must unlock next Realm`);
+        const nextId = [...nextRegionIds][0];
+        const nextRegion = state.regionAtlas.find((r) => r.id === nextId)!;
+
+        state.royalGold = 62;
+        enterRegion(state, nextRegion);
+        realmsVisited++;
+
+        const expectedBaselineGold = diff === 'easy' ? 2 : diff === 'hard' ? 12 : 8;
+        assert.equal(
+          state.royalGold,
+          expectedBaselineGold,
+          `[${diff}] Entering Realm ${state.realmLevel} must reset Royal Gold to difficulty baseline`
+        );
+        assert.equal(state.golems[0].hp, state.golems[0].maxHp, 'Region entry must heal Golems to 100%');
+        assert.equal(state.dragons[0].hp, state.dragons[0].maxHp, 'Region entry must heal Dragons to 100%');
+        assert.equal(state.apprentices[0].hp, state.apprentices[0].maxHp, 'Region entry must heal Apprentices to 100%');
+        assertCampaignStateHealthy(state, `${diff} R${state.realmLevel}`);
+      }
+      assert.equal(realmsVisited, 10, `[${diff}] Must traverse all 10 realms up to Omniking`);
+    }
+
+    // SaveStore mid-run snapshot + localStorage persistence + corrupt payload recovery seam
+    const fakeStorageMap = new Map<string, string>();
+    const prevLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      get length() {
+        return fakeStorageMap.size;
+      },
+      clear: () => fakeStorageMap.clear(),
+      getItem: (k: string) => fakeStorageMap.get(k) ?? null,
+      key: (i: number) => [...fakeStorageMap.keys()][i] ?? null,
+      removeItem: (k: string) => {
+        fakeStorageMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        fakeStorageMap.set(k, v);
+      },
+    };
+
+    try {
+      const store = createDefaultSaveStore();
+      const slot = getActiveSlot(store);
+      assert.equal(unlockTalentPoint(slot, 'talent_shield'), true);
+      const runState = createInitialCampaignState('campaign', 'standard', slot.talents);
+      applyTalentsToCampaignState(runState, slot.talents);
+      runState.stolenGold = 185;
+      saveCampaignSnapshot(store, runState);
+      saveStore(store);
+
+      const reloaded = loadSaveStore();
+      const reloadedSlot = getActiveSlot(reloaded);
+      assert.equal(reloadedSlot.talents.talent_shield, 1);
+      assert.ok(reloadedSlot.savedRun, 'Saved campaign snapshot must survive localStorage round-trip');
+      assert.equal(reloadedSlot.savedRun?.stolenGold, 185);
+      assert.ok(
+        computeBoneShieldMaxHp(
+          reloadedSlot.savedRun!.maxHpBonus,
+          reloadedSlot.savedRun!.shieldHpBonus,
+          reloadedSlot.talents.talent_shield
+        ) > 85
+      );
+
+      // Corrupt JSON in localStorage must fall back gracefully without throwing
+      fakeStorageMap.set('necro_survival_saves_v1', '{broken_json');
+      const recovered = loadSaveStore();
+      assert.equal(recovered.slots.length, 3, 'Corrupt save payload must recover cleanly to 3 default slots');
+    } finally {
+      if (prevLocalStorage === undefined) {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      } else {
+        (globalThis as { localStorage?: Storage }).localStorage = prevLocalStorage;
+      }
+    }
+  });
+
+  it('Seam 2: Executing .apply(state) on every Town/Dragon/King/Shop reward preserves state invariants & valid SVG art', () => {
+    const baseState = createInitialCampaignState('campaign', 'standard');
+    baseState.stolenGold = 900;
+    baseState.royalGold = 65;
+
+    const syntheticNodes: CampaignNode[] = [
+      { id: 's_neutral', tier: 0, lane: 0, name: 'Millbrook Hamlet', type: 'graveyard', townTheme: 'neutral', bossName: 'Warden', modifier: 'None', cleared: false, nextIds: [] },
+      { id: 's_mountain', tier: 1, lane: 0, name: 'Ironpeak Hold', type: 'foundry', townTheme: 'mountain', bossName: 'Jarl', modifier: 'None', cleared: false, nextIds: [] },
+      { id: 's_forest', tier: 1, lane: 1, name: 'Blackwood Clearing', type: 'graveyard', townTheme: 'forest', bossName: 'Ranger', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'forest_squirrels' },
+      { id: 's_temple', tier: 2, lane: 0, name: 'Moonwell Temple', type: 'treasury', townTheme: 'temple', bossName: 'Archmage', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'arcane_uprising' },
+      { id: 's_fire', tier: 2, lane: 1, name: 'Ashenforge Town', type: 'foundry', townTheme: 'fire', bossName: 'Forgemaster', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'rival_necromancer' },
+      { id: 's_ice', tier: 3, lane: 0, name: 'Rimebrook', type: 'graveyard', townTheme: 'ice', bossName: 'Frostlord', modifier: 'None', cleared: false, nextIds: [], specialEvent: 'dragon_intrusion', specialEventDragonElement: 'ice' },
+      { id: 's_lair', tier: 3, lane: 1, name: 'Stormspire Summit', type: 'dragon_lair', townTheme: 'lightning', dragonElement: 'lightning', bossName: 'Voltscale', modifier: 'None', cleared: false, nextIds: [] },
+    ];
+
+    let appliedCount = 0;
+    for (const node of syntheticNodes) {
+      const rewards = buildNodeRewards(node, baseState);
+      for (const opt of rewards) {
+        const clone: CampaignState = JSON.parse(JSON.stringify(baseState));
+        opt.apply(clone);
+        assertCampaignStateHealthy(clone, `nodeReward:${node.id}:${opt.id}`);
+        const svg = buildRewardItemArtSvg(opt);
+        assert.ok(svg.includes('<svg') && svg.includes(`data-art-kind="${resolveRewardArtDescriptor(opt).kind}"`));
+        appliedCount++;
+      }
+    }
+
+    for (const opt of buildDragonChoiceRewards(syntheticNodes[6], baseState)) {
+      const clone: CampaignState = JSON.parse(JSON.stringify(baseState));
+      opt.apply(clone);
+      assertCampaignStateHealthy(clone, `dragonChoice:${opt.id}`);
+      appliedCount++;
+    }
+
+    for (const opt of buildKingSlayRewards(baseState)) {
+      const clone: CampaignState = JSON.parse(JSON.stringify(baseState));
+      opt.apply(clone);
+      assertCampaignStateHealthy(clone, `kingReward:${opt.id}`);
+      appliedCount++;
+    }
+
+    // Buy every shop item + reroll with Donkey Cart and buy refreshed items
+    const shopState: CampaignState = JSON.parse(JSON.stringify(baseState));
+    const initialShop = buildShopItems(shopState);
+    assert.equal(initialShop.length, 5);
+    for (const item of initialShop) {
+      const beforeGold = shopState.stolenGold;
+      item.apply(shopState);
+      shopState.stolenGold = Math.max(0, beforeGold - item.cost);
+      recordShopPurchase(shopState, item.id);
+      assertCampaignStateHealthy(shopState, `shopItem:${item.id}`);
+      assert.ok(getShopBoothArchetype(item.id).boothLabel.length > 0);
+      appliedCount++;
+    }
+
+    shopState.stolenGold = SHOP_REROLL_COST + 500;
+    assert.equal(rerollShop(shopState), true, 'Donkey Cart reroll must succeed when player has >= 100g');
+    const rerolledShop = buildShopItems(shopState);
+    assert.ok(rerolledShop.every((it) => !it.disabledReason?.startsWith('Sold Out')));
+    assert.ok(appliedCount >= 28, `Expected >= 28 reward & shop .apply() mutations verified (got ${appliedCount})`);
+  });
+
+  it('Seam 3: Every generated node across a 10-Realm campaign resolves cleanly across Town Art, Shop, Boss Kit, Crowns, Souls, Dialogues & Music', () => {
+    const state = createInitialCampaignState('campaign', 'standard');
+    let checkedNodes = 0;
+
+    for (let realm = 1; realm <= 10; realm++) {
+      for (const node of state.nodes) {
+        checkedNodes++;
+        // 1. Town parchment vignette art
+        const artId = resolveUniqueTownArtId(node);
+        const meta = getTownArtMetadata(artId);
+        assert.ok(meta.buildings.length >= 1 && meta.entities.length >= 2);
+        const artSvg = buildUniqueTownSceneSvg(node, { variant: 'card' });
+        assert.ok(artSvg.includes(`data-town-art="${artId}"`));
+
+        // 2. Town-themed 3D Dark Market context & crowd plan
+        const shopCtx = resolveShopTownContext({ ...state, currentNodeId: node.id });
+        assert.equal(shopCtx.theme, node.townTheme);
+        assert.ok(getShopMarketCrowdPlan(shopCtx.theme).length >= 4);
+
+        // 3. Boss move kit, crown spec & persistent Boss Soul spec
+        const bossKind = resolveNodeBossKind(node, state);
+        const moveKit = BOSS_MOVE_KITS[bossKind];
+        assert.ok(moveKit && moveKit.moveCount >= 4, `Boss "${bossKind}" on "${node.name}" must have >=4 moves`);
+        assert.ok(BOSS_CROWN_SPECS[bossKind], `Boss "${bossKind}" on "${node.name}" must have a crown spec`);
+        const soul = resolveBossSoulSpec(bossKind, node.townTheme, node.bossName);
+        assert.equal(soul.neverDespawns, true);
+
+        // 4. Decision dialogue & Heroic town-themed music (plus King multi-melody trumpet solos)
+        const decisionKind = resolveDecisionDialogueKind(node);
+        if (decisionKind) {
+          const script = buildDecisionDialogueScript({
+            kind: decisionKind,
+            bossName: node.bossName,
+            bossKind,
+            townTheme: node.townTheme,
+            dragonElement: node.dragonElement ?? node.specialEventDragonElement,
+          });
+          assert.ok(script.durationSec >= 5 && script.durationSec <= 10);
+          assert.equal(getActiveDecisionBeat(script, 0.5).speakerSide, 'boss');
+          assert.equal(getActiveDecisionBeat(script, script.beatSplitSec + 0.5).speakerSide, 'player');
+          assert.ok(HEROIC_TOWN_MELODIES[node.townTheme]);
+          assert.ok(getHeroicTownStep(node.townTheme, 0).note !== null);
+        }
+        if (node.type === 'castle' && isKingMusicTheme(node.townTheme)) {
+          assert.ok(getKingMelodyStep(node.townTheme, 48).section.isTrumpetSolo);
+        }
+      }
+
+      if (realm < 10) {
+        const curRegion = state.regionAtlas.find((r) => r.id === state.currentRegionId)!;
+        curRegion.cleared = true;
+        const nextId = [...getAvailableRegionIds(state)][0];
+        enterRegion(state, state.regionAtlas.find((r) => r.id === nextId)!);
+      }
+    }
+
+    assert.ok(checkedNodes >= 50, `Expected full 10-realm campaign audit to verify >=50 nodes (checked ${checkedNodes})`);
+  });
+
+  it('Seam 4: Combat lifecycle seam — 2s ground-emerge -> Omniking stages -> boss death -> enemy-clear Boss Soul gate -> decision two-shot -> player death replay', () => {
+    // Arrival teleportation seam (2.0s ground-emergence)
+    const arriveStart = computeTownTeleportPhase(0, false);
+    const arriveEnd = computeTownTeleportPhase(TOWN_TELEPORT_ARRIVE_SEC, false);
+    assert.equal(arriveStart.phase, 'arrive');
+    assert.equal(arriveEnd.phase, 'done');
+    assert.ok(computeGroundEmergeArrival(0).emergeY < -1.5);
+    assert.equal(computeGroundEmergeArrival(1).emergeY, 0);
+
+    // Omniking multi-stage + scaling Rival ambush seam
+    assert.equal(resolveOmnikingStage(0.2).activeElements.length, 4);
+    assert.ok(computeOmnikingRivalScaling(4).hpMult > computeOmnikingRivalScaling(1).hpMult * 2);
+
+    // Boss death zoom -> sealed soul -> enemy clear -> unseal -> collect -> two-shot decision dialogue
+    assert.equal(evaluateBossDeathScene(1.1).done, true);
+    const soulSpec = resolveBossSoulSpec('dragon_fire', 'fire', 'Ignis');
+    assert.equal(canUnsealBossSoul(2), false);
+    assert.equal(canEndTownRound(2, true), false);
+    assert.equal(canUnsealBossSoul(0), true);
+    const claimed = stepBossSoulPickup({ x: 1.0, z: 0, collected: false }, 0, 0, soulSpec, 0.05);
+    assert.equal(canEndTownRound(0, claimed.collected), true);
+    const twoShot = computeTwoShotCameraFrame({ x: 0, z: 0 }, { x: 4.4, z: -1.4 });
+    assert.ok(twoShot.zoomFrustum >= 11.4 && twoShot.zoomFrustum <= 16.8);
+
+    // Player slow-mo death fade + DeathReplayRecorder narrative seam
+    const pEnd = evaluatePlayerDeathScene(2.7);
+    assert.equal(pEnd.done, true);
+    assert.equal(pEnd.bodyOpacity, 0);
+
+    const recorder = new DeathReplayRecorder();
+    recorder.reset();
+    recorder.recordHit({
+      t: 14.2,
+      damage: 45,
+      blocked: 20,
+      hpBefore: 45,
+      hpAfter: 0,
+      sourceLabel: "Aurelius's Omnicrown Cataclysm",
+      fatal: true,
+      x: 2,
+      z: -1,
+    });
+    const replay = recorder.finalize({
+      deathTimeSec: 14.2,
+      townName: 'The Eternal Throne',
+      townTheme: 'omni',
+      waveLabel: 'Boss Wave',
+      realmLevel: 10,
+      skeletonsRemaining: 4,
+      causeReason: 'Slain by Omnicrown Cataclysm',
+      fallbackKiller: 'Aurelius',
+      finalFrame: {
+        t: 14.2,
+        playerX: 2,
+        playerZ: -1,
+        playerHp: 0,
+        playerMaxHp: 220,
+        shieldHp: 0,
+        playerHitFlash: true,
+        playerDead: true,
+        units: [],
+        projectiles: [],
+        hazards: [],
+      },
+    });
+    const narrative = buildDeathNarrative(replay);
+    assert.ok(narrative.headline.includes('Omnicrown Cataclysm'));
+    assert.ok(narrative.hitLines.some((l) => l.includes('FATAL')));
+  });
+
+  it('Seam 5: Telemetry NDJSON serialization & SpatialHashGrid boundary/reset hygiene', () => {
+    const before = telemetry.getEventCount();
+    telemetry.startRun({ mode: 'campaign', difficulty: 'standard' });
+    telemetry.setRunTime(12.34);
+    telemetry.log('boss_kill', { bossKind: 'king_fire', timeToKillSec: 12.3 });
+    assert.ok(telemetry.getEventCount() >= before + 2);
+
+    const lines = telemetry.toJsonl().trim().split('\n');
+    const last = JSON.parse(lines[lines.length - 1]) as { event: string; tSec: number; ts: string };
+    assert.equal(last.event, 'boss_kill');
+    assert.equal(last.tSec, 12.34);
+    assert.ok(Date.parse(last.ts) > 0);
+
+    // SpatialHashGrid negative coordinates, exact cell boundaries (cellSize = 2.5) & frame clear hygiene
+    const grid = new SpatialHashGrid<{ id: number; x: number; z: number }>(2.5);
+    grid.insert({ id: 1, x: -2.5, z: -2.5 });
+    grid.insert({ id: 2, x: 0, z: 0 });
+    grid.insert({ id: 3, x: 2.5, z: 2.5 });
+    grid.insert({ id: 4, x: 18.0, z: -14.0 });
+
+    const hits = grid.queryRadius(0, 0, 3.6);
+    const ids = hits.map((h) => h.id).sort((a, b) => a - b);
+    assert.deepEqual(ids, [1, 2, 3], 'Exact cell-boundary & negative-coord query must match cleanly without duplicates');
+
+    // Frame reset must leave zero ghost references
+    grid.clear();
+    assert.equal(grid.queryRadius(0, 0, 50).length, 0, 'Cleared grid must return zero stale entities');
+    assert.equal(grid.getOccupiedCells().length, 0);
+  });
+});

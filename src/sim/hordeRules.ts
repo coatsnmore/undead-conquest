@@ -235,12 +235,45 @@ export function computeOffscreenSpawnRadius(
 }
 
 export const TOWN_TELEPORT_DEPART_SEC = 1.25;
-export const TOWN_TELEPORT_ARRIVE_SEC = 1.5;
+export const TOWN_TELEPORT_ARRIVE_SEC = 2.0;
+
+export interface GroundEmergePose {
+  /** Vertical offset rising from buried (-1.65) to ground level (0.0) */
+  emergeY: number;
+  /** Forward crawling tilt that straightens as the undead climb out of the dirt */
+  crawlPitch: number;
+  /** Alternating clawing/reaching arm motion while crawling from the earth */
+  clawArmWave: number;
+  /** Intensity of erupting light beam & flying soil clods (1 -> 0) */
+  eruptionIntensity: number;
+}
+
+/**
+ * Pure deterministic ground-eruption pose curve for the 2.0s town arrival animation:
+ * The Necromancer & horde erupt from underground amid necromantic light and flying dirt,
+ * crawling and clawing upward out of the earth.
+ */
+export function computeGroundEmergeArrival(progress: number): GroundEmergePose {
+  const p = Math.max(0, Math.min(1, progress));
+  const easeOut = 1 - Math.pow(1 - p, 2.2);
+  const rawY = -1.65 * (1 - easeOut);
+  const emergeY = Math.abs(rawY) < 1e-6 ? 0 : rawY;
+  // Crawling tilt peaks early while clambering out, then stands upright cleanly by p = 1
+  const crawlPitch = (1 - easeOut) * 0.62 + Math.sin(p * Math.PI) * 0.14;
+  const clawArmWave = (1 - p) * Math.sin(p * Math.PI * 5.5) * 0.95;
+  const eruptionIntensity = Math.max(0, 1 - p * 0.92);
+  return {
+    emergeY,
+    crawlPitch,
+    clawArmWave,
+    eruptionIntensity,
+  };
+}
 
 /**
  * Pure deterministic phase calculator for the 2-phase Town-to-Town Horde Teleportation animation:
  * - 'depart': Necromancer & horde spiral into an arcane portal in the previous arena
- * - 'arrive': Arena swaps to the next town and the Necromancer + horde materialize from portal beams
+ * - 'arrive': Arena swaps to the next town and the Necromancer + horde crawl out of erupting earth & light (2.0s)
  */
 export function computeTownTeleportPhase(
   elapsedSec: number,

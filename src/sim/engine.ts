@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { buildCorpseMesh, buildUnitRig, PALETTE } from '../art/voxelBuilder';
+import {
+  buildBossSoulMesh,
+  buildCorpseMesh,
+  buildUnitRig,
+  PALETTE,
+  type BossSoulVisual,
+} from '../art/voxelBuilder';
 import { InputManager } from '../core/input';
 import { telemetry } from '../core/telemetry';
 import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
@@ -8,12 +14,42 @@ import { resolveShopTownContext, type ShopTownThemeConfig } from '../scene/shopS
 import type { ShopItem } from '../campaign/mapGen';
 import { sound } from './audio';
 import {
+  canEndTownRound,
+  canUnsealBossSoul,
+  resolveBossSoulSpec,
+  stepBossSoulPickup,
+  type BossSoulSpec,
+} from './bossSouls';
+import {
+  buildDecisionDialogueScript,
+  computeTwoShotCameraFrame,
+  getActiveDecisionBeat,
+  resolveDecisionDialogueKind,
+  type DecisionDialogueKind,
+  type DecisionDialogueScript,
+} from './decisionDialogue';
+import {
+  computeOmnikingRivalScaling,
+  OMNIKING_ELEMENT_VISUALS,
+  OMNIKING_STAGES,
+  pickOmnikingRivalStage,
+  resolveOmnikingStage,
+  type OmnikingElement,
+  type OmnikingStageNumber,
+} from './bossPhases';
+import {
   DEATH_REPLAY_CONFIG,
   DeathReplayRecorder,
   describeAttackerLabel,
   type DeathReplayData,
   type DeathReplayFrame,
 } from './deathReplay';
+import {
+  BOSS_DEATH_SCENE_CONFIG,
+  evaluateBossDeathScene,
+  evaluatePlayerDeathScene,
+  PLAYER_DEATH_SCENE_CONFIG,
+} from './deathScenes';
 import { HazardSystem } from './hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
@@ -23,6 +59,7 @@ import {
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeFlyDashArc,
+  computeGroundEmergeArrival,
   computeOffscreenSpawnRadius,
   computeTownTeleportPhase,
   computeUnitScaling,
@@ -48,6 +85,7 @@ import {
   isUprisingEligibleLieutenant,
   isUprisingEligibleSkeleton,
   pickRivalNecroSpell,
+  RIVAL_NECRO_TUNING,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
 } from './specialEvents';
@@ -180,14 +218,17 @@ export class GameEngine {
   private recallTimer = 0;
   private stance: HordeStance = 'aggressive';
 
-  // Cutscene state (Boss Intro, Dragon Fly-In/Roast, King-Slay Flame Ascension, Special Event Intros & Town Teleport)
+  // Cutscene state (Boss Intro, Dragon Fly-In/Roast, Boss Death Zoom, Player Slow-Mo Death, Decision Dialogue, Flame Ascension, Special Events & Town Teleport)
   private cutsceneMode:
     | 'none'
     | 'boss_intro'
     | 'ascension'
     | 'special_event'
     | 'town_teleport'
-    | 'dragon_arrival' = 'none';
+    | 'dragon_arrival'
+    | 'boss_death'
+    | 'player_death'
+    | 'decision_dialogue' = 'none';
   private cutsceneTimer = 0;
   private cutsceneDuration = 3.5;
   private cutsceneBanner: CutsceneBannerState = {
@@ -218,6 +259,41 @@ export class GameEngine {
   private dragonCutsceneRoastStarted = false;
   private dragonCutsceneVictimRoasted = false;
 
+  // Brief Boss Zoom-In Death Scene + Persistent Boss Soul Pickup (round waits until player claims it!)
+  private bossDeathUnit: Unit | null = null;
+  private bossDeathPos = { x: 0, z: 0 };
+  private bossDeathSpec: BossSoulSpec | null = null;
+  private bossDeathBurstDone = false;
+  private activeBossSoul: {
+    x: number;
+    z: number;
+    spec: BossSoulSpec;
+    visual: BossSoulVisual;
+    age: number;
+    collected: boolean;
+    sealed: boolean;
+    sealedToastCooldown: number;
+    vfxTimer: number;
+  } | null = null;
+  private bossSoulPostClaimTimer = 0;
+
+  // Boss-Player Decision Dialogue scene (5-10s two-shot with heroic town-themed music!)
+  private decisionDialogueScript: DecisionDialogueScript | null = null;
+  private decisionDialoguePlayed = false;
+  private decisionBossRig: THREE.Group | null = null;
+  private decisionBossPos = { x: 0, z: 0 };
+  private decisionPlayerPos = { x: 0, z: 0 };
+  private lastDefeatedBossKind: UnitKind = 'champion';
+  private lastDefeatedBossName = 'Champion';
+
+  // Slow-Mo Player Death Scene (2.65s fade into particles) + Live Game Over Background state
+  private pendingDefeatReason = '';
+  private pendingDefeatReplay: DeathReplayData | undefined = undefined;
+  private playerDeathPos = { x: 0, z: 0 };
+  private playerDeathFadeMats: THREE.MeshStandardMaterial[] = [];
+  private gameOverBgActive = false;
+  private gameOverBgVfxTimer = 0;
+
   // Wave & battle flow
   private battleElapsed = 0;
   private waveIndex = 0;
@@ -229,10 +305,15 @@ export class GameEngine {
   private skirmishWaveNum = 1;
   private battleEnded = false;
 
-  // Royal Gold ambush, special events, talent ultimates & dynamic audio mood
+  // Royal Gold ambush, special events, Omniking multi-stage + random-stage Rival, talent ultimates & dynamic audio mood
   private bountyHunterSpawned = false;
   private rogueDragonSpawned = false;
   private uprisingCutsceneShown = false;
+  private omnikingStage: OmnikingStageNumber = 1;
+  private omnikingAmbientStormTimer = 0;
+  private omnikingRivalTriggerStage: OmnikingStageNumber = 2;
+  private omnikingRivalSpawned = false;
+  private omnikingRivalUnit: Unit | null = null;
   private squirrelAmbushTimer = 9.0;
   private squirrelAmbushCount = 0;
   private telemetryHeartbeatTimer = 5.0;
@@ -402,6 +483,56 @@ export class GameEngine {
       sound.playVictory();
       this.callbacks.onNodeVictory(node);
     }
+
+    if (prevMode === 'boss_death') {
+      const deadBoss = this.bossDeathUnit;
+      const spec = this.bossDeathSpec;
+      const bx = this.bossDeathPos.x;
+      const bz = this.bossDeathPos.z;
+      if (deadBoss) {
+        if (!this.bossDeathBurstDone) {
+          this.triggerBossDeathShatter(bx, bz, spec);
+        }
+        this.arena.scene.remove(deadBoss.rig.root);
+        this.unitMap.delete(deadBoss.id);
+        const idx = this.units.indexOf(deadBoss);
+        if (idx >= 0) this.units.splice(idx, 1);
+      }
+      this.bossDeathUnit = null;
+      this.bossDeathSpec = null;
+      this.bossDeathBurstDone = false;
+
+      if (spec) {
+        this.spawnBossSoulPickup(bx, bz, spec);
+      }
+    }
+
+    if (prevMode === 'decision_dialogue') {
+      if (this.decisionBossRig) {
+        this.arena.scene.remove(this.decisionBossRig);
+        this.decisionBossRig = null;
+      }
+      this.decisionDialogueScript = null;
+      this.decisionDialoguePlayed = true;
+      this.completeNodeVictory(true);
+    }
+
+    if (prevMode === 'player_death') {
+      if (this.player) {
+        this.player.rig.root.visible = false;
+      }
+      this.playerDeathFadeMats = [];
+      this.gameOverBgActive = true;
+      this.gameOverBgVfxTimer = 0;
+      this.battleEnded = true;
+      this.paused = true;
+      this.input.resetAll();
+      // Keep the zoomed-in ambient camera gently hovering over the dissolved spot behind Game Over!
+      this.arena.setTargetZoom(14.8);
+      this.arena.setSpotlight(true, this.playerDeathPos.x, this.playerDeathPos.z, 0x3b8c6e);
+      this.callbacks.onDefeat(this.pendingDefeatReason, this.pendingDefeatReplay);
+      this.pendingDefeatReplay = undefined;
+    }
   }
 
   private restoreAllUnitRigTransforms(): void {
@@ -411,7 +542,10 @@ export class GameEngine {
       const baseScale = UNIT_STATS[u.kind].scale;
       u.rig.root.scale.set(baseScale, baseScale, baseScale);
       u.rig.root.position.set(u.x, u.dropHeight ?? 0, u.z);
+      u.rig.body.rotation.x = 0;
       u.rig.weaponPivot.rotation.x = 0;
+      u.rig.leftLeg.rotation.x = 0;
+      u.rig.rightLeg.rotation.x = 0;
     }
   }
 
@@ -466,12 +600,14 @@ export class GameEngine {
   }
 
   private hideHordeForArrivalBeam(): void {
+    // Bury the Necromancer & entire undead horde underground so they erupt & crawl out of the dirt over 2.0s!
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       if (u.dead || u.faction !== 'player') continue;
       const baseScale = UNIT_STATS[u.kind].scale;
-      u.rig.root.scale.set(baseScale * 0.12, baseScale * 2.4, baseScale * 0.12);
-      u.rig.root.position.set(u.x, 2.8, u.z);
+      u.rig.root.scale.set(baseScale, baseScale, baseScale);
+      u.rig.root.position.set(u.x, -1.65, u.z);
+      u.rig.body.rotation.x = 0.62;
     }
   }
 
@@ -578,6 +714,7 @@ export class GameEngine {
     this.running = true;
     this.paused = true;
     this.titleFireActive = true;
+    this.gameOverBgActive = false;
     this.titleEmberTimer = 0;
 
     // Place Necromancer + small honor guard for live isometric backdrop
@@ -676,6 +813,20 @@ export class GameEngine {
     this.cutsceneMode = 'none';
     this.cutsceneTimer = 0;
     this.pendingVictoryNode = null;
+    this.bossDeathUnit = null;
+    this.bossDeathSpec = null;
+    this.bossDeathBurstDone = false;
+    this.bossSoulPostClaimTimer = 0;
+    this.decisionDialogueScript = null;
+    this.decisionDialoguePlayed = false;
+    if (this.decisionBossRig) {
+      this.arena.scene.remove(this.decisionBossRig);
+      this.decisionBossRig = null;
+    }
+    this.gameOverBgActive = false;
+    this.playerDeathFadeMats = [];
+    this.pendingDefeatReason = '';
+    this.pendingDefeatReplay = undefined;
     this.cutsceneBanner = { mode: 'none', speaker: '', role: '', quote: '', accentColor: '#f6d48a' };
     this.arena.setSpotlight(false);
     this.arena.restorePlayerZoom();
@@ -693,6 +844,11 @@ export class GameEngine {
     this.bountyHunterSpawned = false;
     this.rogueDragonSpawned = false;
     this.uprisingCutsceneShown = false;
+    this.omnikingStage = 1;
+    this.omnikingAmbientStormTimer = 2.6;
+    this.omnikingRivalTriggerStage = pickOmnikingRivalStage();
+    this.omnikingRivalSpawned = false;
+    this.omnikingRivalUnit = null;
     this.squirrelAmbushTimer = 8.5;
     this.squirrelAmbushCount = 0;
     this.telemetryHeartbeatTimer = 5.0;
@@ -828,6 +984,21 @@ export class GameEngine {
     for (const u of this.units) this.arena.scene.remove(u.rig.root);
     this.units.length = 0;
     this.unitMap.clear();
+    if (this.activeBossSoul) {
+      this.arena.scene.remove(this.activeBossSoul.visual.root);
+      this.activeBossSoul = null;
+    }
+    if (this.decisionBossRig) {
+      this.arena.scene.remove(this.decisionBossRig);
+      this.decisionBossRig = null;
+    }
+    this.decisionDialogueScript = null;
+    this.decisionDialoguePlayed = false;
+    this.bossSoulPostClaimTimer = 0;
+    this.bossDeathUnit = null;
+    this.bossDeathSpec = null;
+    this.bossDeathBurstDone = false;
+    this.playerDeathFadeMats = [];
 
     for (const c of this.corpses) this.arena.scene.remove(c.mesh);
     this.corpses.length = 0;
@@ -1084,12 +1255,12 @@ export class GameEngine {
       const rz = Math.sin(a) * r;
       const rival = this.spawnUnit('rival_necromancer', 'enemy', rx, rz);
       rival.bossName = 'Rival Bone Acolyte';
-      rival.hp = Math.round(rival.maxHp * 0.58);
+      rival.hp = Math.round(rival.maxHp * RIVAL_NECRO_TUNING.acolyteHpRatio);
       rival.maxHp = rival.hp;
-      rival.rivalMaxSpellTier = 1;
-      this.spawnRivalHorde(rx, rz, 4);
+      rival.rivalMaxSpellTier = RIVAL_NECRO_TUNING.defaultSpellTier;
+      this.spawnRivalHorde(rx, rz, RIVAL_NECRO_TUNING.acolyteInitialHorde);
       sound.playRivalNecroArrival();
-      this.callbacks.onBanner('💀 A RIVAL NECROMANCER MARCHES IN WITH THEIR HORDE!');
+      this.callbacks.onBanner('💀 A RIVAL NECROMANCER MARCHES IN WITH A LARGE UNDEAD HORDE!');
     }
 
     telemetry.log('wave_spawn', {
@@ -1325,6 +1496,446 @@ export class GameEngine {
     sound.playAscension();
   }
 
+  private startBossDeathScene(boss: Unit): void {
+    const spec = resolveBossSoulSpec(boss.kind, this.activeNode?.townTheme, boss.bossName);
+    this.lastDefeatedBossKind = boss.kind;
+    this.lastDefeatedBossName = boss.bossName ?? 'Champion';
+    this.bossDeathUnit = boss;
+    this.bossDeathPos = { x: boss.x, z: boss.z };
+    this.bossDeathSpec = spec;
+    this.bossDeathBurstDone = false;
+    this.cutsceneMode = 'boss_death';
+    this.cutsceneDuration = BOSS_DEATH_SCENE_CONFIG.durationSec;
+    this.cutsceneTimer = this.cutsceneDuration;
+    this.cutsceneVfxTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'none',
+      speaker: '',
+      role: '',
+      quote: '',
+      accentColor: spec.cssColor,
+    };
+    this.input.resetAll();
+    this.arena.addShake(0.65);
+    this.arena.setTargetZoom(BOSS_DEATH_SCENE_CONFIG.zoomFrustum);
+    this.arena.setSpotlight(true, boss.x, boss.z, spec.primaryHex);
+    sound.playBossDeathZoom();
+  }
+
+  private triggerBossDeathShatter(x: number, z: number, spec: BossSoulSpec | null): void {
+    this.bossDeathBurstDone = true;
+    const primary = spec?.primaryHex ?? PALETTE.kingGold;
+    const secondary = spec?.secondaryHex ?? 0xffffff;
+    this.arena.addShake(0.72);
+    this.spawnRingVfx(x, z, 6.4, primary, 0.62);
+    this.spawnBurstParticles(x, 1.35, z, primary, 34, 8.2);
+    this.spawnBurstParticles(x, 1.15, z, secondary, 22, 6.4);
+    if (spec?.explosionKind === 'fire' || spec?.explosionKind === 'omni') {
+      this.spawnFirePillarVfx(x, z, 2.1, 0xff6b24, 5.8);
+    }
+    if (spec?.explosionKind === 'ice' || spec?.explosionKind === 'omni') {
+      this.spawnIceSpiresVfx(x, z, 2.5, 6);
+    }
+    if (spec?.explosionKind === 'lightning' || spec?.explosionKind === 'omni') {
+      this.vfx.spawnSkyLightningBolt(x, z, 0x9cf0ff);
+    }
+  }
+
+  private spawnBossSoulPickup(x: number, z: number, spec: BossSoulSpec): void {
+    if (this.activeBossSoul) {
+      this.arena.scene.remove(this.activeBossSoul.visual.root);
+      this.activeBossSoul = null;
+    }
+    // Clamp cleanly inside walkable arena so the player can always reach and claim it
+    const maxR = Math.max(2, this.arena.arenaRadius - 2.6);
+    const dist = Math.hypot(x, z);
+    const sx = dist > maxR ? (x / dist) * maxR : x;
+    const sz = dist > maxR ? (z / dist) * maxR : z;
+
+    const visual = buildBossSoulMesh(
+      spec.primaryHex,
+      spec.secondaryHex,
+      spec.orbScale,
+      spec.autoAbsorbStream
+    );
+    visual.root.position.set(sx, 0, sz);
+    this.arena.scene.add(visual.root);
+
+    const remEnemies = this.countRemainingHostileEnemies();
+    const isSealed = !canUnsealBossSoul(remEnemies);
+
+    this.activeBossSoul = {
+      x: sx,
+      z: sz,
+      spec,
+      visual,
+      age: 0,
+      collected: false,
+      sealed: isSealed,
+      sealedToastCooldown: 0,
+      vfxTimer: 0,
+    };
+    this.bossSoulPostClaimTimer = 0;
+
+    this.spawnRingVfx(sx, sz, 4.2, spec.primaryHex, 0.72);
+    this.spawnFloatText(sx, 2.6, sz, `✨ ${spec.label.toUpperCase()}`, spec.cssColor);
+    if (isSealed) {
+      this.callbacks.onBanner(
+        `⚔ BOSS SLAIN — DEFEAT ${remEnemies} REMAINING ENEMIES TO UNSEAL ${spec.label.toUpperCase()}!`
+      );
+    } else {
+      this.callbacks.onBanner(
+        `✨ CLAIM ${spec.label.toUpperCase()} — Walk to the Boss Soul to end the round!`
+      );
+    }
+  }
+
+  private countRemainingHostileEnemies(): number {
+    let n = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead) continue;
+      if (u.faction === 'enemy' || u.isRogueDragon) n++;
+    }
+    return n;
+  }
+
+  private startDecisionDialogueCutscene(kind: DecisionDialogueKind): void {
+    const townTheme = this.activeNode?.townTheme ?? 'neutral';
+    const script = buildDecisionDialogueScript({
+      kind,
+      bossName: this.lastDefeatedBossName || this.activeNode?.bossName || 'Fallen Sovereign',
+      bossKind: this.lastDefeatedBossKind,
+      townTheme,
+      dragonElement: this.activeNode?.dragonElement ?? this.activeNode?.specialEventDragonElement,
+    });
+
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    // Stage defeated boss facing the Necromancer in a clean horizontal two-shot ~4.6m away
+    const maxR = Math.max(4, this.arena.arenaRadius - 3.6);
+    let bx = px + 4.4;
+    let bz = pz - 1.4;
+    const bDist = Math.hypot(bx, bz);
+    if (bDist > maxR) {
+      bx = px - 4.4;
+      bz = pz + 1.4;
+    }
+
+    if (this.decisionBossRig) {
+      this.arena.scene.remove(this.decisionBossRig);
+      this.decisionBossRig = null;
+    }
+    const bossRig = buildUnitRig(script.bossKind);
+    const bScale = UNIT_STATS[script.bossKind].scale;
+    bossRig.root.scale.set(bScale, bScale * 0.92, bScale);
+    bossRig.root.position.set(bx, 0, bz);
+    bossRig.body.rotation.y = Math.atan2(px - bx, pz - bz);
+    bossRig.body.rotation.x = 0.22; // Defeated kneeling/bowed parley posture
+    if (bossRig.hpBarBg) bossRig.hpBarBg.visible = false;
+    this.arena.scene.add(bossRig.root);
+    this.decisionBossRig = bossRig.root;
+    this.decisionBossPos = { x: bx, z: bz };
+    this.decisionPlayerPos = { x: px, z: pz };
+    this.decisionDialogueScript = script;
+
+    if (this.player) {
+      this.player.facing = Math.atan2(bx - px, bz - pz);
+      this.player.rig.body.rotation.y = this.player.facing;
+      this.player.rig.root.position.set(px, 0, pz);
+    }
+
+    const frame = computeTwoShotCameraFrame(this.decisionPlayerPos, this.decisionBossPos);
+    const beat0 = script.beats[0];
+    this.cutsceneMode = 'decision_dialogue';
+    this.cutsceneDuration = script.durationSec;
+    this.cutsceneTimer = script.durationSec;
+    this.cutsceneVfxTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'decision_dialogue',
+      speaker: beat0.speaker,
+      role: beat0.role,
+      quote: beat0.quote,
+      accentColor: beat0.accentColor,
+    };
+
+    this.input.resetAll();
+    this.arena.setTargetZoom(frame.zoomFrustum);
+    this.arena.setSpotlight(true, frame.camX, frame.camZ, script.spotlightHex);
+    this.spawnRingVfx(bx, bz, 4.0, script.spotlightHex, 0.7);
+    this.spawnRingVfx(px, pz, 3.2, PALETTE.necroGlow, 0.7);
+    // Start heroic town-themed music!
+    sound.setMusicTheme(townTheme);
+    sound.setMusicMood('heroic');
+  }
+
+  private triggerBossSoulExplosion(x: number, z: number, spec: BossSoulSpec): void {
+    sound.playBossSoulPickup(spec.theme);
+    this.arena.addShake(spec.explosionKind === 'omni' ? 0.95 : 0.62);
+    this.spawnFloatText(x, 2.8, z, spec.pickupToast, spec.cssColor);
+    this.callbacks.onBanner(`✨ ${spec.pickupToast}`);
+
+    switch (spec.explosionKind) {
+      case 'fire': {
+        this.spawnRingVfx(x, z, 9.2, 0xff5a18, 0.85);
+        this.spawnRingVfx(x, z, 5.6, 0xffd166, 0.62);
+        this.spawnFirePillarVfx(x, z, 2.6, 0xff5a18, 7.2);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          this.spawnFirePillarVfx(x + Math.cos(a) * 3.6, z + Math.sin(a) * 3.6, 1.5, 0xff8c2b, 5.2);
+        }
+        this.spawnBurstParticles(x, 1.4, z, 0xff6b24, 42, 9.5);
+        this.spawnBurstParticles(x, 1.8, z, 0xffe07a, 28, 7.6);
+        break;
+      }
+      case 'ice': {
+        this.spawnRingVfx(x, z, 9.4, 0x7ce8ff, 0.88);
+        this.spawnRingVfx(x, z, 5.4, 0xffffff, 0.6);
+        this.spawnIceSpiresVfx(x, z, 3.8, 10);
+        this.spawnIceSpiresVfx(x, z, 6.2, 12);
+        this.spawnBurstParticles(x, 1.4, z, 0x7ce8ff, 40, 8.8);
+        this.spawnBurstParticles(x, 1.6, z, 0xe8fbff, 26, 7.0);
+        break;
+      }
+      case 'lightning': {
+        this.spawnRingVfx(x, z, 9.4, 0xb78cff, 0.82);
+        this.spawnRingVfx(x, z, 5.5, 0x8af0ff, 0.58);
+        this.vfx.spawnSkyLightningBolt(x, z, 0x8af0ff);
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          const bx = x + Math.cos(a) * 4.2;
+          const bz = z + Math.sin(a) * 4.2;
+          this.vfx.spawnSkyLightningBolt(bx, bz, 0xc9a4ff);
+          this.spawnLightningArc(x, z, bx, bz, 0x8af0ff, true);
+        }
+        this.spawnBurstParticles(x, 1.5, z, 0xb78cff, 38, 9.4);
+        break;
+      }
+      case 'omni': {
+        this.spawnRingVfx(x, z, 11.5, 0xffe07a, 0.96);
+        this.spawnRingVfx(x, z, 8.2, 0xff6b24, 0.82);
+        this.spawnRingVfx(x, z, 5.6, 0x7ce8ff, 0.68);
+        this.spawnFirePillarVfx(x, z, 2.8, 0xff6b24, 8.0);
+        this.spawnIceSpiresVfx(x, z, 4.6, 10);
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.4;
+          this.vfx.spawnSkyLightningBolt(x + Math.cos(a) * 4.4, z + Math.sin(a) * 4.4, 0xffe07a);
+        }
+        this.spawnBurstParticles(x, 1.6, z, 0xffe07a, 48, 10.2);
+        this.spawnBurstParticles(x, 1.4, z, 0xff6b24, 30, 8.8);
+        this.spawnBurstParticles(x, 1.4, z, 0x7ce8ff, 30, 8.8);
+        break;
+      }
+      case 'necro_absorb': {
+        // Rival Necromancer's extra-magical soul surges into the player with emerald-violet spirals!
+        this.spawnRingVfx(x, z, 8.2, 0x62e688, 0.85);
+        this.spawnRingVfx(x, z, 5.2, 0xdf58ff, 0.7);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnLightningArc(x + Math.cos(a) * 4.8, z + Math.sin(a) * 4.8, x, z, 0x62e688, true);
+        }
+        this.spawnBurstParticles(x, 1.5, z, 0x62e688, 36, 8.4);
+        this.spawnBurstParticles(x, 1.7, z, 0xdf58ff, 32, 7.6);
+        this.mana = this.maxMana;
+        if (this.player && !this.player.dead) {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 25);
+        }
+        break;
+      }
+      case 'arcane': {
+        this.spawnRingVfx(x, z, 8.4, 0xdf58ff, 0.82);
+        this.spawnRingVfx(x, z, 5.0, 0x7ce8ff, 0.62);
+        this.spawnBurstParticles(x, 1.4, z, 0xdf58ff, 34, 8.4);
+        this.spawnBurstParticles(x, 1.5, z, 0x7ce8ff, 22, 6.8);
+        break;
+      }
+      case 'squirrel': {
+        this.spawnRingVfx(x, z, 7.8, 0xffd166, 0.78);
+        this.spawnBurstParticles(x, 1.3, z, 0xffd166, 32, 8.2);
+        this.spawnBurstParticles(x, 1.2, z, 0x8df078, 22, 6.6);
+        break;
+      }
+      default: {
+        this.spawnRingVfx(x, z, 8.0, 0xf4c56a, 0.8);
+        this.spawnRingVfx(x, z, 4.8, 0xe05246, 0.58);
+        this.spawnBurstParticles(x, 1.4, z, 0xf4c56a, 34, 8.2);
+        this.spawnBurstParticles(x, 1.2, z, 0xe05246, 20, 6.4);
+        break;
+      }
+    }
+  }
+
+  private updateActiveBossSoul(dt: number): void {
+    const soul = this.activeBossSoul;
+    if (!soul) return;
+
+    if (soul.collected) {
+      this.bossSoulPostClaimTimer -= dt;
+      if (
+        this.bossSoulPostClaimTimer <= 0 &&
+        canEndTownRound(this.countRemainingHostileEnemies(), true)
+      ) {
+        this.activeBossSoul = null;
+        this.completeNodeVictory(false);
+      }
+      return;
+    }
+
+    const remEnemies = this.countRemainingHostileEnemies();
+    const unsealed = canUnsealBossSoul(remEnemies);
+    if (soul.sealed && unsealed) {
+      soul.sealed = false;
+      this.spawnRingVfx(soul.x, soul.z, 5.4, soul.spec.primaryHex, 0.75);
+      this.spawnFloatText(soul.x, 2.7, soul.z, 'SOUL UNSEALED!', soul.spec.cssColor);
+      this.callbacks.onBanner(
+        `✨ ALL ENEMIES SLAIN — CLAIM ${soul.spec.label.toUpperCase()} TO END THE ROUND!`
+      );
+    } else if (!unsealed) {
+      soul.sealed = true;
+    }
+
+    soul.age += dt;
+    if (soul.sealedToastCooldown > 0) {
+      soul.sealedToastCooldown = Math.max(0, soul.sealedToastCooldown - dt);
+    }
+    const bobY = 1.35 + Math.sin(soul.age * 3.8) * 0.24;
+    soul.visual.core.position.y = bobY;
+    soul.visual.core.rotation.y += dt * 2.4;
+    soul.visual.core.rotation.x += dt * 1.1;
+    soul.visual.outerRing.position.y = bobY;
+    soul.visual.outerRing.rotation.z += dt * 2.2;
+    soul.visual.outerRing.rotation.y += dt * 1.4;
+    soul.visual.innerRing.position.y = bobY;
+    soul.visual.innerRing.rotation.x -= dt * 2.6;
+    soul.visual.innerRing.rotation.z -= dt * 1.5;
+    soul.visual.orbitGroup.position.y = bobY;
+    soul.visual.orbitGroup.rotation.y += dt * (soul.spec.autoAbsorbStream ? 4.4 : 2.8);
+    const beamPulse = 0.85 + Math.sin(soul.age * 5.2) * 0.22;
+    soul.visual.beam.scale.set(beamPulse, 1, beamPulse);
+
+    soul.vfxTimer -= dt;
+    if (soul.vfxTimer <= 0) {
+      soul.vfxTimer = 0.22;
+      this.spawnBurstParticles(soul.x, bobY, soul.z, soul.spec.primaryHex, 2, 2.4);
+    }
+
+    const player = this.player;
+    if (!player || player.dead) return;
+
+    // Town round cannot end until ALL currently spawned enemies are dead!
+    if (soul.sealed) {
+      const dToSoul = Math.hypot(player.x - soul.x, player.z - soul.z);
+      if (dToSoul <= soul.spec.pickupRadius + 1.1 && soul.sealedToastCooldown <= 0) {
+        soul.sealedToastCooldown = 1.4;
+        this.spawnFloatText(soul.x, 2.5, soul.z, `SLAY ${remEnemies} ENEMIES FIRST!`, '#ffb84d');
+      }
+      return;
+    }
+
+    const step = stepBossSoulPickup(soul, player.x, player.z, soul.spec, dt);
+    soul.x = step.x;
+    soul.z = step.z;
+    soul.visual.root.position.set(soul.x, 0, soul.z);
+
+    // Visual automatic absorption stream for Rival Necromancer souls!
+    if (step.pulling && step.streamingAutoAbsorb && Math.random() < 0.65) {
+      this.spawnLightningArc(soul.x, soul.z, player.x, player.z, soul.spec.primaryHex, false);
+      this.spawnBurstParticles(
+        (soul.x + player.x) * 0.5,
+        1.35,
+        (soul.z + player.z) * 0.5,
+        soul.spec.secondaryHex,
+        3,
+        3.8
+      );
+    }
+
+    if (step.collected) {
+      soul.collected = true;
+      this.arena.scene.remove(soul.visual.root);
+      this.triggerBossSoulExplosion(player.x, player.z, soul.spec);
+      this.bossSoulPostClaimTimer = 0.9;
+    }
+  }
+
+  private completeNodeVictory(skipDecisionDialogue = false): void {
+    if (this.battleEnded) return;
+
+    // Trigger 7.4s Boss-Player Decision Dialogue scene with Heroic Town-Themed Music on decision points!
+    const decisionKind = resolveDecisionDialogueKind(this.activeNode);
+    if (!skipDecisionDialogue && decisionKind && !this.decisionDialoguePlayed) {
+      this.startDecisionDialogueCutscene(decisionKind);
+      return;
+    }
+
+    this.syncPersistentGolems();
+    telemetry.log('battle_end', {
+      outcome: 'victory',
+      nodeId: this.activeNode?.id ?? 'unknown',
+      nodeName: this.activeNode?.name ?? 'unknown',
+      durationSec: +this.battleElapsed.toFixed(1),
+      kills: this.battleKills,
+      playerHpPct: this.player ? Math.round((this.player.hp / Math.max(1, this.player.maxHp)) * 100) : 0,
+      royalGold: Math.round(this.campaignState.royalGold),
+      stolenGold: Math.round(this.campaignState.stolenGold),
+    });
+    if (this.activeNode?.type === 'castle') {
+      this.startAscensionCutscene(this.activeNode);
+    } else {
+      this.battleEnded = true;
+      this.paused = true;
+      this.input.resetAll();
+      sound.setMusicTheme(this.activeNode?.townTheme ?? 'neutral');
+      sound.setMusicMood(decisionKind ? 'heroic' : 'title');
+      sound.playVictory();
+      this.callbacks.onNodeVictory(this.activeNode);
+    }
+  }
+
+  private startPlayerDeathScene(reason: string, killerLabel?: string): void {
+    if (this.cutsceneMode === 'player_death' || this.battleEnded) return;
+    const replay = this.finalizeDeathReplay(reason, killerLabel);
+    this.pendingDefeatReason = reason;
+    this.pendingDefeatReplay = replay;
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    this.playerDeathPos = { x: px, z: pz };
+
+    // Clone materials on the Necromancer rig so opacity fade only affects the player
+    this.playerDeathFadeMats = [];
+    if (this.player) {
+      this.player.dead = true;
+      this.player.rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          const cloned = obj.material.clone();
+          cloned.transparent = true;
+          cloned.opacity = 1;
+          obj.material = cloned;
+          this.playerDeathFadeMats.push(cloned);
+        }
+      });
+    }
+
+    this.cutsceneMode = 'player_death';
+    this.cutsceneDuration = PLAYER_DEATH_SCENE_CONFIG.durationSec;
+    this.cutsceneTimer = this.cutsceneDuration;
+    this.cutsceneVfxTimer = 0;
+    this.cutsceneBanner = {
+      mode: 'none',
+      speaker: '',
+      role: '',
+      quote: '',
+      accentColor: '#c93338',
+    };
+    this.arena.shieldGroup.visible = false;
+    this.input.resetAll();
+    this.arena.addShake(0.6);
+    this.arena.setTargetZoom(PLAYER_DEATH_SCENE_CONFIG.zoomFrustum);
+    this.arena.setSpotlight(true, px, pz, 0x62e688);
+    this.spawnBurstParticles(px, 0.9, pz, PALETTE.necroGlow, 22, 4.4);
+    sound.playPlayerDeathSlowMo();
+  }
+
   private spawnNodeBoss(): void {
     if (!this.activeNode) return;
     this.bossSpawned = true;
@@ -1372,6 +1983,13 @@ export class GameEngine {
     if (bossKind === 'rival_necromancer') {
       boss.rivalMaxSpellTier = 2;
     }
+    if (bossKind === 'omniking') {
+      this.omnikingStage = 1;
+      this.omnikingAmbientStormTimer = 2.6;
+      this.omnikingRivalTriggerStage = pickOmnikingRivalStage();
+      this.omnikingRivalSpawned = false;
+      this.omnikingRivalUnit = null;
+    }
     this.activeBoss = boss;
     this.bossSpawnedAtSec = this.battleElapsed;
     telemetry.log('boss_spawn', {
@@ -1382,8 +2000,8 @@ export class GameEngine {
     });
 
     if (bossKind === 'rival_necromancer') {
-      // Rival Necromancer arrives commanding their own crimson skeleton horde!
-      this.spawnRivalHorde(bx, bz, 8);
+      // Rival Necromancer arrives commanding a massive crimson skeleton legion!
+      this.spawnRivalHorde(bx, bz, RIVAL_NECRO_TUNING.bossInitialHorde);
       sound.playRivalNecroArrival();
       this.arena.addShake(0.55);
       sound.setMusicMood('boss');
@@ -1457,6 +2075,30 @@ export class GameEngine {
         return;
       }
 
+      // Live dissolved-battlefield backdrop behind the Game Over menu!
+      if (this.gameOverBgActive) {
+        this.gameOverBgVfxTimer -= clampedDt;
+        if (this.gameOverBgVfxTimer <= 0) {
+          this.gameOverBgVfxTimer = 0.14;
+          const ox = this.playerDeathPos.x + (Math.random() - 0.5) * 2.4;
+          const oz = this.playerDeathPos.z + (Math.random() - 0.5) * 2.4;
+          this.spawnBurstParticles(
+            ox,
+            0.35 + Math.random() * 0.9,
+            oz,
+            Math.random() > 0.45 ? PALETTE.necroGlow : 0x8d9aa6,
+            2,
+            1.65
+          );
+        }
+        this.vfx.updateAll(clampedDt);
+        const orbitX = this.playerDeathPos.x + Math.cos(this.battleElapsed * 0.24) * 1.4;
+        const orbitZ = this.playerDeathPos.z + Math.sin(this.battleElapsed * 0.24) * 1.4;
+        this.arena.updateCamera(orbitX, orbitZ, clampedDt, 0.7);
+        this.arena.render();
+        return;
+      }
+
       // Gentle idle turntable + roaring 3D fire animation on title screen
       if (this.titleFireActive) {
         if (this.titleFireLight) {
@@ -1502,7 +2144,12 @@ export class GameEngine {
       const snap = this.input.poll(pRef?.x ?? 0, pRef?.z ?? 0);
       this.lastGamepadConnected = snap.gamepadConnected;
 
-      if (snap.skipCutscenePressed && elapsed >= 0.55) {
+      if (
+        snap.skipCutscenePressed &&
+        elapsed >= 0.55 &&
+        this.cutsceneMode !== 'boss_death' &&
+        this.cutsceneMode !== 'player_death'
+      ) {
         this.finishCutscene();
         this.arena.render();
         return;
@@ -1690,57 +2337,67 @@ export class GameEngine {
             this.cutsceneBanner = {
               mode: 'town_teleport',
               speaker: targetNode?.name ?? 'Next Town',
-              role: `🌀 Horde Materializing · Realm ${targetState.realmLevel}`,
-              quote: `"The rift erupts in ${targetNode?.name ?? 'the town'} — your Necromancer and full undead horde step forth for conquest!"`,
+              role: `💀 Horde Rising From the Earth · Realm ${targetState.realmLevel}`,
+              quote: `"The ground splits in blinding necromantic light — your Necromancer and undead horde claw upward out of the soil of ${targetNode?.name ?? 'the town'}!"`,
               accentColor: '#78e08f',
             };
             this.hideHordeForArrivalBeam();
-            this.arena.addShake(0.38);
+            this.arena.addShake(0.48);
             this.arena.restorePlayerZoom();
             this.arena.setSpotlight(true, 0, 0, PALETTE.necroGlow);
-            this.spawnRingVfx(0, 0, 7.5, 0x9b5de5, 0.7);
-            this.spawnRingVfx(0, 0, 5.2, PALETTE.necroGlow, 0.65);
-            this.spawnBurstParticles(0, 1.4, 0, PALETTE.necroGlow, 24, 7.2);
+            this.spawnRingVfx(0, 0, 8.2, 0xffe07a, 0.85);
+            this.spawnRingVfx(0, 0, 5.8, PALETTE.necroGlow, 0.78);
+            // Erupting dirt & blinding light burst right as the earth cracks open!
+            this.spawnBurstParticles(0, 0.4, 0, 0x6b4c32, 26, 7.6);
+            this.spawnBurstParticles(0, 0.8, 0, 0xffe89e, 18, 6.8);
+            this.spawnBurstParticles(0, 1.1, 0, PALETTE.necroGlow, 22, 7.4);
             sound.playTeleport();
           }
 
-          // Phase 2: Necromancer, Lieutenants & Skeleton Horde materialize down out of portal beams!
+          // Phase 2 (2.0s): Erupting light & dirt as the Necromancer & horde crawl out of the ground!
           const p = tp.progress;
-          const easeOut = 1 - (1 - p) * (1 - p);
           for (let i = 0; i < this.units.length; i++) {
             const u = this.units[i];
             if (u.dead || u.faction !== 'player') continue;
-            const stagger = u.kind === 'necromancer' ? 0 : Math.min(0.32, (i % 7) * 0.045);
-            const localP = Math.max(0, Math.min(1, (p - stagger) / Math.max(0.15, 1 - stagger)));
-            const localEase = 1 - (1 - localP) * (1 - localP);
+            const stagger = u.kind === 'necromancer' ? 0 : Math.min(0.28, (i % 7) * 0.042);
+            const localP = Math.max(0, Math.min(1, (p - stagger) / Math.max(0.18, 1 - stagger)));
+            const pose = computeGroundEmergeArrival(localP);
             const baseScale = UNIT_STATS[u.kind].scale;
-            const horiz = 0.12 + localEase * 0.88;
-            const vert = 2.4 - localEase * 1.4;
-            u.rig.root.scale.set(baseScale * horiz, baseScale * vert, baseScale * horiz);
-            u.rig.root.position.set(u.x, (1 - localEase) * 2.8, u.z);
-            u.rig.body.rotation.y += clampedDt * (1 - localEase) * 8.0;
+            u.rig.root.scale.set(baseScale, baseScale, baseScale);
+            u.rig.root.position.set(u.x, pose.emergeY, u.z);
+            u.rig.body.rotation.x = pose.crawlPitch;
+            u.rig.weaponPivot.rotation.x = -0.65 + pose.clawArmWave;
+            u.rig.leftLeg.rotation.x = pose.clawArmWave * 0.6;
+            u.rig.rightLeg.rotation.x = -pose.clawArmWave * 0.6;
           }
 
+          const arrPose = computeGroundEmergeArrival(p);
           this.cutsceneVfxTimer -= clampedDt;
-          if (this.cutsceneVfxTimer <= 0) {
-            this.cutsceneVfxTimer = 0.12;
+          if (this.cutsceneVfxTimer <= 0 && arrPose.eruptionIntensity > 0.08) {
+            this.cutsceneVfxTimer = 0.085;
             const a = Math.random() * Math.PI * 2;
-            const r = Math.random() * 4.5;
-            this.spawnRingVfx(Math.cos(a) * r, Math.sin(a) * r, 1.4 + easeOut * 1.2, PALETTE.necroGlow, 0.35);
+            const r = Math.random() * 5.2;
+            const gx = Math.cos(a) * r;
+            const gz = Math.sin(a) * r;
+            // Flying earth/dirt clods + glowing necromantic fissure light erupting from the soil!
+            this.spawnBurstParticles(gx, 0.25, gz, Math.random() > 0.35 ? 0x6b4c32 : 0x453222, 6, 5.4);
             this.spawnBurstParticles(
-              Math.cos(a) * r,
-              0.7 + (1 - easeOut) * 2.0,
-              Math.sin(a) * r,
-              Math.random() > 0.4 ? PALETTE.necroGlow : 0xb994ff,
+              gx,
+              0.55 + p * 0.9,
+              gz,
+              Math.random() > 0.4 ? PALETTE.necroGlow : 0xffe89e,
               4,
-              4.2
+              4.6
             );
+            if (Math.random() < 0.45) {
+              this.spawnRingVfx(gx, gz, 1.4 + p * 1.4, PALETTE.necroGlow, 0.42);
+            }
           }
 
           const arrX = this.player?.x ?? 0;
           const arrZ = this.player?.z ?? 0;
-          this.arena.setSpotlight(true, arrX, arrZ, PALETTE.necroGlow);
-          this.arena.updateCamera(arrX, arrZ, clampedDt, (1 - easeOut) * 1.2);
+          this.arena.setSpotlight(true, arrX, arrZ, p < 0.35 ? 0xffe89e : PALETTE.necroGlow);
+          this.arena.updateCamera(arrX, arrZ, clampedDt, (1 - p) * 0.75);
         }
       } else if (this.cutsceneMode === 'dragon_arrival' && this.dragonCutsceneUnit) {
         const dr = computeDragonArrivalPhase(elapsed);
@@ -1932,6 +2589,121 @@ export class GameEngine {
           this.arena.setSpotlight(true, dragon.x, dragon.z, elColor);
           this.arena.updateCamera(dragon.x, dragon.z, clampedDt, 1.25);
         }
+      } else if (this.cutsceneMode === 'boss_death') {
+        const sample = evaluateBossDeathScene(elapsed);
+        const bx = this.bossDeathPos.x;
+        const bz = this.bossDeathPos.z;
+        const deadBoss = this.bossDeathUnit;
+        const primary = this.bossDeathSpec?.primaryHex ?? PALETTE.kingGold;
+
+        if (deadBoss) {
+          const baseScale = UNIT_STATS[deadBoss.kind].scale;
+          if (!sample.shouldBurst) {
+            const jx = Math.sin(elapsed * 68) * sample.shudderAmp;
+            const jz = Math.cos(elapsed * 61) * sample.shudderAmp;
+            deadBoss.rig.root.position.set(bx + jx, sample.liftY, bz + jz);
+            deadBoss.rig.root.scale.setScalar(baseScale * sample.scaleCollapse);
+            deadBoss.rig.body.rotation.y += clampedDt * 5.2;
+            for (const mesh of deadBoss.rig.hitFlashMeshes) {
+              const mat = mesh.material as THREE.MeshStandardMaterial;
+              mat.color.setHex(Math.floor(elapsed * 26) % 2 === 0 ? 0xffffff : primary);
+            }
+          } else {
+            if (!this.bossDeathBurstDone) {
+              this.triggerBossDeathShatter(bx, bz, this.bossDeathSpec);
+            }
+            deadBoss.rig.root.visible = false;
+          }
+        }
+
+        this.cutsceneVfxTimer -= clampedDt;
+        if (this.cutsceneVfxTimer <= 0 && !sample.shouldBurst) {
+          this.cutsceneVfxTimer = 0.08;
+          this.spawnBurstParticles(bx, 1.2 + sample.liftY, bz, primary, 5, 5.2);
+        }
+
+        this.arena.setSpotlight(true, bx, bz, primary);
+        this.arena.updateCamera(bx, bz, clampedDt, 1.15);
+      } else if (this.cutsceneMode === 'player_death') {
+        const sample = evaluatePlayerDeathScene(elapsed);
+        const px = this.playerDeathPos.x;
+        const pz = this.playerDeathPos.z;
+        const slowDt = clampedDt * sample.timeScale;
+
+        // Keep ambient battlefield alive in slow motion around the falling Necromancer!
+        this.updateVisualsAndCleanup(slowDt);
+
+        if (pRef) {
+          pRef.rig.root.position.set(px, 0, pz);
+          pRef.rig.body.rotation.x = sample.kneelPitch;
+          pRef.rig.body.position.y = -sample.kneelPitch * 0.42;
+          pRef.rig.weaponPivot.rotation.x = sample.kneelPitch * 1.1;
+
+          for (const mat of this.playerDeathFadeMats) {
+            mat.opacity = sample.bodyOpacity;
+          }
+          if (sample.bodyOpacity <= 0.01) {
+            pRef.rig.root.visible = false;
+          }
+        }
+
+        this.cutsceneVfxTimer -= clampedDt;
+        if (this.cutsceneVfxTimer <= 0) {
+          this.cutsceneVfxTimer = sample.fadeActive ? 0.045 : 0.095;
+          const burstCount = Math.max(2, Math.round(4 * sample.particleIntensity));
+          this.spawnBurstParticles(
+            px + (Math.random() - 0.5) * 0.9,
+            0.35 + Math.random() * 1.25,
+            pz + (Math.random() - 0.5) * 0.9,
+            Math.random() > 0.35 ? PALETTE.necroGlow : 0xb9f5d8,
+            burstCount,
+            2.6
+          );
+          if (sample.fadeActive && Math.random() < 0.45) {
+            this.spawnBurstParticles(px, 0.9, pz, 0x3b2a4d, 3, 2.0);
+          }
+        }
+
+        this.arena.setSpotlight(true, px, pz, sample.fadeActive ? 0x4bc98a : 0xc93338);
+        this.arena.updateCamera(px, pz, clampedDt, 0.85);
+      } else if (this.cutsceneMode === 'decision_dialogue' && this.decisionDialogueScript) {
+        const script = this.decisionDialogueScript;
+        const beat = getActiveDecisionBeat(script, elapsed);
+        this.cutsceneBanner = {
+          mode: 'decision_dialogue',
+          speaker: beat.speaker,
+          role: beat.role,
+          quote: beat.quote,
+          accentColor: beat.accentColor,
+        };
+
+        const frame = computeTwoShotCameraFrame(this.decisionPlayerPos, this.decisionBossPos);
+        if (this.decisionBossRig) {
+          // Gentle breathing/kneeling idle & wing flutter for Dragon parley
+          this.decisionBossRig.position.y = Math.sin(elapsed * 2.8) * 0.06;
+        }
+        if (pRef) {
+          pRef.rig.weaponPivot.rotation.x = beat.speakerSide === 'player' ? -0.55 + Math.sin(elapsed * 4.5) * 0.14 : -0.15;
+        }
+
+        this.cutsceneVfxTimer -= clampedDt;
+        if (this.cutsceneVfxTimer <= 0) {
+          this.cutsceneVfxTimer = 0.22;
+          const focusPos = beat.speakerSide === 'boss' ? this.decisionBossPos : this.decisionPlayerPos;
+          const vfxHex = beat.speakerSide === 'boss' ? script.spotlightHex : PALETTE.necroGlow;
+          this.spawnBurstParticles(
+            focusPos.x + (Math.random() - 0.5) * 1.4,
+            0.8 + Math.random() * 1.1,
+            focusPos.z + (Math.random() - 0.5) * 1.4,
+            vfxHex,
+            3,
+            2.6
+          );
+        }
+
+        const spotPos = beat.speakerSide === 'boss' ? this.decisionBossPos : this.decisionPlayerPos;
+        this.arena.setSpotlight(true, spotPos.x, spotPos.z, beat.speakerSide === 'boss' ? script.spotlightHex : PALETTE.necroGlow);
+        this.arena.updateCamera(frame.camX, frame.camZ, clampedDt, 1.0);
       }
 
       this.updateParticles(clampedDt);
@@ -2159,7 +2931,14 @@ export class GameEngine {
         this.shieldActiveTimer = 1;
         this.arena.shieldGroup.visible = true;
         this.arena.shieldGroup.position.set(player.x, 0, player.z);
-        this.arena.shieldGroup.rotation.y += clampedDt * 3.8;
+        this.arena.shieldGroup.rotation.y += clampedDt * 2.8;
+        // Bob each orbiting floating skull around the Necromancer
+        for (const child of this.arena.shieldGroup.children) {
+          if (child.userData.isBoneShieldSkull) {
+            const idx = (child.userData.skullIndex as number) ?? 0;
+            child.position.y = 1.05 + Math.sin(this.battleElapsed * 5.2 + idx * 1.05) * 0.16;
+          }
+        }
       } else {
         this.shieldActiveTimer = 0;
         this.arena.shieldGroup.visible = false;
@@ -2206,18 +2985,25 @@ export class GameEngine {
       this.arena.updateCamera(player.x, player.z, clampedDt);
     }
 
-    // 3. Wave & Royal Gold Pool Progression + Thematic Environmental Hazards
+    // 3. Wave & Royal Gold Pool Progression + Thematic Environmental Hazards + Boss Soul Pickup
+    this.updateActiveBossSoul(clampedDt);
+    if (this.battleEnded || this.paused) {
+      this.arena.render();
+      return;
+    }
     this.updateWaveAndEconomy(clampedDt);
     if (this.battleEnded || this.paused) {
       this.arena.render();
       return;
     }
-    this.hazards.tickSpawner(clampedDt, {
-      waveIndex: this.waveIndex,
-      totalWaves: this.totalWaves,
-      battleElapsed: this.battleElapsed,
-      realmLevel: this.campaignState?.realmLevel ?? 1,
-    });
+    if (!this.activeBossSoul) {
+      this.hazards.tickSpawner(clampedDt, {
+        waveIndex: this.waveIndex,
+        totalWaves: this.totalWaves,
+        battleElapsed: this.battleElapsed,
+        realmLevel: this.campaignState?.realmLevel ?? 1,
+      });
+    }
 
     // 4. Horde & Defender AI (Spatial Hash + Boid Separation + Threat-Weighted Frontline Distribution)
     this.updateUnitsAI(clampedDt);
@@ -2255,6 +3041,8 @@ export class GameEngine {
 
   private updateWaveAndEconomy(dt: number): void {
     if (this.battleEnded) return;
+    // Once the Boss Soul has dropped, pause waves & Royal Gold ticks — stay in town until player claims the Boss Soul!
+    if (this.activeBossSoul) return;
 
     const livingEnemies = this.countFaction('enemy');
 
@@ -2291,11 +3079,7 @@ export class GameEngine {
     if (this.campaignState.royalGold >= 100) {
       const reason =
         'The Royal Gold Pool reached 100%. The Crown funded an unstoppable Crusade that overwhelmed your army.';
-      const replay = this.finalizeDeathReplay(reason, 'Royal Crusade (100% Royal Gold)');
-      this.battleEnded = true;
-      this.paused = true;
-      this.input.resetAll();
-      this.callbacks.onDefeat(reason, replay);
+      this.startPlayerDeathScene(reason, 'Royal Crusade (100% Royal Gold)');
       return;
     }
 
@@ -2462,36 +3246,199 @@ export class GameEngine {
         this.bossReinforceTimer = 11.5;
       }
     } else if (this.activeBoss && !this.activeBoss.dead) {
+      if (this.activeBoss.kind === 'omniking') {
+        this.updateOmnikingMultiStage(dt);
+      }
       // Periodically send small defender squads during boss fights so you always have corpses to raise/explode!
       this.bossReinforceTimer -= dt;
       if (this.bossReinforceTimer <= 0 && livingEnemies <= 7) {
         this.bossReinforceTimer = 12.5;
         this.spawnDefenderRing(5, 1, 0, 1, computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5), 1, 0, 0);
       }
-    } else if (this.activeBoss && this.activeBoss.dead && livingEnemies <= 2) {
-      // Node conquered!
-      this.syncPersistentGolems();
-      telemetry.log('battle_end', {
-        outcome: 'victory',
-        nodeId: this.activeNode?.id ?? 'unknown',
-        nodeName: this.activeNode?.name ?? 'unknown',
-        durationSec: +this.battleElapsed.toFixed(1),
-        kills: this.battleKills,
-        playerHpPct: this.player ? Math.round((this.player.hp / Math.max(1, this.player.maxHp)) * 100) : 0,
-        royalGold: Math.round(this.campaignState.royalGold),
-        stolenGold: Math.round(this.campaignState.stolenGold),
-      });
-      if (this.activeNode?.type === 'castle') {
-        this.startAscensionCutscene(this.activeNode);
-      } else {
-        this.battleEnded = true;
-        this.paused = true;
-        this.input.resetAll();
-        sound.setMusicMood('title');
-        sound.playVictory();
-        this.callbacks.onNodeVictory(this.activeNode);
+    } else if (this.activeBoss && this.activeBoss.dead && !this.activeBossSoul && this.cutsceneMode !== 'boss_death') {
+      // Fallback safeguard: ensure Boss Soul drops if boss died outside normal boss_death hook
+      const spec = resolveBossSoulSpec(
+        this.activeBoss.kind,
+        this.activeNode?.townTheme,
+        this.activeBoss.bossName
+      );
+      this.spawnBossSoulPickup(this.activeBoss.x, this.activeBoss.z, spec);
+    }
+  }
+
+  private updateOmnikingMultiStage(dt: number): void {
+    const boss = this.activeBoss;
+    if (!boss || boss.dead || boss.kind !== 'omniking') return;
+
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+    const targetSpec = resolveOmnikingStage(hpRatio);
+
+    // Stage Transition!
+    if (targetSpec.stage > this.omnikingStage) {
+      this.omnikingStage = targetSpec.stage;
+      this.arena.addShake(0.82);
+      sound.playBossHorn();
+      this.spawnFloatText(boss.x, 4.9, boss.z, `STAGE ${targetSpec.stage}!`, targetSpec.accentCss);
+      this.callbacks.onBanner(targetSpec.bannerText);
+      this.spawnRingVfx(boss.x, boss.z, 11.5, targetSpec.accentHex, 0.9);
+      this.spawnBurstParticles(boss.x, 2.0, boss.z, targetSpec.accentHex, 36, 9.2);
+
+      // Immediate celebratory elemental ring announcing newly awakened elements
+      for (let i = 0; i < targetSpec.activeElements.length; i++) {
+        const el = targetSpec.activeElements[i];
+        const a = (i / targetSpec.activeElements.length) * Math.PI * 2 + this.battleElapsed;
+        const rx = boss.x + Math.cos(a) * 6.5;
+        const rz = boss.z + Math.sin(a) * 6.5;
+        this.spawnOmnikingAmbientElementBurst(el, boss, targetSpec, rx, rz);
+      }
+
+      // If the Rival Necromancer is already on the field, empower them to the new stage!
+      if (this.omnikingRivalUnit && !this.omnikingRivalUnit.dead) {
+        this.empowerOmnikingRival(targetSpec.stage);
       }
     }
+
+    // Random-Stage Rival Necromancer Ambush Event inside the Omniking fight!
+    if (
+      !this.omnikingRivalSpawned &&
+      this.omnikingStage >= this.omnikingRivalTriggerStage &&
+      (this.omnikingStage > 1 || this.battleElapsed - this.bossSpawnedAtSec >= 4.5)
+    ) {
+      this.omnikingRivalSpawned = true;
+      this.spawnOmnikingRivalEvent(this.omnikingStage);
+    }
+
+    // Escalating arena-wide elemental damage everywhere (Fire, Ice, Lightning, Arcane!)
+    this.omnikingAmbientStormTimer -= dt;
+    if (this.omnikingAmbientStormTimer <= 0) {
+      this.omnikingAmbientStormTimer = targetSpec.ambientStormIntervalSec;
+      const elems = targetSpec.activeElements;
+      const maxR = Math.max(6, this.arena.arenaRadius - 2.4);
+      for (let i = 0; i < targetSpec.ambientStormBurstCount; i++) {
+        const el = elems[(this.omniCycleIdx + i) % elems.length];
+        // Blend arena-wide chaos everywhere with occasional pressure near the player
+        let tx: number;
+        let tz: number;
+        if (i === 0 && this.player && !this.player.dead) {
+          tx = this.player.x + (Math.random() - 0.5) * 6.5;
+          tz = this.player.z + (Math.random() - 0.5) * 6.5;
+        } else {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * maxR;
+          tx = Math.cos(a) * r;
+          tz = Math.sin(a) * r;
+        }
+        this.spawnOmnikingAmbientElementBurst(el, boss, targetSpec, tx, tz);
+      }
+    }
+  }
+
+  private spawnOmnikingAmbientElementBurst(
+    el: OmnikingElement,
+    boss: Unit,
+    stageSpec: (typeof OMNIKING_STAGES)[number],
+    x: number,
+    z: number
+  ): void {
+    const vis = OMNIKING_ELEMENT_VISUALS[el];
+    const dmg = Math.max(14, Math.round(boss.damage * stageSpec.ambientStormDamageMult));
+    const delay = el === 'lightning' ? 0.92 : el === 'arcane' ? 1.05 : 1.12;
+    const hazardKind = el === 'fire' ? 'fireball' : el === 'lightning' ? 'lightning' : undefined;
+    this.spawnTelegraphAoE(
+      x,
+      z,
+      stageSpec.ambientStormRadius,
+      delay,
+      dmg,
+      'enemy',
+      vis.hex,
+      hazardKind,
+      `Omniking's ${vis.label}`
+    );
+    if (el === 'fire') {
+      this.spawnFirePillarVfx(x, z, 1.35, 0xff5a18, 4.4);
+    } else if (el === 'ice') {
+      this.spawnIceSpiresVfx(x, z, 1.9, 4);
+    } else if (el === 'lightning') {
+      this.vfx.spawnSkyLightningBolt(x, z, 0xb78cff);
+    } else {
+      this.spawnRingVfx(x, z, stageSpec.ambientStormRadius * 0.9, 0xdf58ff, 0.72);
+      this.spawnBurstParticles(x, 1.2, z, 0xdf58ff, 8, 5.2);
+    }
+  }
+
+  private spawnOmnikingRivalEvent(stage: OmnikingStageNumber): void {
+    const scaling = computeOmnikingRivalScaling(stage);
+    const { x: rx, z: rz } = computeClearBossSpawnPos(
+      this.arena.arenaRadius,
+      this.player?.x ?? 0,
+      this.player?.z ?? 0,
+      (Math.random() - 0.5) * 0.6
+    );
+    const rival = this.spawnUnit('rival_necromancer', 'enemy', rx, rz);
+    rival.enteringArena = false;
+    rival.isBoss = false; // Event rival intruder — slaying grants huge bounty without ending Omniking!
+    rival.isOmnikingRival = true;
+    rival.omnikingRivalStage = stage;
+    rival.bossName = scaling.title;
+    rival.maxHp = Math.round(rival.maxHp * scaling.hpMult);
+    rival.hp = rival.maxHp;
+    rival.damage = Math.round(rival.damage * scaling.damageMult);
+    rival.rivalMaxSpellTier = scaling.maxSpellTier;
+    const baseScale = UNIT_STATS.rival_necromancer.scale * scaling.scaleMult;
+    rival.rig.root.scale.set(baseScale, baseScale, baseScale);
+
+    this.omnikingRivalUnit = rival;
+    this.spawnRivalHorde(rx, rz, scaling.minionCount);
+    sound.playRivalNecroArrival();
+    this.arena.addShake(0.6);
+    this.spawnRingVfx(rx, rz, 6.2, 0xff3864, 0.85);
+    this.spawnBurstParticles(rx, 1.5, rz, 0xff3864, 24, 6.8);
+    this.spawnFloatText(rx, 3.3, rz, `RIVAL INVASION · STAGE ${stage}!`, '#ff4d6d');
+    this.callbacks.onBanner(
+      `💀 ${scaling.title.toUpperCase()} INVADES THE ETERNAL THRONE WITH ${scaling.minionCount} UNDEAD!`
+    );
+    telemetry.log('special_event_trigger', {
+      event: 'omniking_rival_necromancer',
+      stage,
+      rivalTitle: scaling.title,
+      rivalHp: rival.maxHp,
+    });
+    if (this.cutsceneMode === 'none') {
+      this.startSpecialEventCutscene('rival_necromancer', rival, rx, rz, {
+        bossName: scaling.title,
+      });
+    }
+  }
+
+  private empowerOmnikingRival(newStage: OmnikingStageNumber): void {
+    const rival = this.omnikingRivalUnit;
+    if (!rival || rival.dead) return;
+    const prevStage = (rival.omnikingRivalStage ?? 1) as OmnikingStageNumber;
+    if (newStage <= prevStage) return;
+
+    const prevScale = computeOmnikingRivalScaling(prevStage);
+    const nextScale = computeOmnikingRivalScaling(newStage);
+    const hpRatio = rival.hp / Math.max(1, rival.maxHp);
+    const hpMultStep = nextScale.hpMult / prevScale.hpMult;
+    const dmgMultStep = nextScale.damageMult / prevScale.damageMult;
+
+    rival.omnikingRivalStage = newStage;
+    rival.bossName = nextScale.title;
+    rival.maxHp = Math.round(rival.maxHp * hpMultStep);
+    rival.hp = Math.min(rival.maxHp, Math.round(rival.maxHp * Math.min(1, hpRatio + 0.25)));
+    rival.damage = Math.round(rival.damage * dmgMultStep);
+    rival.rivalMaxSpellTier = nextScale.maxSpellTier;
+    const visualScale = UNIT_STATS.rival_necromancer.scale * nextScale.scaleMult;
+    rival.rig.root.scale.set(visualScale, visualScale, visualScale);
+
+    this.spawnRivalHorde(rival.x, rival.z, 3);
+    this.spawnRingVfx(rival.x, rival.z, 5.4, 0xff3864, 0.78);
+    this.spawnBurstParticles(rival.x, 1.5, rival.z, 0xdf58ff, 20, 6.2);
+    this.spawnFloatText(rival.x, 3.4, rival.z, `RIVAL EMPOWERED · STAGE ${newStage}!`, '#ff4d6d');
+    this.callbacks.onBanner(
+      `💀 ${nextScale.title.toUpperCase()} GROWS STRONGER WITH STAGE ${newStage}!`
+    );
   }
 
   private syncPersistentGolems(): void {
@@ -3348,9 +4295,9 @@ export class GameEngine {
         const cTune = BOSS_ATTACK_TUNING.champion;
 
         if (u.kind === 'king_fire') {
-          const move = moveIdx % 3;
+          const move = moveIdx % 5;
           if (move === 0) {
-            // COLOSSAL LARGE AoE: Sovereign Cataclysm (11.5m blazing inferno + 6 outer solar flares!)
+            // Move 1: Sovereign Cataclysm (11.5m blazing inferno + 6 outer solar flares!)
             u.specialTimer = 4.3;
             this.arena.addShake(0.42);
             this.spawnFloatText(u.x, 3.6, u.z, 'SOVEREIGN CATACLYSM!', '#ff7b29');
@@ -3397,9 +4344,10 @@ export class GameEngine {
                 `${bossLabel}'s Crown of Hellfire`
               );
             }
-          } else {
+          } else if (move === 2) {
             // Move 3: Royal Fire Ring (8 massive pillars encircling the King)
             u.specialTimer = 4.0;
+            this.spawnFloatText(u.x, 3.4, u.z, 'ROYAL FIRE RING!', '#ff9436');
             for (let k = 0; k < 8; k++) {
               const a = (k / 8) * Math.PI * 2 + this.battleElapsed * 0.5;
               this.spawnTelegraphAoE(
@@ -3414,11 +4362,55 @@ export class GameEngine {
                 `${bossLabel}'s Royal Fire Ring`
               );
             }
+          } else if (move === 3) {
+            // Move 4: Magma Cross-Barrage (X-shaped scorching volcanic cross sweeping outward!)
+            u.specialTimer = 3.8;
+            this.spawnFloatText(u.x, 3.5, u.z, 'MAGMA CROSS-BARRAGE!', '#ff5a18');
+            const dirs = [
+              [1, 1],
+              [-1, 1],
+              [1, -1],
+              [-1, -1],
+            ];
+            for (const [dx, dz] of dirs) {
+              for (let step = 1; step <= 2; step++) {
+                this.spawnTelegraphAoE(
+                  targetPos.x + dx * step * 3.6,
+                  targetPos.z + dz * step * 3.6,
+                  3.1,
+                  0.88 + step * 0.22,
+                  Math.round(u.damage * 1.15),
+                  'enemy',
+                  0xff4d14,
+                  'fireball',
+                  `${bossLabel}'s Magma Cross`
+                );
+              }
+            }
+          } else {
+            // Move 5: Cinder Meteor Spiral (8 spiraling meteor impacts tightening around the player!)
+            u.specialTimer = 3.9;
+            this.spawnFloatText(u.x, 3.5, u.z, 'CINDER METEOR SPIRAL!', '#ffb830');
+            for (let k = 0; k < 8; k++) {
+              const a = k * 0.85 + this.battleElapsed;
+              const r = 8.4 - k * 0.85;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * r,
+                targetPos.z + Math.sin(a) * r,
+                2.8,
+                0.78 + k * 0.14,
+                Math.round(u.damage * 1.12),
+                'enemy',
+                0xff7b29,
+                'fireball',
+                `${bossLabel}'s Cinder Spiral`
+              );
+            }
           }
         } else if (u.kind === 'king_ice') {
-          const move = moveIdx % 3;
+          const move = moveIdx % 5;
           if (move === 0) {
-            // COLOSSAL LARGE AoE: Absolute Winter (11.8m permafrost storm + 6 outer glacier spires!)
+            // Move 1: Absolute Winter (11.8m permafrost storm + 6 outer glacier spires!)
             u.specialTimer = 4.5;
             this.arena.addShake(0.42);
             this.spawnFloatText(u.x, 3.6, u.z, 'ABSOLUTE WINTER!', '#7beeff');
@@ -3467,7 +4459,7 @@ export class GameEngine {
                 `${bossLabel}'s Glacial Lance`
               );
             }
-          } else {
+          } else if (move === 2) {
             // Move 3: Frozen Bastion Nova (9.2m shattering frost ring around King)
             u.specialTimer = 4.1;
             this.spawnFloatText(u.x, 3.4, u.z, 'FROZEN BASTION!', '#7beeff');
@@ -3482,11 +4474,61 @@ export class GameEngine {
               undefined,
               `${bossLabel}'s Frozen Bastion`
             );
+          } else if (move === 3) {
+            // Move 4: Permafrost Prison Ring (8 frost pillars enclosing the player + central shatter!)
+            u.specialTimer = 4.1;
+            this.spawnFloatText(u.x, 3.5, u.z, 'PERMAFROST PRISON!', '#a4f4ff');
+            for (let k = 0; k < 8; k++) {
+              const a = (k / 8) * Math.PI * 2;
+              const px = targetPos.x + Math.cos(a) * 5.6;
+              const pz = targetPos.z + Math.sin(a) * 5.6;
+              this.spawnTelegraphAoE(
+                px,
+                pz,
+                2.7,
+                1.05,
+                Math.round(u.damage * 1.1),
+                'enemy',
+                0x8ce8ff,
+                undefined,
+                `${bossLabel}'s Permafrost Prison`
+              );
+            }
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              3.9,
+              1.55,
+              Math.round(u.damage * 1.25),
+              'enemy',
+              0x6ec9f0,
+              undefined,
+              `${bossLabel}'s Prison Shatter`
+            );
+          } else {
+            // Move 5: Blizzard Shatter Fan (6 sweeping cold-front blasts fanning out from King!)
+            u.specialTimer = 3.8;
+            this.spawnFloatText(u.x, 3.5, u.z, 'BLIZZARD SHATTER FAN!', '#7ce8ff');
+            const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
+            for (let k = -2; k <= 2; k++) {
+              const a = baseA + k * 0.27;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 8.2,
+                u.z + Math.sin(a) * 8.2,
+                3.4,
+                0.92 + Math.abs(k) * 0.14,
+                Math.round(u.damage * 1.16),
+                'enemy',
+                0x6ec9f0,
+                undefined,
+                `${bossLabel}'s Blizzard Fan`
+              );
+            }
           }
         } else if (u.kind === 'king_lightning') {
-          const move = moveIdx % 3;
+          const move = moveIdx % 5;
           if (move === 0) {
-            // COLOSSAL LARGE AoE: Royal Maelstrom (11.6m storm cataclysm + 6 outer thunderbolts!)
+            // Move 1: Royal Maelstrom (11.6m storm cataclysm + 6 outer thunderbolts!)
             u.specialTimer = 4.2;
             this.arena.addShake(0.42);
             this.spawnFloatText(u.x, 3.6, u.z, 'ROYAL MAELSTROM!', '#cfa6ff');
@@ -3532,9 +4574,10 @@ export class GameEngine {
                 `${bossLabel}'s Skyrend Volley`
               );
             }
-          } else {
+          } else if (move === 2) {
             // Move 3: 8-Pillar Storm Ring encircling the King
             u.specialTimer = 3.9;
+            this.spawnFloatText(u.x, 3.4, u.z, 'STORM RING!', '#b78cff');
             for (let k = 0; k < 8; k++) {
               const a = (k / 8) * Math.PI * 2;
               this.spawnTelegraphAoE(
@@ -3549,12 +4592,67 @@ export class GameEngine {
                 `${bossLabel}'s Storm Ring`
               );
             }
+          } else if (move === 3) {
+            // Move 4: Cross-Thunder Lattice (intersecting horizontal + vertical bolt lines!)
+            u.specialTimer = 3.7;
+            this.spawnFloatText(u.x, 3.5, u.z, 'CROSS-THUNDER LATTICE!', '#9cf0ff');
+            for (let k = -2; k <= 2; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + k * 3.4,
+                targetPos.z,
+                2.5,
+                0.85 + Math.abs(k) * 0.1,
+                Math.round(u.damage * 1.12),
+                'enemy',
+                0xc094ff,
+                'lightning',
+                `${bossLabel}'s Thunder Lattice`
+              );
+              if (k !== 0) {
+                this.spawnTelegraphAoE(
+                  targetPos.x,
+                  targetPos.z + k * 3.4,
+                  2.5,
+                  0.92 + Math.abs(k) * 0.1,
+                  Math.round(u.damage * 1.12),
+                  'enemy',
+                  0x8af0ff,
+                  'lightning',
+                  `${bossLabel}'s Thunder Lattice`
+                );
+              }
+            }
+          } else {
+            // Move 5: Tempest Blink-Strike (lightning warp near player + immediate 7.6m Thunderclad Nova!)
+            u.specialTimer = 3.9;
+            const prevX = u.x;
+            const prevZ = u.z;
+            const blinkA = Math.atan2(u.z - targetPos.z, u.x - targetPos.x) + (Math.random() > 0.5 ? 1.1 : -1.1);
+            u.x = targetPos.x + Math.cos(blinkA) * 5.2;
+            u.z = targetPos.z + Math.sin(blinkA) * 5.2;
+            this.clampToArena(u);
+            this.spawnLightningArc(prevX, prevZ, u.x, u.z, 0x8af0ff, true);
+            this.vfx.spawnSkyLightningBolt(u.x, u.z, 0xc094ff);
+            this.spawnFloatText(u.x, 3.5, u.z, 'TEMPEST BLINK-STRIKE!', '#8af0ff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              7.6,
+              1.1,
+              Math.round(u.damage * 1.24),
+              'enemy',
+              0xc094ff,
+              'lightning',
+              `${bossLabel}'s Tempest Blink-Strike`
+            );
           }
         } else if (u.kind === 'omniking') {
-          // THE OMNIKING: 4 colossal sovereign phases including a 13.5m Omnicrown Cataclysm + 8 outer blasts!
-          const phase = moveIdx % 4;
+          // THE OMNIKING: Multi-stage 6-move Sovereign kit scaling in speed & unleashing Fire, Ice, Lightning & Arcane!
+          const stageSpec = resolveOmnikingStage(u.hp / Math.max(1, u.maxHp));
+          const cdMult = stageSpec.specialCooldownMult;
+          const phase = moveIdx % stageSpec.unlockedMoveCount;
           if (phase === 0) {
-            u.specialTimer = 4.1;
+            u.specialTimer = 4.1 * cdMult;
             this.arena.addShake(0.62);
             this.spawnFloatText(u.x, 4.6, u.z, 'OMNICROWN CATACLYSM!', '#ffe07a');
             this.spawnTelegraphAoE(
@@ -3568,7 +4666,7 @@ export class GameEngine {
               undefined,
               `${bossLabel}'s Omnicrown Cataclysm`
             );
-            const triColors = [0xff5518, 0x6ec9f0, 0xc094ff];
+            const quadColors = [0xff5518, 0x6ec9f0, 0xc094ff, 0xdf58ff];
             for (let k = 0; k < oTune.outerEruptionCount; k++) {
               const a = (k / oTune.outerEruptionCount) * Math.PI * 2 + this.battleElapsed * 0.4;
               this.spawnTelegraphAoE(
@@ -3578,13 +4676,13 @@ export class GameEngine {
                 1.92 + (k % 2) * 0.14,
                 Math.round(u.damage * 1.2),
                 'enemy',
-                triColors[k % triColors.length],
+                quadColors[k % quadColors.length],
                 undefined,
-                `${bossLabel}'s Tri-Elemental Eruption`
+                `${bossLabel}'s Elemental Eruption`
               );
             }
           } else if (phase === 1) {
-            u.specialTimer = 3.4;
+            u.specialTimer = 3.4 * cdMult;
             this.spawnFloatText(u.x, 4.4, u.z, 'INFERNAL SOVEREIGNTY!', '#ff7b29');
             for (let k = 0; k < oTune.flameCrownCount; k++) {
               const a = (k / oTune.flameCrownCount) * Math.PI * 2 + this.battleElapsed;
@@ -3596,12 +4694,12 @@ export class GameEngine {
                 Math.round(u.damage * 1.25),
                 'enemy',
                 0xff6b24,
-                undefined,
+                'fireball',
                 `${bossLabel}'s Infernal Crown`
               );
             }
           } else if (phase === 2) {
-            u.specialTimer = 3.5;
+            u.specialTimer = 3.5 * cdMult;
             this.spawnFloatText(u.x, 4.4, u.z, 'GLACIAL ANNIHILATION!', '#7beeff');
             const dx = targetPos.x - u.x;
             const dz = targetPos.z - u.z;
@@ -3630,8 +4728,8 @@ export class GameEngine {
               undefined,
               `${bossLabel}'s Frost Nova`
             );
-          } else {
-            u.specialTimer = 3.3;
+          } else if (phase === 3) {
+            u.specialTimer = 3.3 * cdMult;
             this.spawnFloatText(u.x, 4.4, u.z, 'OMNISTORM JUDGMENT!', '#cfa6ff');
             for (let k = 0; k < oTune.stormVolleyCount; k++) {
               this.spawnTelegraphAoE(
@@ -3642,16 +4740,72 @@ export class GameEngine {
                 Math.round(u.damage * 1.25),
                 'enemy',
                 0xc094ff,
-                undefined,
+                'lightning',
                 `${bossLabel}'s Omnistorm Judgment`
               );
             }
+          } else if (phase === 4) {
+            // Move 5 (Unlocked Stage II+): ARCANE OBLITERATION (star of 7 arcane void rifts + central collapse!)
+            u.specialTimer = 3.3 * cdMult;
+            this.spawnFloatText(u.x, 4.5, u.z, 'ARCANE OBLITERATION!', '#e47dff');
+            this.spawnRingVfx(u.x, u.z, 9.2, 0xdf58ff, 0.72);
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              5.8,
+              1.35,
+              Math.round(u.damage * 1.35),
+              'enemy',
+              0xdf58ff,
+              undefined,
+              `${bossLabel}'s Arcane Obliteration`
+            );
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed * 0.6;
+              this.spawnTelegraphAoE(
+                targetPos.x + Math.cos(a) * 6.8,
+                targetPos.z + Math.sin(a) * 6.8,
+                3.4,
+                1.0 + k * 0.1,
+                Math.round(u.damage * 1.18),
+                'enemy',
+                0xc77dff,
+                undefined,
+                `${bossLabel}'s Arcane Rift`
+              );
+            }
+          } else {
+            // Move 6 (Unlocked Stage III+): FOUR-ELEMENT CONFLUX (Fire + Ice + Lightning + Arcane quadrants everywhere!)
+            u.specialTimer = 3.5 * cdMult;
+            this.arena.addShake(0.55);
+            this.spawnFloatText(u.x, 4.6, u.z, 'FOUR-ELEMENT CONFLUX!', '#ffe07a');
+            const quadElems: OmnikingElement[] = ['fire', 'ice', 'lightning', 'arcane'];
+            for (let q = 0; q < 4; q++) {
+              const el = quadElems[q];
+              const vis = OMNIKING_ELEMENT_VISUALS[el];
+              const baseAngle = (q / 4) * Math.PI * 2 + this.battleElapsed * 0.35;
+              for (let step = 1; step <= 2; step++) {
+                const px = targetPos.x + Math.cos(baseAngle) * (step * 4.6);
+                const pz = targetPos.z + Math.sin(baseAngle) * (step * 4.6);
+                this.spawnTelegraphAoE(
+                  px,
+                  pz,
+                  3.8,
+                  0.95 + step * 0.24,
+                  Math.round(u.damage * 1.22),
+                  'enemy',
+                  vis.hex,
+                  el === 'fire' ? 'fireball' : el === 'lightning' ? 'lightning' : undefined,
+                  `${bossLabel}'s ${vis.label}`
+                );
+              }
+            }
           }
         } else if (u.kind === 'champion') {
-          // Town Champion 2-Move Kit: Heavy Crushing Slam + Wide 7.4m Whirlwind War-Ring!
-          const move = moveIdx % 2;
+          // Town Champion 4-Move Kit: Crushing Slam, Whirlwind War-Ring, Shieldbreaker Fissure Line & Warlord Leap-Slam!
+          const move = moveIdx % 4;
           if (move === 0) {
-            u.specialTimer = 4.3;
+            u.specialTimer = 4.2;
             this.spawnTelegraphAoE(
               targetPos.x,
               targetPos.z,
@@ -3663,8 +4817,8 @@ export class GameEngine {
               undefined,
               `${bossLabel}'s Crushing Slam`
             );
-          } else {
-            u.specialTimer = 4.4;
+          } else if (move === 1) {
+            u.specialTimer = 4.3;
             this.spawnFloatText(u.x, 2.9, u.z, 'WHIRLWIND SLAM!', '#f2c14e');
             this.spawnTelegraphAoE(
               u.x,
@@ -3677,22 +4831,122 @@ export class GameEngine {
               undefined,
               `${bossLabel}'s Whirlwind Slam`
             );
+          } else if (move === 2) {
+            // Move 3: Shieldbreaker Fissure Line (4 cascading ground-shatter slams toward Necromancer)
+            u.specialTimer = 4.0;
+            this.spawnFloatText(u.x, 3.0, u.z, 'SHIELDBREAKER FISSURE!', '#ff8a47');
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 4; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 3.4),
+                u.z + (dz / len) * (k * 3.4),
+                2.8,
+                0.72 + k * 0.18,
+                Math.round(u.damage * 1.12),
+                'enemy',
+                0xe05246,
+                undefined,
+                `${bossLabel}'s Shieldbreaker Fissure`
+              );
+            }
+          } else {
+            // Move 4: Warlord Leap-Slam (surges toward player + seismic shockwave crater!)
+            u.specialTimer = 4.2;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const dist = Math.hypot(dx, dz);
+            const jumpDist = Math.min(Math.max(0, dist - 2.2), 6.2);
+            if (dist > 0.5) {
+              u.x += (dx / dist) * jumpDist;
+              u.z += (dz / dist) * jumpDist;
+              this.clampToArena(u);
+            }
+            this.arena.addShake(0.32);
+            this.spawnFloatText(u.x, 3.1, u.z, 'WARLORD LEAP-SLAM!', '#ffd166');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              5.6,
+              1.02,
+              Math.round(u.damage * 1.22),
+              'enemy',
+              0xd93b32,
+              undefined,
+              `${bossLabel}'s Warlord Leap-Slam`
+            );
           }
         } else {
-          // Classic King Colossal AoE
-          u.specialTimer = 4.2;
-          this.spawnFloatText(u.x, 3.5, u.z, 'SOVEREIGN WRATH!', '#ff6b47');
-          this.spawnTelegraphAoE(
-            targetPos.x,
-            targetPos.z,
-            kTune.classicLargeRadius,
-            1.6,
-            Math.round(u.damage * kTune.cataclysmDamageMult),
-            'enemy',
-            0xd93b32,
-            undefined,
-            `${bossLabel}'s Sovereign Wrath`
-          );
+          // Classic King 4-Move Kit
+          const move = moveIdx % 4;
+          if (move === 0) {
+            u.specialTimer = 4.2;
+            this.spawnFloatText(u.x, 3.5, u.z, 'SOVEREIGN WRATH!', '#ff6b47');
+            this.spawnTelegraphAoE(
+              targetPos.x,
+              targetPos.z,
+              kTune.classicLargeRadius,
+              1.6,
+              Math.round(u.damage * kTune.cataclysmDamageMult),
+              'enemy',
+              0xd93b32,
+              undefined,
+              `${bossLabel}'s Sovereign Wrath`
+            );
+          } else if (move === 1) {
+            u.specialTimer = 3.9;
+            this.spawnFloatText(u.x, 3.4, u.z, 'ROYAL SHOCKWAVE!', '#ffd166');
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 6.8,
+                u.z + Math.sin(a) * 6.8,
+                3.2,
+                1.1,
+                Math.round(u.damage * 1.18),
+                'enemy',
+                0xf2c14e,
+                undefined,
+                `${bossLabel}'s Royal Shockwave`
+              );
+            }
+          } else if (move === 2) {
+            u.specialTimer = 3.8;
+            this.spawnFloatText(u.x, 3.4, u.z, 'CROWN CLEAVE LINE!', '#ff7b29');
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 5; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 3.8),
+                u.z + (dz / len) * (k * 3.8),
+                3.0,
+                0.76 + k * 0.16,
+                Math.round(u.damage * 1.15),
+                'enemy',
+                0xe05246,
+                undefined,
+                `${bossLabel}'s Crown Cleave`
+              );
+            }
+          } else {
+            u.specialTimer = 4.0;
+            this.spawnFloatText(u.x, 3.5, u.z, 'EXECUTIONER DROP!', '#ff4d4d');
+            for (let k = 0; k < 5; k++) {
+              this.spawnTelegraphAoE(
+                targetPos.x + (Math.random() - 0.5) * 10,
+                targetPos.z + (Math.random() - 0.5) * 10,
+                3.4,
+                0.95 + k * 0.12,
+                Math.round(u.damage * 1.2),
+                'enemy',
+                0xd93b32,
+                undefined,
+                `${bossLabel}'s Executioner Drop`
+              );
+            }
+          }
         }
       }
 
@@ -3715,42 +4969,56 @@ export class GameEngine {
         }
       }
 
-      // Rival Necromancer Boss / Elite: casts Tier 2 or below spells AND raises/summons their own undead horde!
+      // Rival Necromancer Boss / Elite: casts full Tier II spells (Tier III in late Omniking stages) & commands massive hordes!
       if (u.kind === 'rival_necromancer' && !u.enteringArena) {
         if ((u.rivalSummonTimer ?? 0) <= 0) {
-          const maxMinions = u.isBoss ? 8 : 4;
+          const isMajorRival = u.isBoss || u.isOmnikingRival;
+          const maxMinions = isMajorRival
+            ? RIVAL_NECRO_TUNING.bossMaxMinions
+            : RIVAL_NECRO_TUNING.acolyteMaxMinions;
           let livingRivalMinions = 0;
           for (let k = 0; k < this.units.length; k++) {
             if (!this.units[k].dead && this.units[k].isRivalMinion) livingRivalMinions++;
           }
           if (livingRivalMinions < maxMinions) {
-            u.rivalSummonTimer = u.isBoss ? 10.5 : 13.5;
+            u.rivalSummonTimer = isMajorRival
+              ? RIVAL_NECRO_TUNING.bossSummonCooldownSec
+              : RIVAL_NECRO_TUNING.acolyteSummonCooldownSec;
             u.swingAnim = 1.0;
-            const toRaise = Math.min(u.isBoss ? 3 : 2, maxMinions - livingRivalMinions);
+            const batchSize = isMajorRival
+              ? RIVAL_NECRO_TUNING.bossSummonBatch
+              : RIVAL_NECRO_TUNING.acolyteSummonBatch;
+            const toRaise = Math.min(batchSize, maxMinions - livingRivalMinions);
             // Steal nearby fallen corpses if available, otherwise conjure fresh rival skeletons!
             let raised = 0;
             for (let cIdx = this.corpses.length - 1; cIdx >= 0 && raised < toRaise; cIdx--) {
               const c = this.corpses[cIdx];
-              if (!c.raised && !c.exploded && Math.hypot(c.x - u.x, c.z - u.z) <= 14) {
+              if (!c.raised && !c.exploded && Math.hypot(c.x - u.x, c.z - u.z) <= 15) {
                 c.raised = true;
                 this.arena.scene.remove(c.mesh);
                 this.corpses.splice(cIdx, 1);
                 const rKind: UnitKind =
-                  raised === 0 ? 'skeleton' : raised === 1 ? 'skeleton_archer' : 'skeleton_mage';
+                  raised % 4 === 0
+                    ? 'skeleton_brute'
+                    : raised % 4 === 1
+                      ? 'skeleton_mage'
+                      : raised % 4 === 2
+                        ? 'skeleton_archer'
+                        : 'skeleton';
                 const m = this.spawnUnit(rKind, 'enemy', c.x, c.z);
                 m.isRivalMinion = true;
-                this.spawnRingVfx(c.x, c.z, 1.5, 0xff3864, 0.45);
+                this.spawnRingVfx(c.x, c.z, 1.6, 0xff3864, 0.45);
                 raised++;
               }
             }
             if (raised < toRaise) {
               this.spawnRivalHorde(u.x, u.z, toRaise - raised);
             }
-            this.spawnRingVfx(u.x, u.z, 4.2, 0xff3864, 0.55);
-            this.spawnFloatText(u.x, 2.8, u.z, 'RAISE RIVAL HORDE!', '#ff4d6d');
+            this.spawnRingVfx(u.x, u.z, 5.0, 0xff3864, 0.55);
+            this.spawnFloatText(u.x, 2.9, u.z, `RAISE ${toRaise} UNDEAD!`, '#ff4d6d');
             sound.playRaiseSkeleton();
           } else {
-            u.rivalSummonTimer = 5.0;
+            u.rivalSummonTimer = 4.2;
           }
         }
 
@@ -3784,10 +5052,10 @@ export class GameEngine {
 
         if (u.specialTimer <= 0 && player && !player.dead) {
           u.swingAnim = 1.0;
-          const sMove = this.omniCycleIdx++ % 2;
+          const sMove = this.omniCycleIdx++ % 4;
           if (sMove === 0) {
             // Move 1: Giant Acorn Bombardment around the Necromancer!
-            u.specialTimer = 4.6;
+            u.specialTimer = 4.4;
             this.spawnFloatText(u.x, 3.1, u.z, 'ACORN BARRAGE!', '#ffb824');
             for (let k = 0; k < 4; k++) {
               this.spawnTelegraphAoE(
@@ -3797,12 +5065,14 @@ export class GameEngine {
                 1.0 + k * 0.16,
                 Math.round(u.damage * 1.05),
                 'enemy',
-                0xd99632
+                0xd99632,
+                undefined,
+                `${describeAttackerLabel(u)}'s Acorn Barrage`
               );
             }
-          } else {
-            // Move 2: Larger Frenzied Tail Cyclone around the Squirrel King!
-            u.specialTimer = 4.2;
+          } else if (sMove === 1) {
+            // Move 2: Frenzied Tail Cyclone around the Squirrel King!
+            u.specialTimer = 4.1;
             this.spawnFloatText(u.x, 3.1, u.z, 'TAIL CYCLONE!', '#ffd166');
             this.spawnTelegraphAoE(
               u.x,
@@ -3815,15 +5085,53 @@ export class GameEngine {
               undefined,
               `${describeAttackerLabel(u)}'s Tail Cyclone`
             );
+          } else if (sMove === 2) {
+            // Move 3: Nutcracker Stampede Line (5 rolling giant acorns toward player!)
+            u.specialTimer = 4.0;
+            this.spawnFloatText(u.x, 3.1, u.z, 'NUTCRACKER STAMPEDE!', '#ffb824');
+            const dx = player.x - u.x;
+            const dz = player.z - u.z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            for (let k = 1; k <= 5; k++) {
+              this.spawnTelegraphAoE(
+                u.x + (dx / len) * (k * 3.3),
+                u.z + (dz / len) * (k * 3.3),
+                2.5,
+                0.7 + k * 0.16,
+                Math.round(u.damage * 1.12),
+                'enemy',
+                0xe6b038,
+                undefined,
+                `${describeAttackerLabel(u)}'s Nutcracker Stampede`
+              );
+            }
+          } else {
+            // Move 4: Golden Canopy Ring (6 falling golden acorns surrounding the Necromancer!)
+            u.specialTimer = 4.2;
+            this.spawnFloatText(u.x, 3.1, u.z, 'GOLDEN CANOPY RING!', '#ffe07a');
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + this.battleElapsed;
+              this.spawnTelegraphAoE(
+                player.x + Math.cos(a) * 4.8,
+                player.z + Math.sin(a) * 4.8,
+                2.6,
+                0.98 + k * 0.08,
+                Math.round(u.damage * 1.1),
+                'enemy',
+                0xffd166,
+                undefined,
+                `${describeAttackerLabel(u)}'s Golden Canopy`
+              );
+            }
           }
         }
       }
 
-      // Rare Temple Archmage Boss: casts "UPRISING" to corrupt player skeletons & non-dragon lieutenants!
+      // Rare Temple Archmage Boss: 4-Move Kit (Arcane Uprising, Arcane Barrage, Prismatic Mirror Star & Singularity Collapse!)
       if (u.kind === 'arcane_archmage' && u.specialTimer <= 0) {
         const targetPos = player && !player.dead ? player : u;
         u.swingAnim = 1.0;
-        const archMove = this.omniCycleIdx++ % 2;
+        const archMove = this.omniCycleIdx++ % 4;
         if (archMove === 0) {
           u.specialTimer = ARCANE_UPRISING_TUNING.castCooldownSec;
           const victimIds = selectUprisingTargets(
@@ -3906,9 +5214,9 @@ export class GameEngine {
               `${describeAttackerLabel(u)}'s Arcane Nova`
             );
           }
-        } else {
+        } else if (archMove === 1) {
           // Move 2: Expanded 5-Sigil Arcane Barrage
-          u.specialTimer = 4.5;
+          u.specialTimer = 4.4;
           this.spawnFloatText(u.x, 3.2, u.z, 'ARCANE BARRAGE!', '#df78ff');
           for (let k = 0; k < BOSS_ATTACK_TUNING.archmage.barrageCount; k++) {
             this.spawnTelegraphAoE(
@@ -3923,6 +5231,41 @@ export class GameEngine {
               `${describeAttackerLabel(u)}'s Arcane Barrage`
             );
           }
+        } else if (archMove === 2) {
+          // Move 3: Prismatic Mirror Star (8 rotating violet-cyan arcane sigils!)
+          u.specialTimer = 4.3;
+          this.spawnFloatText(u.x, 3.2, u.z, 'PRISMATIC MIRROR STAR!', '#8af0ff');
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + this.battleElapsed;
+            const r = k % 2 === 0 ? 4.4 : 7.6;
+            this.spawnTelegraphAoE(
+              targetPos.x + Math.cos(a) * r,
+              targetPos.z + Math.sin(a) * r,
+              2.8,
+              1.0 + k * 0.08,
+              Math.round(u.damage * 1.14),
+              'enemy',
+              k % 2 === 0 ? 0xdf58ff : 0x7ce8ff,
+              undefined,
+              `${describeAttackerLabel(u)}'s Prismatic Star`
+            );
+          }
+        } else {
+          // Move 4: Arcane Singularity Collapse (huge 8.6m void-purple nova!)
+          u.specialTimer = 4.6;
+          this.spawnFloatText(u.x, 3.3, u.z, 'ARCANE SINGULARITY!', '#df58ff');
+          this.spawnRingVfx(targetPos.x, targetPos.z, 8.6, 0xdf58ff, 0.9);
+          this.spawnTelegraphAoE(
+            targetPos.x,
+            targetPos.z,
+            8.6,
+            1.45,
+            Math.round(u.damage * 1.32),
+            'enemy',
+            0x9e3bff,
+            undefined,
+            `${describeAttackerLabel(u)}'s Arcane Singularity`
+          );
         }
       }
 
@@ -3941,12 +5284,12 @@ export class GameEngine {
         u.swingAnim = 1.0;
         const isRogue = u.isRogueDragon === true;
         const cdScale = isRogue ? ROGUE_DRAGON_TUNING.specialCooldownScale : 1.0;
-        const dMove = this.omniCycleIdx++ % (isRogue ? 4 : 3);
+        const dMove = this.omniCycleIdx++ % (isRogue ? 6 : 5);
         const dragonLabel = describeAttackerLabel(u);
         const dTune = BOSS_ATTACK_TUNING.dragon;
 
         // Signature Apex Rogue Dragon Large AoE Ability (11.4m colossal telegraphed cataclysm!)
-        if (isRogue && dMove === 3) {
+        if (isRogue && dMove === 5) {
           const el = u.kind === 'dragon_ice' ? 'ice' : u.kind === 'dragon_lightning' ? 'lightning' : 'fire';
           const elHex = el === 'ice' ? 0x6ec9f0 : el === 'lightning' ? 0xc094ff : 0xff5a18;
           const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#d4a6ff' : '#ff7b29';
@@ -4042,7 +5385,7 @@ export class GameEngine {
                 `${dragonLabel}'s Magma Meteor`
               );
             }
-          } else {
+          } else if (dMove === 2) {
             // Move 3: Huge 8.8m Infernal Wing Buffet around Dragon
             u.specialTimer = 4.1 * cdScale;
             this.spawnFloatText(u.x, 4.0, u.z, 'INFERNAL BUFFET!', '#ff7b29');
@@ -4056,6 +5399,50 @@ export class GameEngine {
               0xff6b24,
               undefined,
               `${dragonLabel}'s Infernal Buffet`
+            );
+          } else if (dMove === 3) {
+            // Move 4: Scorching Sweep Arc (7 cascading crescent fire blasts across the frontline!)
+            u.specialTimer = 3.9 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'SCORCHING SWEEP!', '#ff9436');
+            const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
+            for (let k = -3; k <= 3; k++) {
+              const a = baseA + k * 0.24;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 9.5,
+                u.z + Math.sin(a) * 9.5,
+                3.1,
+                0.78 + (k + 3) * 0.1,
+                Math.round(u.damage * 1.16),
+                aoeFaction,
+                0xff5a18,
+                'fireball',
+                `${dragonLabel}'s Scorching Sweep`
+              );
+            }
+          } else {
+            // Move 5: Volcanic Dive-Slam (surges toward target and slams an 8.4m lava crater!)
+            u.specialTimer = 4.3 * cdScale;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const dist = Math.hypot(dx, dz);
+            const dash = Math.min(Math.max(0, dist - 2.6), 7.8);
+            if (dist > 0.5) {
+              u.x += (dx / dist) * dash;
+              u.z += (dz / dist) * dash;
+              this.clampToArena(u);
+            }
+            this.arena.addShake(0.45);
+            this.spawnFloatText(u.x, 4.1, u.z, 'VOLCANIC DIVE-SLAM!', '#ff4d14');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              8.4,
+              1.15,
+              Math.round(u.damage * 1.32),
+              aoeFaction,
+              0xff5518,
+              'fireball',
+              `${dragonLabel}'s Volcanic Dive-Slam`
             );
           }
         } else if (u.kind === 'dragon_ice') {
@@ -4093,7 +5480,7 @@ export class GameEngine {
                 `${dragonLabel}'s Glacial Spikes`
               );
             }
-          } else {
+          } else if (dMove === 2) {
             // Move 3: Massive 9.0m Permafrost Nova around Dragon
             u.specialTimer = 4.2 * cdScale;
             this.spawnFloatText(u.x, 4.0, u.z, 'PERMAFROST NOVA!', '#8ce8ff');
@@ -4107,6 +5494,50 @@ export class GameEngine {
               0x6ec9f0,
               undefined,
               `${dragonLabel}'s Permafrost Nova`
+            );
+          } else if (dMove === 3) {
+            // Move 4: Rime Sweep Arc (7 cascading crescent frost blasts!)
+            u.specialTimer = 4.0 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'RIME SWEEP ARC!', '#7ce8ff');
+            const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
+            for (let k = -3; k <= 3; k++) {
+              const a = baseA + k * 0.24;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 9.5,
+                u.z + Math.sin(a) * 9.5,
+                3.2,
+                0.8 + (k + 3) * 0.1,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0x6ec9f0,
+                undefined,
+                `${dragonLabel}'s Rime Sweep`
+              );
+            }
+          } else {
+            // Move 5: Glacier Dive-Slam (surges toward target and shatters an 8.4m permafrost crater!)
+            u.specialTimer = 4.3 * cdScale;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const dist = Math.hypot(dx, dz);
+            const dash = Math.min(Math.max(0, dist - 2.6), 7.8);
+            if (dist > 0.5) {
+              u.x += (dx / dist) * dash;
+              u.z += (dz / dist) * dash;
+              this.clampToArena(u);
+            }
+            this.arena.addShake(0.45);
+            this.spawnFloatText(u.x, 4.1, u.z, 'GLACIER DIVE-SLAM!', '#9cf0ff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              8.4,
+              1.18,
+              Math.round(u.damage * 1.32),
+              aoeFaction,
+              0x6ec9f0,
+              undefined,
+              `${dragonLabel}'s Glacier Dive-Slam`
             );
           }
         } else {
@@ -4150,7 +5581,7 @@ export class GameEngine {
                 `${dragonLabel}'s Thunder Cross`
               );
             }
-          } else {
+          } else if (dMove === 2) {
             // Move 3: Massive 8.6m Tempest Surge around Dragon
             u.specialTimer = 3.9 * cdScale;
             this.spawnFloatText(u.x, 4.0, u.z, 'TEMPEST SURGE!', '#cfa6ff');
@@ -4164,6 +5595,53 @@ export class GameEngine {
               0xb78cff,
               'lightning',
               `${dragonLabel}'s Tempest Surge`
+            );
+          } else if (dMove === 3) {
+            // Move 4: Arc Sweep Fan (7 rapid skybolt strikes across a crescent!)
+            u.specialTimer = 3.8 * cdScale;
+            this.spawnFloatText(u.x, 4.0, u.z, 'ARC SWEEP FAN!', '#8af0ff');
+            const baseA = Math.atan2(targetPos.z - u.z, targetPos.x - u.x);
+            for (let k = -3; k <= 3; k++) {
+              const a = baseA + k * 0.24;
+              this.spawnTelegraphAoE(
+                u.x + Math.cos(a) * 9.5,
+                u.z + Math.sin(a) * 9.5,
+                3.0,
+                0.76 + (k + 3) * 0.09,
+                Math.round(u.damage * 1.15),
+                aoeFaction,
+                0xc094ff,
+                'lightning',
+                `${dragonLabel}'s Arc Sweep`
+              );
+            }
+          } else {
+            // Move 5: Skybolt Dive-Slam (surges toward target in a bolt of thunder + 8.4m storm crater!)
+            u.specialTimer = 4.1 * cdScale;
+            const prevX = u.x;
+            const prevZ = u.z;
+            const dx = targetPos.x - u.x;
+            const dz = targetPos.z - u.z;
+            const dist = Math.hypot(dx, dz);
+            const dash = Math.min(Math.max(0, dist - 2.6), 8.2);
+            if (dist > 0.5) {
+              u.x += (dx / dist) * dash;
+              u.z += (dz / dist) * dash;
+              this.clampToArena(u);
+            }
+            this.spawnLightningArc(prevX, prevZ, u.x, u.z, 0x8af0ff, true);
+            this.arena.addShake(0.45);
+            this.spawnFloatText(u.x, 4.1, u.z, 'SKYBOLT DIVE-SLAM!', '#cfa6ff');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              8.4,
+              1.12,
+              Math.round(u.damage * 1.32),
+              aoeFaction,
+              0xb78cff,
+              'lightning',
+              `${dragonLabel}'s Skybolt Dive-Slam`
             );
           }
         }
@@ -4502,15 +5980,55 @@ export class GameEngine {
   }
 
   private castRivalNecroSpell(caster: Unit, target: Unit): void {
-    const maxTier: 1 | 2 = caster.rivalMaxSpellTier ?? (caster.isBoss ? 2 : 1);
-    const { spellId, tier } = pickRivalNecroSpell(this.omniCycleIdx++, maxTier);
+    const rawMaxTier = caster.rivalMaxSpellTier ?? RIVAL_NECRO_TUNING.defaultSpellTier;
+    const cycle = this.omniCycleIdx++;
+
+    // Extra 4th Move: Necrotic Soul Ring (5 crimson-emerald blasts ringing the player!)
+    if ((caster.isBoss || caster.isOmnikingRival || rawMaxTier >= 2) && cycle % 4 === 3) {
+      caster.swingAnim = 1.0;
+      caster.specialTimer = caster.isOmnikingRival
+        ? 3.2
+        : caster.isBoss
+          ? RIVAL_NECRO_TUNING.bossSpellCooldownSec
+          : RIVAL_NECRO_TUNING.acolyteSpellCooldownSec;
+      this.spawnFloatText(caster.x, 2.9, caster.z, 'NECROTIC SOUL RING!', '#ff4d6d');
+      const blastDmg = Math.max(20, Math.round(caster.damage * (rawMaxTier >= 3 ? 1.24 : 1.06)));
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + this.battleElapsed;
+        this.spawnTelegraphAoE(
+          target.x + Math.cos(a) * 4.4,
+          target.z + Math.sin(a) * 4.4,
+          3.1,
+          1.02 + k * 0.09,
+          blastDmg,
+          'enemy',
+          k % 2 === 0 ? 0xff3864 : 0x62e688,
+          undefined,
+          `${describeAttackerLabel(caster)}'s Necrotic Soul Ring`
+        );
+      }
+      return;
+    }
+
+    const baseMaxTier: 1 | 2 = rawMaxTier >= 2 ? 2 : 1;
+    const picked = pickRivalNecroSpell(cycle, baseMaxTier);
+    const spellId = picked.spellId;
+    const tier: 1 | 2 | 3 = rawMaxTier >= 3 && cycle % 2 === 1 ? 3 : picked.tier;
     const spec = getSpellTierSpec(spellId, tier);
-    const tierTag = tier === 2 ? 'II' : 'I';
-    const powerScale = caster.isBoss ? 0.52 : 0.36;
-    const dmg = Math.max(12, Math.round(spec.baseDamage * powerScale));
+    const tierTag = tier === 3 ? 'III' : tier === 2 ? 'II' : 'I';
+    const powerScale = caster.isOmnikingRival
+      ? 0.76
+      : caster.isBoss
+        ? RIVAL_NECRO_TUNING.bossSpellPowerScale
+        : RIVAL_NECRO_TUNING.acolyteSpellPowerScale;
+    const dmg = Math.max(16, Math.round(spec.baseDamage * powerScale));
 
     caster.swingAnim = 1.0;
-    caster.specialTimer = caster.isBoss ? 4.4 : 5.4;
+    caster.specialTimer = caster.isOmnikingRival
+      ? 3.3
+      : caster.isBoss
+        ? RIVAL_NECRO_TUNING.bossSpellCooldownSec
+        : RIVAL_NECRO_TUNING.acolyteSpellCooldownSec;
 
     if (spellId === 'magic_missile') {
       // Rival Magic Missile (Tier I = 1 bolt, Tier II = 2 spread bolts)
@@ -4526,26 +6044,26 @@ export class GameEngine {
           caster.z + Math.sin(a) * 0.8,
           Math.cos(a) * 16.5,
           Math.sin(a) * 16.5,
-          Math.max(11, Math.round(caster.damage * (tier === 2 ? 0.72 : 0.62))),
+          Math.max(11, Math.round(caster.damage * (tier === 3 ? 0.85 : tier === 2 ? 0.72 : 0.62))),
           'enemy',
           0xff3864,
           0.44,
           0,
           1.15,
-          tier === 2 ? 3.2 : 0,
-          tier === 2 ? 11.0 : 0
+          tier >= 2 ? 3.2 : 0,
+          tier >= 2 ? 11.0 : 0
         );
       }
       sound.playHordeSpell('missile', true);
       this.spawnFloatText(caster.x, 2.8, caster.z, `MISSILE ${tierTag}`, '#ff5ca8');
     } else if (spellId === 'firestorm') {
-      // Rival Firestorm (Tier I: 3.8m, Tier II: 5.0m telegraphed inferno!)
+      // Rival Firestorm (Tier I: 3.8m, Tier II: 5.0m, Tier III: 6.0m telegraphed inferno!)
       const radius = spec.aoeRadius ?? 3.8;
       this.spawnTelegraphAoE(
         target.x,
         target.z,
         radius,
-        tier === 2 ? 1.35 : 1.15,
+        tier >= 2 ? 1.32 : 1.15,
         Math.round(dmg * 0.65),
         'enemy',
         0xff5a18,
@@ -4553,21 +6071,21 @@ export class GameEngine {
       );
       this.spawnFloatText(caster.x, 2.8, caster.z, `FIRESTORM ${tierTag}!`, '#ff7b29');
     } else if (spellId === 'frost_nova') {
-      // Rival Blizzard Nova (Tier I: 4.2m, Tier II: 5.4m chilling telegraphed frost blast!)
-      const radius = Math.min(5.4, spec.aoeRadius ?? 4.2);
+      // Rival Blizzard Nova (Tier I: 4.2m, Tier II: 5.4m, Tier III: 6.2m chilling telegraphed frost blast!)
+      const radius = Math.min(tier >= 3 ? 6.2 : 5.4, spec.aoeRadius ?? 4.2);
       this.spawnTelegraphAoE(
         target.x,
         target.z,
         radius,
-        tier === 2 ? 1.3 : 1.1,
+        tier >= 2 ? 1.28 : 1.1,
         Math.round(dmg * 0.72),
         'enemy',
         0x6ec9f0
       );
       this.spawnFloatText(caster.x, 2.8, caster.z, `FROST NOVA ${tierTag}!`, '#7ce8ff');
     } else {
-      // Rival Chain Lightning (Tier I: 4 bounces, Tier II: 6 forked bounces across player horde!)
-      const maxHops = tier === 2 ? 6 : 4;
+      // Rival Chain Lightning (Tier I: 4 bounces, Tier II: 6 bounces, Tier III: 8 forked bounces!)
+      const maxHops = tier >= 3 ? 8 : tier === 2 ? 6 : 4;
       const visited = new Set<number>([target.id]);
       let fromX = caster.x;
       let fromZ = caster.z;
@@ -4575,7 +6093,7 @@ export class GameEngine {
       sound.playHordeSpell('lightning', true);
       this.spawnFloatText(caster.x, 2.8, caster.z, `CHAIN VOLT ${tierTag}!`, '#c68aff');
       for (let hop = 0; hop < maxHops && cur && !cur.dead; hop++) {
-        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0xc68aff, tier === 2);
+        this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0xc68aff, tier >= 2);
         this.spawnBurstParticles(cur.x, 0.9, cur.z, 0xc68aff, 5, 3.6);
         const hopDmg = Math.max(8, Math.round(dmg * (cur.kind === 'necromancer' ? 0.55 : 0.7) * (1 - hop * 0.08)));
         this.damageUnit(cur, hopDmg, '#cfa6ff', {
@@ -5203,15 +6721,10 @@ export class GameEngine {
     u.dead = true;
 
     if (u.kind === 'necromancer') {
-      this.spawnBurstParticles(u.x, 0.8, u.z, PALETTE.necroGlow, 24, 6);
       const reason = killerLabel
         ? `Your Necromancer was slain by ${killerLabel}. The horde crumbles to dust.`
         : 'Your Necromancer has fallen in battle. The horde crumbles to dust.';
-      const replay = this.finalizeDeathReplay(reason, killerLabel);
-      this.battleEnded = true;
-      this.paused = true;
-      this.input.resetAll();
-      this.callbacks.onDefeat(reason, replay);
+      this.startPlayerDeathScene(reason, killerLabel);
       return;
     }
 
@@ -5244,8 +6757,16 @@ export class GameEngine {
           this.campaignState.dragonsSlain++;
           sound.playCoin();
         } else if (u.kind === 'rival_necromancer' && !u.isBoss) {
-          goldGain = 30;
-          goldLabel = '+30g RIVAL NECRO!';
+          if (u.isOmnikingRival) {
+            const st = (u.omnikingRivalStage ?? this.omnikingStage) as OmnikingStageNumber;
+            const sc = computeOmnikingRivalScaling(st);
+            goldGain = sc.goldBounty;
+            goldLabel = `+${sc.goldBounty}g RIVAL VANQUISHED!`;
+            this.omnikingRivalUnit = null;
+          } else {
+            goldGain = 30;
+            goldLabel = '+30g RIVAL NECRO!';
+          }
           sound.playCoin();
         } else if (u.kind === 'champion' && !u.isBoss) {
           // Royal Bounty Hunter slain: steals gold & cuts Royal Gold Pool!
@@ -5348,9 +6869,13 @@ export class GameEngine {
           timeToKillSec: +(this.battleElapsed - this.bossSpawnedAtSec).toFixed(1),
           realmLevel: this.campaignState.realmLevel,
         });
-        this.arena.addShake(0.5);
-        this.spawnBurstParticles(u.x, 1.2, u.z, PALETTE.kingGold, 28, 7.5);
         this.callbacks.onBanner(`${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!`);
+        if (this.campaignState.mode === 'campaign') {
+          this.startBossDeathScene(u);
+        } else {
+          this.arena.addShake(0.5);
+          this.spawnBurstParticles(u.x, 1.2, u.z, PALETTE.kingGold, 28, 7.5);
+        }
       } else if (u.kind === 'bear') {
         this.arena.addShake(0.32);
         this.callbacks.onBanner('DIRE FOREST BEAR SLAIN — +25g!');
@@ -5796,6 +7321,9 @@ export class GameEngine {
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       if (u.dead) {
+        // Keep dying boss or player rig alive until their death cutscene completes
+        if (u === this.bossDeathUnit && this.cutsceneMode === 'boss_death') continue;
+        if (u === this.player && this.cutsceneMode === 'player_death') continue;
         this.arena.scene.remove(u.rig.root);
         this.unitMap.delete(u.id);
         this.units.splice(i, 1);
@@ -6088,11 +7616,16 @@ export class GameEngine {
     const nodeTitle = isSkirmish
       ? 'Milestone 1 Skirmish Arena'
       : `Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 10} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
+    const remainingHostiles = this.countRemainingHostileEnemies();
     const nodeSubtitle = isSkirmish
       ? `Endless Wave ${this.skirmishWaveNum} • Spatial Hash & Boid Frontline Test`
-      : this.bossSpawned
-        ? `Boss Climax • Slay ${this.activeNode?.bossName ?? 'Champion'}`
-        : `Tier ${(this.activeNode?.tier ?? 0) + 1} • Wave ${Math.max(1, this.waveIndex)} / ${this.totalWaves}${this.activeNode?.modifier ? ` • ${this.activeNode.modifier}` : ''}`;
+      : this.activeBossSoul && !this.activeBossSoul.collected
+        ? this.activeBossSoul.sealed && remainingHostiles > 0
+          ? `⚔ Slay ${remainingHostiles} remaining ${remainingHostiles === 1 ? 'enemy' : 'enemies'} to unseal ${this.activeBossSoul.spec.label}!`
+          : `✨ Claim ${this.activeBossSoul.spec.label} to conquer ${this.activeNode?.name ?? 'the town'}!`
+        : this.bossSpawned
+          ? `Boss Climax • Slay ${this.activeNode?.bossName ?? 'Champion'}`
+          : `Tier ${(this.activeNode?.tier ?? 0) + 1} • Wave ${Math.max(1, this.waveIndex)} / ${this.totalWaves}${this.activeNode?.modifier ? ` • ${this.activeNode.modifier}` : ''}`;
 
     return {
       visible: this.running && !this.paused,
@@ -6129,7 +7662,12 @@ export class GameEngine {
       shieldHp: this.shieldHp,
       shieldMaxHp: this.shieldMaxHp,
       explosionCooldown: this.explosionCooldown,
-      bossName: this.activeBoss && !this.activeBoss.dead ? (this.activeBoss.bossName ?? 'Champion') : null,
+      bossName:
+        this.activeBoss && !this.activeBoss.dead
+          ? this.activeBoss.kind === 'omniking'
+            ? `${this.activeBoss.bossName ?? 'The Omniking'} · ${resolveOmnikingStage(this.activeBoss.hp / Math.max(1, this.activeBoss.maxHp)).title}`
+            : (this.activeBoss.bossName ?? 'Champion')
+          : null,
       bossHp: this.activeBoss?.hp ?? 0,
       bossMaxHp: this.activeBoss?.maxHp ?? 1,
       lieutenants,
