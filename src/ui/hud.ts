@@ -224,7 +224,7 @@ export class HudView {
       <div class="gothic-panel controls-hint" id="hud-controls-hint">
         <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E</b> Spells • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>1-4 / Q-E</b> Spells • <b>Scroll</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
       </div>
 
       <div class="hud-bottom">
@@ -886,7 +886,7 @@ export class HudView {
       this.controlsHintEl.innerHTML = `
         <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E</b> Spells • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>1-4 / Q-E</b> Spells • <b>Scroll</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
       `;
     }
   }

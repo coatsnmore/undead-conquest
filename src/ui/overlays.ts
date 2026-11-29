@@ -53,7 +53,9 @@ import {
   type AudioSettingsSnapshot,
   type MusicMood,
 } from '../sim/audio';
+import { buildDeathNarrative, type DeathReplayData } from '../sim/deathReplay';
 import { SPECIAL_EVENT_META } from '../sim/specialEvents';
+import { DeathReplayPlayer } from './deathReplayPlayer';
 import {
   ROMAN_TIER,
   SPELL_DEFS,
@@ -125,6 +127,7 @@ export class OverlayManager {
   private focusIndex = 0;
   private padStatusEl: HTMLElement | null = null;
   private portraitRenderer: KingPortraitRenderer | null = null;
+  private deathReplayPlayer: DeathReplayPlayer | null = null;
   private rewardKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private lastTalentScrollTop: number | null = null;
   private lastTalentFocusedKey: string | null = null;
@@ -183,6 +186,10 @@ export class OverlayManager {
     if (this.portraitRenderer) {
       this.portraitRenderer.dispose();
       this.portraitRenderer = null;
+    }
+    if (this.deathReplayPlayer) {
+      this.deathReplayPlayer.dispose();
+      this.deathReplayPlayer = null;
     }
   }
 
@@ -541,6 +548,7 @@ export class OverlayManager {
           <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="gravestone-rune-divider" aria-hidden="true">✦ ☠ ✦</div>
           <h1 class="gravestone-title">Undead Conquest</h1>
+          <p class="gravestone-tagline"><em>You are the Undead and you must Conquer the world...</em></p>
 
           <div class="save-slots-row" id="title-save-slots">
             ${slotCardsHtml}
@@ -2254,7 +2262,12 @@ export class OverlayManager {
     });
   }
 
-  public showDefeat(reason: string, state: CampaignState, runScore = 0): void {
+  public showDefeat(
+    reason: string,
+    state: CampaignState,
+    runScore = 0,
+    deathReplay?: DeathReplayData
+  ): void {
     this.markOpened();
     this.padStatusEl = null;
 
@@ -2273,12 +2286,52 @@ export class OverlayManager {
           ? '7-Town Hard'
           : '5-Town Normal';
 
+    const narrative = deathReplay ? buildDeathNarrative(deathReplay) : null;
+    const hasReplayFrames = Boolean(deathReplay && deathReplay.frames.length > 0);
+
     this.root.innerHTML = `
       <div class="overlay-backdrop">
-        <div class="gothic-panel defeat-card">
+        <div class="gothic-panel defeat-card defeat-card-wide">
           <div class="title-eyebrow" style="color:#c93338">Conquest Ended · Run Score ${formatNumber(runScore)}</div>
-          <h1 class="title-main" style="font-size:36px">Banished to Dust</h1>
-          <p class="title-sub" style="margin:8px auto 12px">${reason}</p>
+          <h1 class="title-main" style="font-size:34px">Banished to Dust</h1>
+          <p class="title-sub" style="margin:6px auto 12px">${narrative ? narrative.headline : reason}</p>
+
+          ${deathReplay && narrative
+        ? `
+              <div class="death-replay-grid">
+                ${hasReplayFrames
+          ? `
+                    <div class="death-replay-stage">
+                      <canvas id="death-replay-canvas" width="420" height="236" class="death-replay-canvas"></canvas>
+                      <div class="death-replay-controls">
+                        <button type="button" class="gothic-btn death-replay-btn" id="btn-replay-toggle">⏸ Pause</button>
+                        <button type="button" class="gothic-btn death-replay-btn" id="btn-replay-restart">↺ Replay</button>
+                        <button type="button" class="gothic-btn death-replay-btn" id="btn-replay-speed">0.85×</button>
+                        <input type="range" id="death-replay-scrub" class="death-replay-scrub" min="0" max="100" value="0" aria-label="Death Replay Timeline" />
+                      </div>
+                    </div>
+                  `
+          : ''
+        }
+                <div class="death-narrative-panel">
+                  <div class="death-narrative-head">
+                    <span>☠ Cause of Death</span>
+                    <span class="death-narrative-loc">${deathReplay.townName} · ${deathReplay.waveLabel}</span>
+                  </div>
+                  <p class="death-narrative-summary">${narrative.summary}</p>
+                  <ul class="death-hit-log">
+                    ${narrative.hitLines
+          .map(
+            (line) =>
+              `<li class="${line.includes('FATAL') ? 'fatal' : ''}">${line}</li>`
+          )
+          .join('')}
+                  </ul>
+                </div>
+              </div>
+            `
+        : ''
+      }
 
           ${state.mode === 'campaign'
         ? `
@@ -2328,6 +2381,41 @@ export class OverlayManager {
         </div>
       </div>
     `;
+
+    if (deathReplay && hasReplayFrames) {
+      const replayCanvas = this.root.querySelector<HTMLCanvasElement>('#death-replay-canvas');
+      const toggleBtn = this.root.querySelector<HTMLButtonElement>('#btn-replay-toggle');
+      const restartBtn = this.root.querySelector<HTMLButtonElement>('#btn-replay-restart');
+      const speedBtn = this.root.querySelector<HTMLButtonElement>('#btn-replay-speed');
+      const scrub = this.root.querySelector<HTMLInputElement>('#death-replay-scrub');
+
+      if (replayCanvas) {
+        this.deathReplayPlayer = new DeathReplayPlayer(replayCanvas, deathReplay, (st) => {
+          if (scrub && st.durationSec > 0) {
+            scrub.value = String(Math.round((st.playheadSec / st.durationSec) * 100));
+          }
+          if (toggleBtn) {
+            toggleBtn.textContent = st.playing ? '⏸ Pause' : '▶ Play';
+          }
+          if (speedBtn) {
+            speedBtn.textContent = st.speed < 0.7 ? '0.5× Slow' : st.speed >= 0.95 ? '1.0×' : '0.85×';
+          }
+        });
+
+        toggleBtn?.addEventListener('click', () => {
+          this.deathReplayPlayer?.togglePlay();
+        });
+        restartBtn?.addEventListener('click', () => {
+          this.deathReplayPlayer?.restart();
+        });
+        speedBtn?.addEventListener('click', () => {
+          this.deathReplayPlayer?.toggleSlowMo();
+        });
+        scrub?.addEventListener('input', () => {
+          this.deathReplayPlayer?.seekRatio(Number(scrub.value) / 100);
+        });
+      }
+    }
     this.root.querySelector('#btn-retry-easy')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onStartCampaign('easy');

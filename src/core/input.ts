@@ -1,6 +1,10 @@
 import type { ArenaScene } from '../scene/arenaScene';
 import { sound } from '../sim/audio';
-import { detectMobileDevice, TOUCH_CONTROL_TUNING } from './mobileControls';
+import {
+  computePinchZoomFrustum,
+  detectMobileDevice,
+  TOUCH_CONTROL_TUNING,
+} from './mobileControls';
 
 export interface InputSnapshot {
   moveX: number;
@@ -17,6 +21,9 @@ export interface InputSnapshot {
   toggleStancePressed: boolean;
   toggleDebugPressed: boolean;
   skipCutscenePressed: boolean;
+  zoomWheelDelta: number;
+  zoomPinchTarget: number | null;
+  zoomResetPressed: boolean;
   gamepadConnected: boolean;
   gamepadName: string;
   usingGamepad: boolean;
@@ -62,6 +69,9 @@ export class InputManager {
   private skipQueued = false;
   private cycleDelta = 0;
   private directSpellIndex: number | null = null;
+  private zoomWheelDelta = 0;
+  private zoomPinchTarget: number | null = null;
+  private zoomResetQueued = false;
 
   // External pause & telemetry bookmark callbacks (Escape/Start & F8)
   public onPauseToggle: (() => void) | null = null;
@@ -86,6 +96,9 @@ export class InputManager {
   private touchAimCasting = false;
   private touchCanvasTapDown = false;
   private touchCanvasPointerId: number | null = null;
+  private readonly activeTouchPointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist: number | null = null;
+  private pinchStartFrustum = 25.5;
   public readonly isMobileDevice = detectMobileDevice();
   public usingTouch = this.isMobileDevice;
 
@@ -111,7 +124,7 @@ export class InputManager {
       e.preventDefault();
       this.mouseLeftDown = false;
     });
-    canvas.addEventListener('wheel', this.onWheel, { passive: true });
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
 
     window.addEventListener('gamepadconnected', (e) => {
       this.activePadIndex = e.gamepad.index;
@@ -140,6 +153,8 @@ export class InputManager {
     this.touchAimCasting = false;
     this.touchCanvasTapDown = false;
     this.touchCanvasPointerId = null;
+    this.activeTouchPointers.clear();
+    this.pinchStartDist = null;
     this.teleportQueued = false;
     this.shieldQueued = false;
     this.explosionQueued = false;
@@ -149,6 +164,9 @@ export class InputManager {
     this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
+    this.zoomWheelDelta = 0;
+    this.zoomPinchTarget = null;
+    this.zoomResetQueued = false;
   };
 
   public setTouchMove(sx: number, sy: number): void {
@@ -217,8 +235,24 @@ export class InputManager {
   }
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch' || !this.isMobileDevice) return;
+    if (e.pointerType !== 'touch') return;
     sound.unlockAndStartMusic();
+    this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two-finger pinch-to-zoom on touch screens / mobile!
+    if (this.activeTouchPointers.size >= 2) {
+      this.touchCanvasTapDown = false;
+      this.touchCanvasPointerId = null;
+      const pts = Array.from(this.activeTouchPointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (dist >= 12) {
+        this.pinchStartDist = dist;
+        this.pinchStartFrustum = this.scene.getPlayerZoom();
+      }
+      return;
+    }
+
+    if (!this.isMobileDevice) return;
     this.usingTouch = true;
     this.usingGamepad = false;
     this.touchCanvasPointerId = e.pointerId;
@@ -230,13 +264,35 @@ export class InputManager {
   };
 
   private onWindowPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch' || e.pointerId !== this.touchCanvasPointerId) return;
+    if (e.pointerType !== 'touch') return;
+    if (this.activeTouchPointers.has(e.pointerId)) {
+      this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activeTouchPointers.size >= 2 && this.pinchStartDist !== null) {
+        const pts = Array.from(this.activeTouchPointers.values());
+        const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (curDist >= 12) {
+          this.zoomPinchTarget = computePinchZoomFrustum(
+            this.pinchStartFrustum,
+            this.pinchStartDist,
+            curDist
+          );
+        }
+        return;
+      }
+    }
+    if (e.pointerId !== this.touchCanvasPointerId) return;
     this.mouseClientX = e.clientX;
     this.mouseClientY = e.clientY;
     this.mouseMovedRecently = true;
   };
 
   private onWindowPointerUp = (e: PointerEvent): void => {
+    if (this.activeTouchPointers.has(e.pointerId)) {
+      this.activeTouchPointers.delete(e.pointerId);
+      if (this.activeTouchPointers.size < 2) {
+        this.pinchStartDist = null;
+      }
+    }
     if (e.pointerId === this.touchCanvasPointerId) {
       this.touchCanvasTapDown = false;
       this.touchCanvasPointerId = null;
@@ -369,6 +425,9 @@ export class InputManager {
     if (code === 'Digit2') this.directSpellIndex = 1;
     if (code === 'Digit3') this.directSpellIndex = 2;
     if (code === 'Digit4') this.directSpellIndex = 3;
+    if (code === 'Equal' || code === 'NumpadAdd') this.zoomWheelDelta -= 100;
+    if (code === 'Minus' || code === 'NumpadSubtract') this.zoomWheelDelta += 100;
+    if (code === 'Digit0' || code === 'Numpad0') this.zoomResetQueued = true;
     if (code === 'KeyH') this.debugQueued = true;
   };
 
@@ -413,8 +472,9 @@ export class InputManager {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    if (Math.abs(e.deltaY) > 4) {
-      this.cycleDelta += e.deltaY > 0 ? 1 : -1;
+    e.preventDefault();
+    if (Math.abs(e.deltaY) > 1) {
+      this.zoomWheelDelta += e.deltaY;
     }
   };
 
@@ -573,6 +633,9 @@ export class InputManager {
     const directSpellIndex = this.directSpellIndex;
     const toggleDebugPressed = this.debugQueued;
     let skipCutscenePressed = this.skipQueued;
+    const zoomWheelDelta = this.zoomWheelDelta;
+    const zoomPinchTarget = this.zoomPinchTarget;
+    const zoomResetPressed = this.zoomResetQueued;
 
     // Reset one-shots
     this.teleportQueued = false;
@@ -584,6 +647,9 @@ export class InputManager {
     this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
+    this.zoomWheelDelta = 0;
+    this.zoomPinchTarget = null;
+    this.zoomResetQueued = false;
 
     const pad = this.scanGamepads();
     if (pad) {
@@ -713,6 +779,9 @@ export class InputManager {
       toggleStancePressed,
       toggleDebugPressed,
       skipCutscenePressed,
+      zoomWheelDelta,
+      zoomPinchTarget,
+      zoomResetPressed,
       gamepadConnected: this.gamepadConnected,
       gamepadName: this.gamepadName,
       usingGamepad: this.usingGamepad,

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { buildEnvironmentProps, PALETTE } from '../art/voxelBuilder';
-import { computeResponsiveFrustum } from '../core/mobileControls';
+import {
+  CAMERA_ZOOM_CONFIG,
+  clampCameraZoomFrustum,
+  computeResponsiveFrustum,
+  computeWheelZoomFrustum,
+} from '../core/mobileControls';
 import { AmbientNpcSystem } from './ambientNpcs';
 import type { SpecialEventId, TownTheme } from '../types';
 
@@ -86,8 +91,9 @@ export class ArenaScene {
 
   private readonly camOffset = new THREE.Vector3(26, 31, 26);
   private readonly camTarget = new THREE.Vector3(0, 0, 0);
-  private frustumSize = 25.5;
-  private targetFrustumSize = 25.5;
+  private frustumSize: number = CAMERA_ZOOM_CONFIG.defaultFrustum;
+  private targetFrustumSize: number = CAMERA_ZOOM_CONFIG.defaultFrustum;
+  private playerZoomFrustum: number = CAMERA_ZOOM_CONFIG.defaultFrustum;
   private shakeIntensity = 0;
 
   // Dynamic environment references
@@ -1503,6 +1509,32 @@ export class ArenaScene {
     this.targetFrustumSize = frustumSize;
   }
 
+  public getPlayerZoom(): number {
+    return this.playerZoomFrustum;
+  }
+
+  public setPlayerZoom(frustumSize: number): number {
+    this.playerZoomFrustum = clampCameraZoomFrustum(frustumSize);
+    this.targetFrustumSize = this.playerZoomFrustum;
+    return this.playerZoomFrustum;
+  }
+
+  public adjustPlayerZoomByWheel(wheelDeltaY: number): number {
+    this.playerZoomFrustum = computeWheelZoomFrustum(this.playerZoomFrustum, wheelDeltaY);
+    this.targetFrustumSize = this.playerZoomFrustum;
+    return this.playerZoomFrustum;
+  }
+
+  public resetPlayerZoom(): number {
+    this.playerZoomFrustum = CAMERA_ZOOM_CONFIG.defaultFrustum;
+    this.targetFrustumSize = this.playerZoomFrustum;
+    return this.playerZoomFrustum;
+  }
+
+  public restorePlayerZoom(): void {
+    this.targetFrustumSize = this.playerZoomFrustum;
+  }
+
   public setSpotlight(visible: boolean, x = 0, z = 0, color = 0xffd166): void {
     this.spotlightGroup.visible = visible;
     if (!visible) return;
@@ -1521,7 +1553,7 @@ export class ArenaScene {
     this.camTarget.z += (targetZ - this.camTarget.z) * lerpFactor;
 
     if (Math.abs(this.frustumSize - this.targetFrustumSize) > 0.02) {
-      this.frustumSize += (this.targetFrustumSize - this.frustumSize) * (1 - Math.exp(-6.0 * dt));
+      this.frustumSize += (this.targetFrustumSize - this.frustumSize) * (1 - Math.exp(-9.5 * dt));
       this.applyCameraProjection();
     }
 

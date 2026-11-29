@@ -57,6 +57,7 @@ interface TelegraphAoE {
   fillMesh: THREE.Mesh;
   hazardKind?: 'fireball' | 'lightning';
   meteorMesh?: THREE.Mesh;
+  sourceLabel?: string;
 }
 
 interface SweepingBlizzard {
@@ -104,7 +105,7 @@ interface BurningPatch {
 export interface HazardHost {
   queryRadius: (x: number, z: number, radius: number) => Unit[];
   getUnits: () => readonly Unit[];
-  damageUnit: (target: Unit, rawDamage: number, colorOverride?: string) => void;
+  damageUnit: (target: Unit, rawDamage: number, colorOverride?: string, sourceLabel?: string) => void;
   spawnForestBear: (x: number, z: number) => void;
   countKind: (kind: UnitKind) => number;
   onBanner: (text: string) => void;
@@ -163,7 +164,8 @@ export class HazardSystem {
     damage: number,
     faction: Faction,
     color: number,
-    hazardKind?: 'fireball' | 'lightning'
+    hazardKind?: 'fireball' | 'lightning',
+    sourceLabel?: string
   ): void {
     const group = new THREE.Group();
     group.position.set(x, 0.05, z);
@@ -220,7 +222,24 @@ export class HazardSystem {
       fillMesh,
       hazardKind,
       meteorMesh,
+      sourceLabel,
     });
+  }
+
+  public getActiveTelegraphsSnapshot(): Array<{
+    x: number;
+    z: number;
+    radius: number;
+    progress: number;
+    color: number;
+  }> {
+    return this.telegraphs.map((t) => ({
+      x: t.x,
+      z: t.z,
+      radius: t.radius,
+      progress: Math.min(1, t.age / Math.max(0.05, t.delay)),
+      color: t.color,
+    }));
   }
 
   public tickSpawner(
@@ -425,7 +444,16 @@ export class HazardSystem {
                 t.faction === 'wild' && u.kind === 'necromancer'
                   ? Math.round(t.damage * 0.75)
                   : t.damage;
-              this.host.damageUnit(u, dmg);
+              const label =
+                t.sourceLabel ??
+                (t.hazardKind === 'fireball'
+                  ? 'Infernal Meteor'
+                  : t.hazardKind === 'lightning'
+                    ? 'Storm Lightning Strike'
+                    : t.faction === 'wild'
+                      ? 'Rogue Dragon Cataclysm'
+                      : 'Enemy Spell AoE');
+              this.host.damageUnit(u, dmg, undefined, label);
             }
           }
         }
@@ -534,7 +562,7 @@ export class HazardSystem {
               this.vfx.spawnFloatText(u.x, 2.25, u.z, 'CHILLED!', '#8ce8ff');
             }
             const dmg = u.kind === 'necromancer' ? Math.max(4, Math.round(b.damage * 0.7)) : b.damage;
-            this.host.damageUnit(u, dmg, '#8ce8ff');
+            this.host.damageUnit(u, dmg, '#8ce8ff', 'Sweeping Blizzard');
           }
         }
       }
@@ -616,7 +644,7 @@ export class HazardSystem {
         for (const u of hits) {
           if (!u.dead && Math.hypot(u.x - sx, u.z - sz) <= sp.hitRadius + u.radius) {
             const dmg = u.kind === 'necromancer' ? Math.max(5, Math.round(sp.damage * 0.7)) : sp.damage;
-            this.host.damageUnit(u, dmg, '#d49eff');
+            this.host.damageUnit(u, dmg, '#d49eff', 'Arcane Spiral');
           }
         }
       }

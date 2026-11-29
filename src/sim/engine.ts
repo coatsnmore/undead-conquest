@@ -7,6 +7,13 @@ import { ShopScene3D } from '../scene/shopScene3d';
 import { resolveShopTownContext, type ShopTownThemeConfig } from '../scene/shopSceneLayout';
 import type { ShopItem } from '../campaign/mapGen';
 import { sound } from './audio';
+import {
+  DEATH_REPLAY_CONFIG,
+  DeathReplayRecorder,
+  describeAttackerLabel,
+  type DeathReplayData,
+  type DeathReplayFrame,
+} from './deathReplay';
 import { HazardSystem } from './hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
@@ -84,6 +91,9 @@ interface Projectile {
   preferredTargetId: number | null;
   splashRadius?: number;
   fromPlayer?: boolean;
+  sourceLabel?: string;
+  sourceUnitId?: number;
+  sourceKind?: UnitKind;
   hitIds: Set<number>;
   mesh: THREE.Mesh;
 }
@@ -116,7 +126,7 @@ interface LingeringZone {
 export interface EngineCallbacks {
   onBanner: (text: string) => void;
   onNodeVictory: (node: CampaignNode | null) => void;
-  onDefeat: (reason: string) => void;
+  onDefeat: (reason: string, deathReplay?: DeathReplayData) => void;
 }
 
 const projectileGeo = new THREE.BoxGeometry(0.28, 0.24, 0.56);
@@ -130,6 +140,7 @@ export class GameEngine {
 
   private readonly vfx: VfxSystem;
   private readonly hazards: HazardSystem;
+  private readonly deathReplay = new DeathReplayRecorder();
 
   private readonly grid = new SpatialHashGrid<Unit>(2.5);
   private readonly neighborScratch: Unit[] = [];
@@ -267,7 +278,8 @@ export class GameEngine {
     this.hazards = new HazardSystem(this.arena, this.vfx, {
       queryRadius: (x, z, r) => this.grid.queryRadius(x, z, r, []),
       getUnits: () => this.units,
-      damageUnit: (u, dmg, col) => this.damageUnit(u, dmg, col),
+      damageUnit: (u, dmg, col, sourceLabel) =>
+        this.damageUnit(u, dmg, col, sourceLabel ? { label: sourceLabel } : undefined),
       spawnForestBear: (x, z) => {
         const bear = this.spawnUnit('bear', 'wild', x, z);
         bear.bossName = 'Dire Forest Bear';
@@ -331,7 +343,7 @@ export class GameEngine {
       accentColor: '#f6d48a',
     };
     this.arena.setSpotlight(false);
-    this.arena.setTargetZoom(25.5);
+    this.arena.restorePlayerZoom();
     this.input.resetAll();
 
     if (this.player) {
@@ -546,7 +558,7 @@ export class GameEngine {
     }
     this.arena.reticleGroup.visible = true;
     this.arena.setSpotlight(false);
-    this.arena.setTargetZoom(25.5);
+    this.arena.restorePlayerZoom();
     sound.setMusicTheme('default');
   }
 
@@ -661,7 +673,7 @@ export class GameEngine {
     this.pendingVictoryNode = null;
     this.cutsceneBanner = { mode: 'none', speaker: '', role: '', quote: '', accentColor: '#f6d48a' };
     this.arena.setSpotlight(false);
-    this.arena.setTargetZoom(25.5);
+    this.arena.restorePlayerZoom();
 
     // Match the 3D arena environment to the node's town theme & trigger monumental buildings on Castles!
     let theme: ArenaTheme = 'default';
@@ -823,6 +835,7 @@ export class GameEngine {
 
     this.hazards.clear();
     this.vfx.clear();
+    this.deathReplay.reset();
 
     while (this.titleFireGroup.children.length > 0) {
       this.titleFireGroup.remove(this.titleFireGroup.children[0]);
@@ -837,7 +850,7 @@ export class GameEngine {
     this.arena.reticleGroup.visible = true;
     this.arena.shieldGroup.visible = false;
     this.arena.setSpotlight(false);
-    this.arena.setTargetZoom(25.5);
+    this.arena.restorePlayerZoom();
     this.cutsceneMode = 'none';
     this.cutsceneEventId = null;
     this.cutsceneFocusUnit = null;
@@ -1702,7 +1715,7 @@ export class GameEngine {
             };
             this.hideHordeForArrivalBeam();
             this.arena.addShake(0.38);
-            this.arena.setTargetZoom(25.5);
+            this.arena.restorePlayerZoom();
             this.arena.setSpotlight(true, 0, 0, PALETTE.necroGlow);
             this.spawnRingVfx(0, 0, 7.5, 0x9b5de5, 0.7);
             this.spawnRingVfx(0, 0, 5.2, PALETTE.necroGlow, 0.65);
@@ -2054,6 +2067,14 @@ export class GameEngine {
       const snap = this.input.poll(player.x, player.z);
       this.lastGamepadConnected = snap.gamepadConnected;
 
+      if (snap.zoomResetPressed) {
+        this.arena.resetPlayerZoom();
+      } else if (snap.zoomPinchTarget !== null) {
+        this.arena.setPlayerZoom(snap.zoomPinchTarget);
+      } else if (Math.abs(snap.zoomWheelDelta) > 0.5) {
+        this.arena.adjustPlayerZoomByWheel(snap.zoomWheelDelta);
+      }
+
       if (snap.toggleDebugPressed) {
         this.toggleDebug();
       }
@@ -2231,6 +2252,11 @@ export class GameEngine {
     // 7. Animate unit rigs & prune dead units
     this.updateVisualsAndCleanup(clampedDt);
 
+    // 7b. Sample lightweight 15Hz kill-cam frame for Game Over Death Replay
+    if (!this.battleEnded && this.player && !this.player.dead && this.deathReplay.shouldSample(clampedDt)) {
+      this.deathReplay.pushFrame(this.captureDeathReplayFrame(false));
+    }
+
     // 8. Optional Spatial Hash & AI Target Debug Overlay
     if (this.arena.debugEnabled) {
       this.renderDebugOverlay();
@@ -2276,12 +2302,13 @@ export class GameEngine {
           : 0.22;
     this.campaignState.royalGold = Math.min(100, this.campaignState.royalGold + dt * goldRate);
     if (this.campaignState.royalGold >= 100) {
+      const reason =
+        'The Royal Gold Pool reached 100%. The Crown funded an unstoppable Crusade that overwhelmed your army.';
+      const replay = this.finalizeDeathReplay(reason, 'Royal Crusade (100% Royal Gold)');
       this.battleEnded = true;
       this.paused = true;
       this.input.resetAll();
-      this.callbacks.onDefeat(
-        'The Royal Gold Pool reached 100%. The Crown funded an unstoppable Crusade that overwhelmed your army.'
-      );
+      this.callbacks.onDefeat(reason, replay);
       return;
     }
 
@@ -3240,10 +3267,11 @@ export class GameEngine {
         if (betrayed) {
           // Corrupted Clay Golem unleashes a cursed shockwave that slows & damages loyal forces
           const pulseDmg = Math.max(8, Math.round(u.damage * 0.65));
+          const src = { label: `${describeAttackerLabel(u)} Cursed Taunt`, unitId: u.id, kind: u.kind };
           for (const e of nearby) {
             if (e.faction === 'player' && e.betrayedTimer <= 0 && !e.dead && e.id !== u.id) {
               e.slowTimer = Math.max(e.slowTimer, 1.8);
-              this.damageUnit(e, pulseDmg, '#ff5ca8');
+              this.damageUnit(e, pulseDmg, '#ff5ca8', src);
             }
           }
           this.spawnFloatText(u.x, 2.3, u.z, 'CURSED TAUNT!', '#ff4d88');
@@ -3270,10 +3298,13 @@ export class GameEngine {
           this.spawnRingVfx(u.x, u.z, 3.6, betrayed ? 0xff2e68 : PALETTE.stoneGlow, 0.5);
           this.arena.addShake(0.25);
           sound.playHit(true, true);
+          const stoneSrc = betrayed
+            ? { label: `${describeAttackerLabel(u)} Quake Slam`, unitId: u.id, kind: u.kind }
+            : undefined;
           for (const e of foes) {
             const stunDur = betrayed && e.kind === 'necromancer' ? 0.7 : 1.4;
             e.stunTimer = Math.max(e.stunTimer, stunDur);
-            this.damageUnit(e, betrayed ? 22 : 26, betrayed ? '#ff5ca8' : '#87e5f5');
+            this.damageUnit(e, betrayed ? 22 : 26, betrayed ? '#ff5ca8' : '#87e5f5', stoneSrc);
           }
         }
       }
@@ -4307,7 +4338,11 @@ export class GameEngine {
         this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, 0xc68aff, tier === 2);
         this.spawnBurstParticles(cur.x, 0.9, cur.z, 0xc68aff, 5, 3.6);
         const hopDmg = Math.max(8, Math.round(dmg * (cur.kind === 'necromancer' ? 0.55 : 0.7) * (1 - hop * 0.08)));
-        this.damageUnit(cur, hopDmg, '#cfa6ff');
+        this.damageUnit(cur, hopDmg, '#cfa6ff', {
+          label: `${describeAttackerLabel(caster)} Chain Lightning`,
+          unitId: caster.id,
+          kind: caster.kind,
+        });
         fromX = cur.x;
         fromZ = cur.z;
         const nxt: Unit | undefined = this.grid
@@ -4345,6 +4380,7 @@ export class GameEngine {
         0,
         0.82
       );
+      if (hostile) this.tagLastProjectile(attacker, 'Arrow');
       return;
     }
 
@@ -4370,6 +4406,7 @@ export class GameEngine {
         null,
         1.95
       );
+      if (hostile) this.tagLastProjectile(attacker, 'Fireball');
       sound.playHordeSpell('fire', true);
       return;
     }
@@ -4391,6 +4428,7 @@ export class GameEngine {
         0,
         0.88
       );
+      this.tagLastProjectile(attacker, 'Ember Bolt');
       return;
     }
 
@@ -4415,6 +4453,7 @@ export class GameEngine {
         null,
         1.65
       );
+      this.tagLastProjectile(attacker, 'Hellbolt');
       return;
     }
 
@@ -4435,6 +4474,7 @@ export class GameEngine {
         0,
         1.0
       );
+      this.tagLastProjectile(attacker, 'Dark Bolt');
       return;
     }
 
@@ -4455,6 +4495,7 @@ export class GameEngine {
         0,
         0.85
       );
+      if (betrayed) this.tagLastProjectile(attacker, 'Hex Bolt');
       return;
     }
 
@@ -4477,7 +4518,14 @@ export class GameEngine {
           : foe.faction !== 'player';
         if (validFoe && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
           foe.burnTimer = Math.max(foe.burnTimer, 3.0);
-          this.damageUnit(foe, spellDmg, betrayed ? '#ff5ca8' : '#ff8647');
+          this.damageUnit(
+            foe,
+            spellDmg,
+            betrayed ? '#ff5ca8' : '#ff8647',
+            betrayed
+              ? { label: `${describeAttackerLabel(attacker)} Firestorm`, unitId: attacker.id, kind: attacker.kind }
+              : undefined
+          );
         }
       }
       return;
@@ -4510,7 +4558,14 @@ export class GameEngine {
           : foe.faction !== 'player';
         if (validFoe && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= radius + foe.radius) {
           foe.slowTimer = Math.max(foe.slowTimer, betrayed ? 2.2 : 3.5);
-          this.damageUnit(foe, spellDmg, betrayed ? '#ff6ba6' : '#80dcff');
+          this.damageUnit(
+            foe,
+            spellDmg,
+            betrayed ? '#ff6ba6' : '#80dcff',
+            betrayed
+              ? { label: `${describeAttackerLabel(attacker)} Blizzard`, unitId: attacker.id, kind: attacker.kind }
+              : undefined
+          );
         }
       }
       return;
@@ -4531,7 +4586,14 @@ export class GameEngine {
       for (let hop = 0; hop < 4 && cur && !cur.dead; hop++) {
         this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, arcHex, false);
         this.spawnBurstParticles(cur.x, 0.85, cur.z, arcHex, 5, 3.2);
-        this.damageUnit(cur, Math.round(spellDmg * (1 - hop * 0.08)), arcCss);
+        this.damageUnit(
+          cur,
+          Math.round(spellDmg * (1 - hop * 0.08)),
+          arcCss,
+          betrayed
+            ? { label: `${describeAttackerLabel(attacker)} Chain Lightning`, unitId: attacker.id, kind: attacker.kind }
+            : undefined
+        );
         fromX = cur.x;
         fromZ = cur.z;
         const nxt: Unit | undefined = this.grid
@@ -4583,6 +4645,7 @@ export class GameEngine {
         0,
         0.8
       );
+      this.tagLastProjectile(attacker, 'Arrow');
       return;
     }
 
@@ -4603,6 +4666,7 @@ export class GameEngine {
         1,
         0.95
       );
+      this.tagLastProjectile(attacker, 'Bolt');
       return;
     }
 
@@ -4621,17 +4685,25 @@ export class GameEngine {
         PALETTE.clericGlow,
         0.4
       );
+      this.tagLastProjectile(attacker, 'Radiant Bolt');
       return;
     }
 
     // Melee strike (Skeleton Warriors deal bonus charged strike damage at the end of a Charge!)
     let meleeDamage = attacker.damage;
+    let charged = false;
     if ((attacker.chargeTimer ?? 0) > 0) {
       meleeDamage = Math.round(attacker.damage * 1.35);
       attacker.chargeTimer = 0;
+      charged = true;
       this.spawnBurstParticles(target.x, 0.9, target.z, attacker.faction === 'enemy' ? 0xff4d6d : 0xffe484, 7, 4.2);
     }
-    this.damageUnit(target, meleeDamage);
+    const attackerName = describeAttackerLabel(attacker);
+    this.damageUnit(target, meleeDamage, undefined, {
+      label: charged ? `${attackerName} Charge` : attackerName,
+      unitId: attacker.id,
+      kind: attacker.kind,
+    });
 
     // Blood Golem vampiric life-leech
     if (attacker.kind === 'golem_blood') {
@@ -4656,7 +4728,11 @@ export class GameEngine {
           ? c.faction === 'player' && c.betrayedTimer <= 0
           : c.faction !== 'player';
         if (validCleaveTarget && c.id !== target.id && c.id !== attacker.id && !c.dead) {
-          this.damageUnit(c, Math.round(attacker.damage * (isDragon ? 0.6 : 0.52)));
+          this.damageUnit(c, Math.round(attacker.damage * (isDragon ? 0.6 : 0.52)), undefined, {
+            label: `${attackerName} Cleave`,
+            unitId: attacker.id,
+            kind: attacker.kind,
+          });
         }
       }
       if (isDragon) this.arena.addShake(0.14);
@@ -4688,20 +4764,116 @@ export class GameEngine {
           ? c.faction === 'player' || c.faction === 'enemy'
           : c.faction === 'player';
         if (canHit) {
-          this.damageUnit(c, Math.round(attacker.damage * 0.58));
+          this.damageUnit(c, Math.round(attacker.damage * 0.58), undefined, {
+            label: `${attackerName} Cleave`,
+            unitId: attacker.id,
+            kind: attacker.kind,
+          });
         }
       }
       this.arena.addShake(attacker.kind === 'omniking' ? 0.24 : 0.14);
     }
   }
 
-  private damageUnit(target: Unit, rawDamage: number, colorOverride?: string): void {
+  private captureDeathReplayFrame(playerDead = false): DeathReplayFrame {
+    const p = this.player;
+    const px = p?.x ?? 0;
+    const pz = p?.z ?? 0;
+    const r = DEATH_REPLAY_CONFIG.captureRadius;
+
+    const units: DeathReplayFrame['units'] = [];
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.dead || u.kind === 'necromancer') continue;
+      if (Math.abs(u.x - px) > r || Math.abs(u.z - pz) > r) continue;
+      units.push({
+        id: u.id,
+        x: +u.x.toFixed(2),
+        z: +u.z.toFixed(2),
+        kind: u.kind,
+        faction: u.faction,
+        radius: u.radius,
+        hpRatio: Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp))),
+        isBoss: Boolean(u.isBoss),
+        betrayed: u.betrayedTimer > 0,
+      });
+    }
+
+    const projectiles: DeathReplayFrame['projectiles'] = [];
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const pr = this.projectiles[i];
+      if (Math.abs(pr.x - px) > r || Math.abs(pr.z - pz) > r) continue;
+      projectiles.push({
+        x: +pr.x.toFixed(2),
+        z: +pr.z.toFixed(2),
+        color: pr.color,
+        hostile: pr.faction !== 'player',
+      });
+    }
+
+    const hazards = this.hazards
+      .getActiveTelegraphsSnapshot()
+      .filter((h) => Math.abs(h.x - px) <= r + h.radius && Math.abs(h.z - pz) <= r + h.radius)
+      .map((h) => ({
+        x: +h.x.toFixed(2),
+        z: +h.z.toFixed(2),
+        radius: +h.radius.toFixed(2),
+        progress: +h.progress.toFixed(2),
+        color: h.color,
+      }));
+
+    return {
+      t: this.battleElapsed,
+      playerX: +px.toFixed(2),
+      playerZ: +pz.toFixed(2),
+      playerHp: playerDead ? 0 : Math.max(0, Math.ceil(p?.hp ?? 0)),
+      playerMaxHp: Math.max(1, Math.round(p?.maxHp ?? 160)),
+      shieldHp: this.shieldActiveTimer > 0 ? Math.max(0, Math.ceil(this.shieldHp)) : 0,
+      playerHitFlash: (p?.hitFlash ?? 0) > 0.01,
+      playerDead,
+      units,
+      projectiles,
+      hazards,
+    };
+  }
+
+  private finalizeDeathReplay(causeReason: string, fallbackKiller?: string): DeathReplayData {
+    const waveLabel =
+      this.campaignState.mode === 'skirmish'
+        ? `Skirmish Wave ${Math.max(1, this.waveIndex)}`
+        : this.bossSpawned
+          ? 'Boss Wave'
+          : `Wave ${Math.max(1, this.waveIndex)} / ${Math.max(1, this.totalWaves)}`;
+    return this.deathReplay.finalize({
+      deathTimeSec: this.battleElapsed,
+      townName: this.activeNode?.name ?? this.campaignState.activeRegionName ?? 'The Frontier',
+      townTheme: this.activeNode?.townTheme ?? 'neutral',
+      waveLabel,
+      realmLevel: this.campaignState.realmLevel,
+      skeletonsRemaining: this.countAllSkeletons(),
+      causeReason,
+      fallbackKiller,
+      finalFrame: this.captureDeathReplayFrame(true),
+    });
+  }
+
+  private damageUnit(
+    target: Unit,
+    rawDamage: number,
+    colorOverride?: string,
+    source?: { label: string; unitId?: number; kind?: UnitKind }
+  ): void {
     if (target.dead || this.battleEnded) return;
     if (target.kind === 'necromancer' && this.teleportInvulnTimer > 0) return;
 
+    const isPlayer = target.kind === 'necromancer';
+    const hpBefore = target.hp;
+    let blockedAmt = 0;
+
     // Bone shield absorbs damage for Necromancer
-    if (target.kind === 'necromancer' && this.shieldActiveTimer > 0 && this.shieldHp > 0) {
+    if (isPlayer && this.shieldActiveTimer > 0 && this.shieldHp > 0) {
       const absorbed = Math.min(this.shieldHp, rawDamage);
+      blockedAmt = Math.round(absorbed);
       this.shieldHp -= absorbed;
       rawDamage -= absorbed;
       this.spawnFloatText(target.x, 2.0, target.z, `BLOCKED`, '#7be8c4');
@@ -4709,7 +4881,22 @@ export class GameEngine {
         this.shieldActiveTimer = 0;
         this.arena.shieldGroup.visible = false;
       }
-      if (rawDamage <= 0) return;
+      if (rawDamage <= 0) {
+        this.deathReplay.recordHit({
+          t: this.battleElapsed,
+          damage: 0,
+          blocked: blockedAmt,
+          hpBefore,
+          hpAfter: target.hp,
+          sourceLabel: source?.label ?? 'Enemy Attack',
+          sourceUnitId: source?.unitId,
+          sourceKind: source?.kind,
+          fatal: false,
+          x: target.x,
+          z: target.z,
+        });
+        return;
+      }
     }
 
     // Firestorm Burn debuff amplifies all incoming damage by +20%!
@@ -4721,13 +4908,28 @@ export class GameEngine {
     target.hp -= dmg;
     target.hitFlash = 0.14;
 
+    if (isPlayer) {
+      this.deathReplay.recordHit({
+        t: this.battleElapsed,
+        damage: dmg,
+        blocked: blockedAmt,
+        hpBefore,
+        hpAfter: Math.max(0, target.hp),
+        sourceLabel: source?.label ?? 'Enemy Attack',
+        sourceUnitId: source?.unitId,
+        sourceKind: source?.kind,
+        fatal: target.hp <= 0,
+        x: target.x,
+        z: target.z,
+      });
+    }
+
     if (target.faction !== 'player' && this.campaignState) {
       this.campaignState.totalDamageDealt += dmg;
     }
 
-    if (target.faction !== 'player' || target.kind === 'necromancer') {
-      const col =
-        colorOverride ?? (target.kind === 'necromancer' ? '#ff4d4d' : '#f0e2c6');
+    if (target.faction !== 'player' || isPlayer) {
+      const col = colorOverride ?? (isPlayer ? '#ff4d4d' : '#f0e2c6');
       this.spawnFloatText(
         target.x + (Math.random() - 0.5) * 0.4,
         1.6 * target.rig.root.scale.y,
@@ -4738,20 +4940,24 @@ export class GameEngine {
     }
 
     if (target.hp <= 0) {
-      this.killUnit(target);
+      this.killUnit(target, source?.label);
     }
   }
 
-  private killUnit(u: Unit): void {
+  private killUnit(u: Unit, killerLabel?: string): void {
     if (u.dead) return;
     u.dead = true;
 
     if (u.kind === 'necromancer') {
       this.spawnBurstParticles(u.x, 0.8, u.z, PALETTE.necroGlow, 24, 6);
+      const reason = killerLabel
+        ? `Your Necromancer was slain by ${killerLabel}. The horde crumbles to dust.`
+        : 'Your Necromancer has fallen in battle. The horde crumbles to dust.';
+      const replay = this.finalizeDeathReplay(reason, killerLabel);
       this.battleEnded = true;
       this.paused = true;
       this.input.resetAll();
-      this.callbacks.onDefeat('Your Necromancer has fallen in battle. The horde crumbles to dust.');
+      this.callbacks.onDefeat(reason, replay);
       return;
     }
 
@@ -4977,6 +5183,14 @@ export class GameEngine {
     }
   }
 
+  private tagLastProjectile(attacker: Unit, weaponSuffix: string): void {
+    const last = this.projectiles[this.projectiles.length - 1];
+    if (!last) return;
+    last.sourceLabel = `${describeAttackerLabel(attacker)} ${weaponSuffix}`;
+    last.sourceUnitId = attacker.id;
+    last.sourceKind = attacker.kind;
+  }
+
   private spawnProjectile(
     x: number,
     z: number,
@@ -5089,7 +5303,12 @@ export class GameEngine {
             if (isFireProj) {
               u.burnTimer = Math.max(u.burnTimer, 2.8);
             }
-            this.damageUnit(u, p.damage);
+            const projSrc = p.sourceLabel
+              ? { label: p.sourceLabel, unitId: p.sourceUnitId, kind: p.sourceKind }
+              : p.faction !== 'player'
+                ? { label: isFireProj ? 'Enemy Fireball' : 'Enemy Projectile' }
+                : undefined;
+            this.damageUnit(u, p.damage, undefined, projSrc);
             this.spawnBurstParticles(p.x, 0.85, p.z, p.color, p.splashRadius ? 16 : 6, p.splashRadius ? 6.5 : 3.8);
             if (p.splashRadius) {
               this.spawnRingVfx(p.x, p.z, p.splashRadius, 0xff9436, 0.45);
@@ -5110,7 +5329,14 @@ export class GameEngine {
                   if (isFireProj) {
                     sUnit.burnTimer = Math.max(sUnit.burnTimer, 2.6);
                   }
-                  this.damageUnit(sUnit, Math.round(p.damage * 0.75), '#ffb830');
+                  this.damageUnit(
+                    sUnit,
+                    Math.round(p.damage * 0.75),
+                    '#ffb830',
+                    p.sourceLabel
+                      ? { label: `${p.sourceLabel} Splash`, unitId: p.sourceUnitId, kind: p.sourceKind }
+                      : { label: 'Fireball Splash' }
+                  );
                 }
               }
             } else {
@@ -5214,7 +5440,12 @@ export class GameEngine {
           if (validZoneHit && !u.dead && Math.hypot(u.x - z.x, u.z - z.z) <= z.radius + u.radius) {
             if (z.slowDuration > 0) {
               u.slowTimer = Math.max(u.slowTimer, z.slowDuration * 0.6);
-              this.damageUnit(u, z.damagePerTick, z.hostile ? '#ff6ba6' : '#9ee8ff');
+              this.damageUnit(
+                u,
+                z.damagePerTick,
+                z.hostile ? '#ff6ba6' : '#9ee8ff',
+                z.hostile ? { label: 'Corrupted Blizzard Zone' } : undefined
+              );
             } else {
               u.burnTimer = Math.max(u.burnTimer, 2.8);
               this.damageUnit(u, z.damagePerTick, '#ff9947');
@@ -5299,7 +5530,7 @@ export class GameEngine {
 
       if (doTick) {
         const burnDmg = u.faction === 'player' ? 4 : 7;
-        this.damageUnit(u, burnDmg, '#ff7b29');
+        this.damageUnit(u, burnDmg, '#ff7b29', { label: 'Burning Flames' });
       }
     }
   }

@@ -3848,3 +3848,149 @@ body.touch-ui-active .controls-hint {
     display: none;
   }
 }
+
+/* ============================================================
+   TITLE TAGLINE & GAME OVER DEATH REPLAY / CHRONICLE
+   ============================================================ */
+
+.gravestone-tagline {
+  margin: -4px auto 14px;
+  font-family: Georgia, 'Palatino Linotype', serif;
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  color: #d9c8a6;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(98, 230, 136, 0.22);
+  opacity: 0.94;
+}
+
+.defeat-card-wide {
+  max-width: min(94vw, 920px);
+  max-height: 92dvh;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.death-replay-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.12fr) minmax(260px, 1fr);
+  gap: 14px;
+  margin: 10px 0 14px;
+  text-align: left;
+  align-items: stretch;
+}
+
+.death-replay-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: rgba(10, 8, 13, 0.9);
+  border: 1px solid rgba(201, 51, 56, 0.52);
+  border-radius: 6px;
+  padding: 8px;
+  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.85), 0 6px 18px rgba(0, 0, 0, 0.65);
+}
+
+.death-replay-canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  display: block;
+  border-radius: 4px;
+  border: 1px solid rgba(138, 109, 59, 0.42);
+  background: #120f15;
+}
+
+.death-replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.death-replay-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.death-replay-scrub {
+  flex: 1;
+  accent-color: #e05246;
+  cursor: pointer;
+}
+
+.death-narrative-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(16, 12, 18, 0.88);
+  border: 1px solid rgba(138, 109, 59, 0.48);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.death-narrative-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #ff6b7a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 5px;
+}
+
+.death-narrative-loc {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.death-narrative-summary {
+  margin: 0;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-bone);
+}
+
+.death-hit-log {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  color: #c8bda6;
+  max-height: 122px;
+  overflow-y: auto;
+}
+
+.death-hit-log li {
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.death-hit-log li.fatal {
+  background: rgba(201, 51, 56, 0.22);
+  border-left: 2px solid #ff4d6d;
+  color: #ffd1d9;
+  font-weight: 700;
+}
+
+@media (max-width: 780px) {
+  .death-replay-grid {
+    grid-template-columns: 1fr;
+  }
+}

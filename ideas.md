@@ -2,6 +2,8 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
+- the dragon event introduction should target one of the player's horde
+- bosses and dragons should be much harder, have larger attacks. specifically the king bosses. also give them all crowns of various sizes. ominiking should have a giant crown.
 - 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
@@ -26,6 +28,9 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- add the ability to zoom in and out on the player. maybe map the scroll wheel to zoom in and out available on browser, pinch for mobile
+- playback recording of last death on Game Over screen, short but should show how the character died. write it out as text on the game over screen as well.
+- add "*You are the Undead and you must Conquer the world...*" to the main title screen
 - make game work on touch screen controls and mobile, including fullscreen
 - add a donkey cart that can reroll all the shops for 100G each time
 - Uprising events should last longer and also affect the luitenants, but not dragons

@@ -133,7 +133,7 @@ document.addEventListener('visibilitychange', () => {
 const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   onBanner: (text) => hud.showBanner(text),
   onNodeVictory: (node) => handleNodeVictory(node),
-  onDefeat: (reason) => {
+  onDefeat: (reason, deathReplay) => {
     inputManager.resetAll();
     hud.resetTouchControls();
     sound.setMusicTheme('default');
@@ -142,6 +142,7 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
     telemetry.log('run_end', {
       outcome: 'defeat',
       reason,
+      killer: deathReplay?.killerLabel ?? null,
       score,
       realmLevel: campaignState.realmLevel,
       kingsSlain: campaignState.kingsSlain,
@@ -149,7 +150,7 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
       runTimeSeconds: Math.round(campaignState.runTimeSeconds),
     });
     void telemetry.flush();
-    overlays.showDefeat(reason, campaignState, score);
+    overlays.showDefeat(reason, campaignState, score, deathReplay);
   },
 });
 

@@ -25,8 +25,12 @@ import {
   getMapParchmentPalette,
 } from '../src/campaign/mapLayout';
 import {
+  CAMERA_ZOOM_CONFIG,
+  clampCameraZoomFrustum,
+  computePinchZoomFrustum,
   computeResponsiveFrustum,
   computeVirtualStickVector,
+  computeWheelZoomFrustum,
   detectMobileDevice,
   isFullscreenActive,
   isMobileDeviceSignals,
@@ -76,6 +80,12 @@ import {
   HORDE_SFX_PROFILE,
   sound,
 } from '../src/sim/audio';
+import {
+  buildDeathNarrative,
+  DEATH_REPLAY_CONFIG,
+  DeathReplayRecorder,
+  describeAttackerLabel,
+} from '../src/sim/deathReplay';
 import { HAZARD_TUNING } from '../src/sim/hazards';
 import {
   ALLY_DRAGON_FLY_DASH,
@@ -1271,5 +1281,150 @@ describe('Mountain Town & Special Events Invariants', () => {
     // Node/headless-safe browser feature checks never throw
     assert.equal(detectMobileDevice(), false);
     assert.equal(isFullscreenActive(), false);
+
+    // 20. Death Replay Recorder bounded window, attacker attribution & written narrative invariants
+    assert.equal(
+      describeAttackerLabel({ kind: 'golem_stone', betrayedTimer: 8.5 }),
+      'Betrayed Stone Monolith'
+    );
+    assert.equal(
+      describeAttackerLabel({ kind: 'king_fire', bossName: 'King Ignar the Scorched' }),
+      'King Ignar the Scorched'
+    );
+    assert.equal(
+      describeAttackerLabel({ kind: 'dragon_ice', isRogueDragon: true }),
+      'Rogue Ice Dragon'
+    );
+
+    const recorder = new DeathReplayRecorder();
+    // Push 10 seconds of frames -> recorder must keep only the final ~4.5s window
+    for (let t = 0; t <= 10.0; t += 0.25) {
+      recorder.pushFrame({
+        t,
+        playerX: t,
+        playerZ: 0,
+        playerHp: Math.max(10, 160 - t * 14),
+        playerMaxHp: 160,
+        shieldHp: t < 8 ? 20 : 0,
+        playerHitFlash: false,
+        playerDead: false,
+        units: [],
+        projectiles: [],
+        hazards: [],
+      });
+    }
+    recorder.recordHit({
+      t: 8.2,
+      damage: 0,
+      blocked: 18,
+      hpBefore: 56,
+      hpAfter: 56,
+      sourceLabel: 'Crossbowman Bolt',
+      sourceUnitId: 40,
+      fatal: false,
+      x: 8.2,
+      z: 0,
+    });
+    recorder.recordHit({
+      t: 9.1,
+      damage: 24,
+      blocked: 0,
+      hpBefore: 56,
+      hpAfter: 32,
+      sourceLabel: 'Infernal Meteor',
+      fatal: false,
+      x: 9.1,
+      z: 0,
+    });
+    recorder.recordHit({
+      t: 10.0,
+      damage: 42,
+      blocked: 0,
+      hpBefore: 32,
+      hpAfter: 0,
+      sourceLabel: 'King Ignar the Scorched',
+      sourceUnitId: 99,
+      sourceKind: 'king_fire',
+      fatal: true,
+      x: 10.0,
+      z: 0,
+    });
+
+    const replay = recorder.finalize({
+      deathTimeSec: 10.0,
+      townName: 'Emberhearth',
+      townTheme: 'fire',
+      waveLabel: 'Boss Wave',
+      realmLevel: 3,
+      skeletonsRemaining: 4,
+      causeReason: 'Your Necromancer was slain by King Ignar the Scorched.',
+      fallbackKiller: 'King Ignar the Scorched',
+      finalFrame: {
+        t: 10.0,
+        playerX: 10.0,
+        playerZ: 0,
+        playerHp: 0,
+        playerMaxHp: 160,
+        shieldHp: 0,
+        playerHitFlash: true,
+        playerDead: true,
+        units: [],
+        projectiles: [],
+        hazards: [],
+      },
+    });
+
+    assert.ok(
+      replay.durationSec <= DEATH_REPLAY_CONFIG.maxDurationSec + 0.3,
+      `Death replay must stay short (got ${replay.durationSec}s)`
+    );
+    assert.equal(replay.killerLabel, 'King Ignar the Scorched');
+    assert.equal(replay.killerUnitId, 99);
+    assert.equal(replay.frames[replay.frames.length - 1].playerDead, true);
+
+    const narrative = buildDeathNarrative(replay);
+    assert.ok(narrative.headline.includes('King Ignar the Scorched'));
+    assert.ok(narrative.headline.includes('42'));
+    assert.ok(narrative.summary.includes('Emberhearth'));
+    assert.ok(narrative.summary.includes('18 absorbed by Bone Shield'));
+    assert.equal(narrative.totalDamageTaken, 66);
+    assert.equal(narrative.totalBlocked, 18);
+    assert.ok(narrative.hitLines.some((l) => l.includes('FATAL') && l.includes('King Ignar')));
+    assert.ok(narrative.hitLines.some((l) => l.includes('Bone Shield blocked 18')));
+
+    // Royal Gold 100% defeat also generates a clear written death narrative
+    const crusadeRec = new DeathReplayRecorder();
+    const crusadeReplay = crusadeRec.finalize({
+      deathTimeSec: 42.0,
+      townName: 'Oakhaven Village',
+      townTheme: 'neutral',
+      waveLabel: 'Wave 2 / 3',
+      realmLevel: 1,
+      skeletonsRemaining: 6,
+      causeReason: 'The Royal Gold Pool reached 100%. The Crown funded an unstoppable Crusade.',
+      fallbackKiller: 'Royal Crusade (100% Royal Gold)',
+    });
+    const crusadeNarrative = buildDeathNarrative(crusadeReplay);
+    assert.ok(crusadeNarrative.headline.includes('Royal Crusade'));
+    assert.ok(crusadeNarrative.summary.includes('100%'));
+
+    // 21. Player Camera Zoom (Browser Scroll Wheel & Mobile Two-Finger Pinch) invariants
+    assert.equal(clampCameraZoomFrustum(5), CAMERA_ZOOM_CONFIG.minFrustum);
+    assert.equal(clampCameraZoomFrustum(99), CAMERA_ZOOM_CONFIG.maxFrustum);
+    assert.equal(clampCameraZoomFrustum(Number.NaN), CAMERA_ZOOM_CONFIG.defaultFrustum);
+
+    // Scroll UP (negative deltaY) zooms IN (smaller frustum); scroll DOWN (positive deltaY) zooms OUT
+    const zoomedIn = computeWheelZoomFrustum(CAMERA_ZOOM_CONFIG.defaultFrustum, -120);
+    const zoomedOut = computeWheelZoomFrustum(CAMERA_ZOOM_CONFIG.defaultFrustum, 120);
+    assert.ok(zoomedIn < CAMERA_ZOOM_CONFIG.defaultFrustum && zoomedIn >= CAMERA_ZOOM_CONFIG.minFrustum);
+    assert.ok(zoomedOut > CAMERA_ZOOM_CONFIG.defaultFrustum && zoomedOut <= CAMERA_ZOOM_CONFIG.maxFrustum);
+
+    // Mobile two-finger pinch: spreading apart zooms IN; pinching together zooms OUT (both clamped)
+    const pinchIn = computePinchZoomFrustum(25.5, 100, 160);
+    const pinchOut = computePinchZoomFrustum(25.5, 160, 100);
+    assert.ok(pinchIn < 25.5 && pinchIn >= CAMERA_ZOOM_CONFIG.minFrustum, 'Spreading fingers must zoom in');
+    assert.ok(pinchOut > 25.5 && pinchOut <= CAMERA_ZOOM_CONFIG.maxFrustum, 'Pinching fingers must zoom out');
+    assert.equal(computePinchZoomFrustum(25.5, 100, 500), CAMERA_ZOOM_CONFIG.minFrustum);
+    assert.equal(computePinchZoomFrustum(25.5, 500, 100), CAMERA_ZOOM_CONFIG.maxFrustum);
   });
 });

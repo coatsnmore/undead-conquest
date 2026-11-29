@@ -28,6 +28,57 @@ export const TOUCH_CONTROL_TUNING = {
   aimMaxRange: 14.2,
 } as const;
 
+export const CAMERA_ZOOM_CONFIG = {
+  defaultFrustum: 25.5,
+  minFrustum: 14.5,
+  maxFrustum: 38.0,
+  wheelStep: 2.2,
+} as const;
+
+export function clampCameraZoomFrustum(frustum: number): number {
+  if (!Number.isFinite(frustum)) return CAMERA_ZOOM_CONFIG.defaultFrustum;
+  return +Math.max(
+    CAMERA_ZOOM_CONFIG.minFrustum,
+    Math.min(CAMERA_ZOOM_CONFIG.maxFrustum, frustum)
+  ).toFixed(2);
+}
+
+/**
+ * Pure mouse scroll-wheel / trackpad zoom helper:
+ * - deltaY < 0 (scroll up) zooms IN on the player (smaller frustum).
+ * - deltaY > 0 (scroll down) zooms OUT for a wider arena view (larger frustum).
+ */
+export function computeWheelZoomFrustum(currentFrustum: number, wheelDeltaY: number): number {
+  if (!Number.isFinite(wheelDeltaY) || Math.abs(wheelDeltaY) < 0.01) {
+    return clampCameraZoomFrustum(currentFrustum);
+  }
+  const notches = Math.min(1.8, Math.max(0.45, Math.abs(wheelDeltaY) / 100));
+  const delta = Math.sign(wheelDeltaY) * notches * CAMERA_ZOOM_CONFIG.wheelStep;
+  return clampCameraZoomFrustum(currentFrustum + delta);
+}
+
+/**
+ * Pure two-finger mobile pinch-to-zoom helper:
+ * - Spreading fingers apart (currentDist > startDist) zooms IN (smaller frustum).
+ * - Pinching fingers together (currentDist < startDist) zooms OUT (larger frustum).
+ */
+export function computePinchZoomFrustum(
+  startFrustum: number,
+  startPinchDist: number,
+  currentPinchDist: number
+): number {
+  if (
+    !Number.isFinite(startPinchDist) ||
+    !Number.isFinite(currentPinchDist) ||
+    startPinchDist < 12 ||
+    currentPinchDist < 12
+  ) {
+    return clampCameraZoomFrustum(startFrustum);
+  }
+  const ratio = startPinchDist / currentPinchDist;
+  return clampCameraZoomFrustum(startFrustum * ratio);
+}
+
 /**
  * Pure virtual joystick math: clamps knob offset within maxRadius, applies a smooth radial
  * deadzone, and outputs a unit-clamped normalized direction vector (dx, dy) with mag in [0, 1].

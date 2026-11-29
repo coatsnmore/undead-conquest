@@ -1,0 +1,345 @@
+import type { Faction, TownTheme, UnitKind } from '../types';
+
+export const DEATH_REPLAY_CONFIG = {
+  /** Capture the last 4.5 seconds leading up to death (short, punchy kill-cam). */
+  maxDurationSec: 4.5,
+  /** 15 Hz keyframe sampling -> smooth 60fps interpolation with negligible combat overhead. */
+  sampleIntervalSec: 1 / 15,
+  /** World radius around the Necromancer captured in each replay frame. */
+  captureRadius: 20,
+  /** Maximum recent damage events preserved in the written death log. */
+  maxHitEvents: 10,
+} as const;
+
+export interface DeathReplayUnitSample {
+  id: number;
+  x: number;
+  z: number;
+  kind: UnitKind;
+  faction: Faction;
+  radius: number;
+  hpRatio: number;
+  isBoss: boolean;
+  betrayed: boolean;
+}
+
+export interface DeathReplayProjSample {
+  x: number;
+  z: number;
+  color: number;
+  hostile: boolean;
+}
+
+export interface DeathReplayHazardSample {
+  x: number;
+  z: number;
+  radius: number;
+  progress: number;
+  color: number;
+}
+
+export interface DeathReplayFrame {
+  /** Timestamp in seconds relative to battle start (normalized to 0..duration on finalize). */
+  t: number;
+  playerX: number;
+  playerZ: number;
+  playerHp: number;
+  playerMaxHp: number;
+  shieldHp: number;
+  playerHitFlash: boolean;
+  playerDead: boolean;
+  units: DeathReplayUnitSample[];
+  projectiles: DeathReplayProjSample[];
+  hazards: DeathReplayHazardSample[];
+}
+
+export interface DeathHitEvent {
+  /** Seconds relative to battle start (normalized on finalize). */
+  t: number;
+  /** Seconds before death (0.0 for the fatal blow, negative for earlier hits). */
+  relSec: number;
+  damage: number;
+  blocked: number;
+  hpBefore: number;
+  hpAfter: number;
+  sourceLabel: string;
+  sourceUnitId?: number;
+  sourceKind?: UnitKind;
+  fatal: boolean;
+  x: number;
+  z: number;
+}
+
+export interface DeathReplayData {
+  townName: string;
+  townTheme: TownTheme;
+  waveLabel: string;
+  realmLevel: number;
+  durationSec: number;
+  skeletonsRemaining: number;
+  killerLabel: string;
+  killerUnitId?: number;
+  causeReason: string;
+  frames: DeathReplayFrame[];
+  hits: DeathHitEvent[];
+}
+
+export interface DeathNarrative {
+  headline: string;
+  summary: string;
+  hitLines: string[];
+  killerLabel: string;
+  totalDamageTaken: number;
+  totalBlocked: number;
+}
+
+const UNIT_KIND_LABELS: Record<UnitKind, string> = {
+  necromancer: 'Necromancer',
+  skeleton: 'Skeleton Warrior',
+  skeleton_archer: 'Skeleton Archer',
+  skeleton_healer: 'Bone Mender',
+  skeleton_brute: 'Skeleton Brute',
+  skeleton_mage: 'Skeleton Mage',
+  apprentice_fire: 'Fire Cultist',
+  apprentice_ice: 'Frost Cultist',
+  apprentice_lightning: 'Storm Cultist',
+  golem_clay: 'Clay Colossus',
+  golem_stone: 'Stone Monolith',
+  golem_blood: 'Blood Reaver',
+  ally_dragon_fire: 'Undead Fire Dragon',
+  ally_dragon_ice: 'Undead Frost Dragon',
+  ally_dragon_lightning: 'Undead Storm Dragon',
+  militia: 'Town Militia',
+  archer: 'Town Archer',
+  crossbowman: 'Crossbowman',
+  knight: 'Armored Knight',
+  giant: 'Town Giant',
+  bear: 'Dire Forest Bear',
+  squirrel: 'Frenzied Squirrel',
+  squirrel_king: 'Squirrel King',
+  bat: 'Vampire Bat',
+  flying_demon: 'Flying Demon',
+  imp: 'Forest Imp',
+  wolf: 'Dire Wolf',
+  chicken: 'Village Chicken',
+  cleric: 'Town Cleric',
+  mage: 'Battle Mage',
+  arcane_archmage: 'Rare Temple Archmage',
+  rival_necromancer: 'Rival Necromancer',
+  champion: 'Town Champion',
+  dragon_fire: 'Fire Dragon',
+  dragon_ice: 'Ice Dragon',
+  dragon_lightning: 'Storm Dragon',
+  king: 'Realm King',
+  king_fire: 'Fire King',
+  king_ice: 'Frost King',
+  king_lightning: 'Storm King',
+  omniking: 'The Omniking',
+};
+
+export function formatUnitKindLabel(kind: UnitKind): string {
+  return UNIT_KIND_LABELS[kind] ?? kind;
+}
+
+export function describeAttackerLabel(unit: {
+  kind: UnitKind;
+  bossName?: string;
+  betrayedTimer?: number;
+  isRogueDragon?: boolean;
+}): string {
+  const base = unit.bossName?.trim() || formatUnitKindLabel(unit.kind);
+  if ((unit.betrayedTimer ?? 0) > 0) {
+    return `Betrayed ${base}`;
+  }
+  if (unit.isRogueDragon && !base.toLowerCase().includes('rogue')) {
+    return `Rogue ${base}`;
+  }
+  return base;
+}
+
+/**
+ * Lightweight circular recorder that tracks the last ~4.5 seconds of combat around
+ * the Necromancer and recent incoming hits so the Game Over screen can play back
+ * a crisp kill-cam and print an exact written chronicle of how the player died.
+ */
+export class DeathReplayRecorder {
+  private frames: DeathReplayFrame[] = [];
+  private hits: DeathHitEvent[] = [];
+  private sampleAccum = 0;
+
+  public reset(): void {
+    this.frames = [];
+    this.hits = [];
+    this.sampleAccum = 0;
+  }
+
+  public shouldSample(dt: number): boolean {
+    this.sampleAccum += dt;
+    if (this.sampleAccum >= DEATH_REPLAY_CONFIG.sampleIntervalSec) {
+      this.sampleAccum %= DEATH_REPLAY_CONFIG.sampleIntervalSec;
+      return true;
+    }
+    return false;
+  }
+
+  public pushFrame(frame: DeathReplayFrame): void {
+    this.frames.push(frame);
+    const cutoff = frame.t - DEATH_REPLAY_CONFIG.maxDurationSec;
+    while (this.frames.length > 2 && this.frames[0].t < cutoff) {
+      this.frames.shift();
+    }
+  }
+
+  public recordHit(hit: Omit<DeathHitEvent, 'relSec'>): void {
+    this.hits.push({ ...hit, relSec: 0 });
+    const cutoff = hit.t - (DEATH_REPLAY_CONFIG.maxDurationSec + 1.5);
+    while (this.hits.length > DEATH_REPLAY_CONFIG.maxHitEvents && this.hits[0].t < cutoff) {
+      this.hits.shift();
+    }
+    if (this.hits.length > DEATH_REPLAY_CONFIG.maxHitEvents) {
+      this.hits.splice(0, this.hits.length - DEATH_REPLAY_CONFIG.maxHitEvents);
+    }
+  }
+
+  public finalize(meta: {
+    deathTimeSec: number;
+    townName: string;
+    townTheme: TownTheme;
+    waveLabel: string;
+    realmLevel: number;
+    skeletonsRemaining: number;
+    causeReason: string;
+    fallbackKiller?: string;
+    finalFrame?: DeathReplayFrame;
+  }): DeathReplayData {
+    if (meta.finalFrame) {
+      this.pushFrame(meta.finalFrame);
+    }
+
+    const endT =
+      this.frames.length > 0
+        ? Math.max(meta.deathTimeSec, this.frames[this.frames.length - 1].t)
+        : meta.deathTimeSec;
+    const startT =
+      this.frames.length > 0
+        ? this.frames[0].t
+        : Math.max(0, endT - DEATH_REPLAY_CONFIG.maxDurationSec);
+    const durationSec = Math.max(0.25, +(endT - startT).toFixed(2));
+
+    const normFrames: DeathReplayFrame[] = this.frames.map((f) => ({
+      ...f,
+      t: Math.max(0, +(f.t - startT).toFixed(3)),
+    }));
+
+    const windowCutoff = startT - 1.0;
+    const relevantHits = this.hits
+      .filter((h) => h.t >= windowCutoff || h.fatal)
+      .slice(-6)
+      .map((h) => ({
+        ...h,
+        t: Math.max(0, +(h.t - startT).toFixed(2)),
+        relSec: Math.min(0, +(h.t - endT).toFixed(1)),
+      }));
+
+    const fatalHit =
+      [...relevantHits].reverse().find((h) => h.fatal) ??
+      relevantHits[relevantHits.length - 1] ??
+      null;
+
+    const killerLabel =
+      fatalHit?.sourceLabel ?? meta.fallbackKiller ?? 'Enemy Forces';
+
+    return {
+      townName: meta.townName,
+      townTheme: meta.townTheme,
+      waveLabel: meta.waveLabel,
+      realmLevel: meta.realmLevel,
+      durationSec,
+      skeletonsRemaining: meta.skeletonsRemaining,
+      killerLabel,
+      killerUnitId: fatalHit?.sourceUnitId,
+      causeReason: meta.causeReason,
+      frames: normFrames,
+      hits: relevantHits,
+    };
+  }
+}
+
+/**
+ * Generates a crisp, readable written chronicle explaining exactly how the Necromancer died,
+ * including headline, concise summary paragraph, and timestamped play-by-play hit log.
+ */
+export function buildDeathNarrative(replay: DeathReplayData): DeathNarrative {
+  const hits = replay.hits;
+  const totalDamageTaken = hits.reduce((sum, h) => sum + h.damage, 0);
+  const totalBlocked = hits.reduce((sum, h) => sum + h.blocked, 0);
+  const fatalHit = [...hits].reverse().find((h) => h.fatal) ?? hits[hits.length - 1] ?? null;
+
+  const isRoyalCrusade =
+    replay.causeReason.toLowerCase().includes('royal gold pool') ||
+    replay.killerLabel.toLowerCase().includes('crusade');
+
+  let headline: string;
+  if (isRoyalCrusade) {
+    headline = `Overwhelmed by the Royal Crusade (100% Royal Gold Pool) in ${replay.townName}`;
+  } else if (fatalHit && fatalHit.damage > 0) {
+    headline = `Slain by ${fatalHit.sourceLabel} for ${fatalHit.damage} damage`;
+  } else {
+    headline = `Fallen to ${replay.killerLabel} in ${replay.townName}`;
+  }
+
+  let summary: string;
+  if (isRoyalCrusade) {
+    summary = `In ${replay.townName} (${replay.waveLabel}), the Crown's Royal Gold Pool reached 100%, funding an unstoppable Crusade that swept away your remaining ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'}.`;
+  } else if (hits.length === 0) {
+    summary = `Your Necromancer fell in ${replay.townName} (${replay.waveLabel}) against ${replay.killerLabel} with ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'} remaining.`;
+  } else {
+    const spanSec = Math.max(0.2, Math.abs(hits[0].relSec));
+    const priorSources = Array.from(
+      new Set(
+        hits
+          .slice(0, -1)
+          .filter((h) => h.damage > 0)
+          .map((h) => h.sourceLabel)
+      )
+    ).slice(0, 2);
+    const shieldClause =
+      totalBlocked > 0 ? ` (${totalBlocked} absorbed by Bone Shield)` : '';
+    const weakenClause =
+      priorSources.length > 0
+        ? ` After taking hits from ${priorSources.join(' and ')},`
+        : '';
+    const finishingDmg = fatalHit ? fatalHit.damage : totalDamageTaken;
+    const skelClause =
+      replay.skeletonsRemaining > 0
+        ? `while ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'} still fought on`
+        : 'after your skeleton guard collapsed';
+
+    summary = `In ${replay.townName} (${replay.waveLabel}), you suffered ${totalDamageTaken} damage across ${hits.length} hit${hits.length === 1 ? '' : 's'} over the final ${spanSec.toFixed(1)}s${shieldClause}.${weakenClause} ${replay.killerLabel} delivered the fatal blow (-${finishingDmg} HP) ${skelClause}.`;
+  }
+
+  const hitLines: string[] = hits.map((h) => {
+    const tLabel = h.fatal || Math.abs(h.relSec) < 0.05 ? '0.0s' : `${h.relSec.toFixed(1)}s`;
+    const blockedText = h.blocked > 0 ? ` (${h.blocked} blocked)` : '';
+    if (h.fatal) {
+      return `${tLabel} · ☠ FATAL: ${h.sourceLabel} dealt ${h.damage} dmg${blockedText} (HP ${Math.max(0, Math.ceil(h.hpBefore))} → 0)`;
+    }
+    if (h.damage <= 0 && h.blocked > 0) {
+      return `${tLabel} · 🦴 Bone Shield blocked ${h.blocked} dmg from ${h.sourceLabel}`;
+    }
+    return `${tLabel} · ${h.sourceLabel} dealt ${h.damage} dmg${blockedText} (HP ${Math.max(0, Math.ceil(h.hpBefore))} → ${Math.max(0, Math.ceil(h.hpAfter))})`;
+  });
+
+  if (hitLines.length === 0) {
+    hitLines.push(`0.0s · ☠ ${replay.causeReason}`);
+  }
+
+  return {
+    headline,
+    summary,
+    hitLines,
+    killerLabel: replay.killerLabel,
+    totalDamageTaken,
+    totalBlocked,
+  };
+}
