@@ -86,14 +86,15 @@ export function computeCampaignWaveCounts(
 }
 
 export function computeSkirmishWaveCounts(waveNum: number): WaveCounts {
+  const w = Math.max(1, waveNum);
   return {
-    militia: 10 + Math.min(12, waveNum * 2),
-    knights: 2 + Math.min(5, Math.floor(waveNum / 2)),
-    clerics: 1 + Math.min(3, Math.floor(waveNum / 2)),
-    mages: 2 + Math.min(6, waveNum),
-    archers: 2 + Math.min(4, Math.floor(waveNum / 2)),
-    crossbowmen: waveNum >= 2 ? 1 + Math.min(3, Math.floor(waveNum / 2)) : 0,
-    giants: waveNum >= 2 ? 1 + (waveNum >= 5 ? 1 : 0) : 0,
+    militia: Math.min(38, 10 + w * 2 + Math.floor(Math.max(0, w - 4) * 0.75)),
+    knights: Math.min(16, 2 + Math.floor(w * 0.75)),
+    clerics: Math.min(8, 1 + Math.floor(w * 0.45)),
+    mages: Math.min(16, 2 + Math.floor(w * 0.9)),
+    archers: Math.min(12, 2 + Math.floor(w * 0.6)),
+    crossbowmen: w >= 2 ? Math.min(10, 1 + Math.floor(w * 0.55)) : 0,
+    giants: w >= 2 ? Math.min(8, 1 + Math.floor((w - 1) / 2)) : 0,
   };
 }
 

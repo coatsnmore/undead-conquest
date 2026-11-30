@@ -1547,9 +1547,6 @@ describe('Mountain Town & Special Events Invariants', () => {
       'squirrel_king',
       'rival_necromancer',
       'arcane_archmage',
-      'dragon_fire',
-      'dragon_ice',
-      'dragon_lightning',
       'king',
       'king_fire',
       'king_ice',
@@ -1559,21 +1556,32 @@ describe('Mountain Town & Special Events Invariants', () => {
     const crownSizes = new Set<number>();
     for (const k of crownedBosses) {
       const spec = BOSS_CROWN_SPECS[k];
-      assert.ok(spec, `Boss/Dragon "${k}" must have a crown spec`);
+      assert.ok(spec, `Boss "${k}" must have a crown spec`);
       crownSizes.add(spec.crownScale);
     }
-    assert.ok(crownSizes.size >= 5, 'Bosses and dragons must wear crowns of varied sizes');
+    assert.ok(crownSizes.size >= 5, 'Humanoid/sovereign bosses must wear crowns of varied sizes');
+    // Dragons must NEVER wear crowns (tamed Dragons wear golden chains around their necks instead!)
+    for (const dk of [
+      'dragon_fire',
+      'dragon_ice',
+      'dragon_lightning',
+      'ally_dragon_fire',
+      'ally_dragon_ice',
+      'ally_dragon_lightning',
+    ] as const) {
+      assert.equal(BOSS_CROWN_SPECS[dk], undefined, `Dragon "${dk}" must NOT have a crown`);
+    }
     const omniCrown = BOSS_CROWN_SPECS.omniking!;
     const kingCrown = BOSS_CROWN_SPECS.king_fire!;
-    const dragonCrown = BOSS_CROWN_SPECS.dragon_fire!;
+    const archCrown = BOSS_CROWN_SPECS.arcane_archmage!;
     const champCrown = BOSS_CROWN_SPECS.champion!;
     assert.equal(omniCrown.tier, 'giant_omnicrown');
     assert.ok(
-      champCrown.crownScale < dragonCrown.crownScale &&
-        dragonCrown.crownScale < kingCrown.crownScale &&
+      champCrown.crownScale < archCrown.crownScale &&
+        archCrown.crownScale < kingCrown.crownScale &&
         kingCrown.crownScale < omniCrown.crownScale &&
         omniCrown.crownScale >= 2.2,
-      'Crowns must scale up across Champions < Dragons < Kings < GIANT Omniking Crown'
+      'Crowns must scale up across Champions < Archmages < Kings < GIANT Omniking Crown'
     );
     assert.ok(omniCrown.spireCount >= 7 && omniCrown.maxSpireHeight >= 0.85);
 

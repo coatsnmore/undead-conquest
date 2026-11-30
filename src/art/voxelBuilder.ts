@@ -1340,18 +1340,54 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       // Glowing snout / eyes
       addBox(weaponPivot, 0.09, 0.08, 0.08, -0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
       addBox(weaponPivot, 0.09, 0.08, 0.08, 0.16, 0.52, 0.5, glowCol, undefined, glowCol, 2.4);
-      // Swept back dragon horns + Majestic Elemental Draconic Crown!
+      // Swept back dragon horns (Dragons NEVER wear crowns; tamed Dragons wear golden binding chains around their necks!)
       addBox(weaponPivot, 0.09, 0.12, 0.38, -0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
       addBox(weaponPivot, 0.09, 0.12, 0.38, 0.2, 0.68, 0.04, PALETTE.bone, hitCollector);
-      const dragonCrownSpec = BOSS_CROWN_SPECS[kind];
-      if (dragonCrownSpec) {
-        addBossCrown(weaponPivot, dragonCrownSpec, {
-          y: 0.64,
-          z: 0.25,
-          bandColor: isAllyDragon ? PALETTE.boneDark : PALETTE.kingGold,
-          spireColor: isAllyDragon ? PALETTE.necroGlow : glowCol,
-          gemColors: isAllyDragon ? [PALETTE.necroGlow, glowCol] : [glowCol, 0xffe07a],
-        });
+      if (isAllyDragon) {
+        const neckChains = new THREE.Group();
+        neckChains.userData.isTamedDragonNeckChains = true;
+        const goldBright = 0xffcf40;
+        const goldDeep = 0xc98916;
+        // Upper forged golden collar wrapped tightly around the dragon's arched neck
+        addBox(neckChains, 0.44, 0.1, 0.44, 0, 0.22, 0.08, goldBright, undefined, 0xd4961a, 0.55);
+        addBox(neckChains, 0.48, 0.06, 0.08, 0, 0.22, 0.3, goldDeep, undefined, 0xb57b10, 0.4);
+        addBox(neckChains, 0.48, 0.06, 0.08, 0, 0.22, -0.14, goldDeep, undefined, 0xb57b10, 0.4);
+        addBox(neckChains, 0.08, 0.06, 0.48, -0.22, 0.22, 0.08, goldDeep, undefined, 0xb57b10, 0.4);
+        addBox(neckChains, 0.08, 0.06, 0.48, 0.22, 0.22, 0.08, goldDeep, undefined, 0xb57b10, 0.4);
+        // Second lower golden shackle ring around base of neck
+        addBox(neckChains, 0.46, 0.08, 0.46, 0, 0.06, 0.07, goldBright, undefined, 0xd4961a, 0.5);
+        // Central forged golden padlock clasp with necrotic binding rune at front throat
+        addBox(neckChains, 0.14, 0.15, 0.08, 0, 0.14, 0.32, goldBright, undefined, 0xffb830, 0.75);
+        addBox(neckChains, 0.06, 0.07, 0.05, 0, 0.14, 0.36, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.1);
+
+        // 3 draped & dangling golden chain strands hanging from the neck collar (left, right, and front chest)
+        const strandConfigs = [
+          { x: -0.24, z: 0.14, dx: -0.04, dz: 0.03 },
+          { x: 0.24, z: 0.14, dx: 0.04, dz: 0.03 },
+          { x: 0, z: 0.31, dx: 0, dz: 0.04 },
+        ];
+        for (const st of strandConfigs) {
+          for (let link = 0; link < 4; link++) {
+            const ly = 0.0 - link * 0.1;
+            const lx = st.x + st.dx * link;
+            const lz = st.z + st.dz * link;
+            const even = link % 2 === 0;
+            addBox(
+              neckChains,
+              even ? 0.08 : 0.05,
+              0.09,
+              even ? 0.05 : 0.08,
+              lx,
+              ly,
+              lz,
+              even ? goldBright : goldDeep,
+              undefined,
+              even ? 0xd99b1e : 0xa66e10,
+              0.5
+            );
+          }
+        }
+        weaponPivot.add(neckChains);
       }
 
       // Sweeping articulated colossal voxel dragon wings!

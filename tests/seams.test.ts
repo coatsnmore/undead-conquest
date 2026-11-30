@@ -74,16 +74,24 @@ import {
   BOSS_KILL_MIN_GOLD,
   computeBoneShieldMaxHp,
   computeBossKillGoldReward,
+  computeBossProgressionScaling,
   computeDragonBreathConeOrigin,
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
+  computeKingRoyalKnightSummon,
+  computeSkirmishScaling,
   computeTownTeleportPhase,
+  computeUnitScaling,
   getRoyalGoldAlert,
+  hasTamedDragonNeckChains,
   ICE_STORM_ULT_TUNING,
+  isDragonBossKind,
   isTargetInDragonBreathCone,
   ROYAL_GOLD_ACCRUAL,
+  TAMED_DRAGON_CHAIN_SPEC,
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
+import { computeSkirmishWaveCounts } from '../src/sim/waves';
 import {
   DRAGON_ENCOUNTER_RARITY,
   getSpecialEventCutscene,
@@ -360,11 +368,15 @@ describe('Cross-Module Seam Contracts', () => {
         assert.equal(shopCtx.theme, node.townTheme);
         assert.ok(getShopMarketCrowdPlan(shopCtx.theme).length >= 4);
 
-        // 3. Boss move kit, crown spec & persistent Boss Soul spec
+        // 3. Boss move kit, crown spec (none for dragons!) & persistent Boss Soul spec
         const bossKind = resolveNodeBossKind(node, state);
         const moveKit = BOSS_MOVE_KITS[bossKind];
         assert.ok(moveKit && moveKit.moveCount >= 4, `Boss "${bossKind}" on "${node.name}" must have >=4 moves`);
-        assert.ok(BOSS_CROWN_SPECS[bossKind], `Boss "${bossKind}" on "${node.name}" must have a crown spec`);
+        if (isDragonBossKind(bossKind)) {
+          assert.equal(BOSS_CROWN_SPECS[bossKind], undefined, `Dragon "${bossKind}" must NOT wear a crown`);
+        } else {
+          assert.ok(BOSS_CROWN_SPECS[bossKind], `Boss "${bossKind}" on "${node.name}" must have a crown spec`);
+        }
         const soul = resolveBossSoulSpec(bossKind, node.townTheme, node.bossName);
         assert.equal(soul.neverDespawns, true);
 
@@ -780,5 +792,47 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(computeNextVersion('0.1.0', 'patch'), '0.1.1');
     assert.equal(computeNextVersion('0.1.4', 'minor'), '0.2.0');
     assert.equal(computeNextVersion('0.2.3', 'major'), '1.0.0');
+
+    // Seam 10a: Endless Mode (Skirmish) gets progressively harder across waves (HP, DMG, armor, wave counts, milestone bosses)
+    const sk1 = computeSkirmishScaling(1);
+    const sk5 = computeSkirmishScaling(5);
+    const sk12 = computeSkirmishScaling(12);
+    assert.ok(sk1.hpMult < sk5.hpMult && sk5.hpMult < sk12.hpMult);
+    assert.ok(sk1.dmgMult < sk5.dmgMult && sk5.dmgMult < sk12.dmgMult);
+    assert.ok(sk1.waveIntervalSec > sk12.waveIntervalSec);
+    assert.equal(computeSkirmishScaling(3).milestoneBossKind, 'champion');
+    assert.equal(computeSkirmishScaling(9).milestoneBossKind, 'king_fire');
+    const skUnitW1 = computeUnitScaling({ faction: 'enemy', difficulty: 'standard', realmLevel: 1, nodeTier: null, royalGold: 0, isCampaign: false, skirmishWave: 1 });
+    const skUnitW12 = computeUnitScaling({ faction: 'enemy', difficulty: 'standard', realmLevel: 1, nodeTier: null, royalGold: 0, isCampaign: false, skirmishWave: 12 });
+    assert.ok(skUnitW12.hpMult > skUnitW1.hpMult * 2.5);
+    const wc1 = computeSkirmishWaveCounts(1);
+    const wc12 = computeSkirmishWaveCounts(12);
+    assert.ok(wc12.militia > wc1.militia && wc12.knights > wc1.knights && wc12.giants > wc1.giants);
+
+    // Seam 10b: Bosses get progressively harder across Tiers, Realms & Difficulties
+    const bEarly = computeBossProgressionScaling({ realmLevel: 1, nodeTier: 0, difficulty: 'standard', conqueredCount: 0 });
+    const bMid = computeBossProgressionScaling({ realmLevel: 5, nodeTier: 3, difficulty: 'standard', conqueredCount: 16 });
+    const bLateHard = computeBossProgressionScaling({ realmLevel: 10, nodeTier: 6, difficulty: 'hard', conqueredCount: 55 });
+    assert.ok(bEarly.hpMult < bMid.hpMult && bMid.hpMult < bLateHard.hpMult);
+    assert.ok(bEarly.dmgMult < bMid.dmgMult && bMid.dmgMult < bLateHard.dmgMult);
+    assert.ok(bEarly.bonusArmor < bLateHard.bonusArmor);
+    assert.ok(bEarly.specialCdMult > bMid.specialCdMult && bMid.specialCdMult >= bLateHard.specialCdMult);
+
+    // Seam 10c: Kings summon >=1 Royal Knight, scaling progressively more with Realm/Tier/Difficulty/Omniking
+    const kEasyR1 = computeKingRoyalKnightSummon({ realmLevel: 1, nodeTier: 2, difficulty: 'easy' });
+    const kNormR5 = computeKingRoyalKnightSummon({ realmLevel: 5, nodeTier: 4, difficulty: 'standard' });
+    const kHardOmni = computeKingRoyalKnightSummon({ realmLevel: 10, nodeTier: 6, difficulty: 'hard', isOmniking: true });
+    assert.ok(kEasyR1.count >= 1);
+    assert.ok(kEasyR1.count < kNormR5.count && kNormR5.count < kHardOmni.count);
+    assert.ok(kEasyR1.cooldownSec > kHardOmni.cooldownSec);
+
+    // Seam 10d: Dragons have NO crowns; ONLY tamed dragons wear golden neck chains
+    assert.equal(hasTamedDragonNeckChains('ally_dragon_fire'), true);
+    assert.equal(hasTamedDragonNeckChains('ally_dragon_ice'), true);
+    assert.equal(hasTamedDragonNeckChains('ally_dragon_lightning'), true);
+    assert.equal(hasTamedDragonNeckChains('dragon_fire'), false);
+    assert.equal(hasTamedDragonNeckChains('dragon_ice'), false);
+    assert.equal(hasTamedDragonNeckChains('king_fire'), false);
+    assert.ok(TAMED_DRAGON_CHAIN_SPEC.collarRings >= 2 && TAMED_DRAGON_CHAIN_SPEC.danglingStrands >= 3);
   });
 });

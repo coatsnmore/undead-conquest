@@ -19,6 +19,7 @@ import { sound } from './audio';
 import {
   canEndTownRound,
   canUnsealBossSoul,
+  isKingBossKind,
   resolveBossSoulSpec,
   shouldRewardTalentPointOnSoulPickup,
   stepBossSoulPickup,
@@ -62,13 +63,16 @@ import {
   BOSS_ATTACK_TUNING,
   computeBoneShieldMaxHp,
   computeBossKillGoldReward,
+  computeBossProgressionScaling,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeDragonBreathConeOrigin,
   computeFlyDashArc,
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
+  computeKingRoyalKnightSummon,
   computeOffscreenSpawnRadius,
+  computeSkirmishScaling,
   computeTownTeleportPhase,
   computeUnitScaling,
   DRAGON_ARRIVAL_TOTAL_SEC,
@@ -361,6 +365,7 @@ export class GameEngine {
   private waveTimer = 0;
   private bossSpawned = false;
   private bossReinforceTimer = 10;
+  private kingKnightSummonTimer = 0;
   private skirmishWaveTimer = 0;
   private skirmishWaveNum = 1;
   private battleEnded = false;
@@ -850,6 +855,7 @@ export class GameEngine {
     this.waveIndex = 0;
     this.bossSpawned = false;
     this.bossReinforceTimer = 10;
+    this.kingKnightSummonTimer = 0;
     this.activeBoss = null;
     this.skirmishWaveNum = 1;
     this.skirmishWaveTimer = 14;
@@ -1118,6 +1124,7 @@ export class GameEngine {
     this.royalRetinueRemaining = 0;
     this.royalRetinueBossUnit = null;
     this.royalRetinueEscorts = [];
+    this.kingKnightSummonTimer = 0;
     this.dragonCutsceneUnit = null;
     this.dragonCutsceneVictim = null;
     this.dragonCutsceneLanded = false;
@@ -1132,6 +1139,7 @@ export class GameEngine {
     rig.root.position.set(x, 0, z);
     this.arena.scene.add(rig.root);
 
+    const isSkirmish = this.campaignState?.mode === 'skirmish';
     const { hpMult, dmgMult } = computeUnitScaling({
       faction,
       difficulty: this.campaignState?.difficulty ?? 'standard',
@@ -1139,7 +1147,12 @@ export class GameEngine {
       nodeTier: this.activeNode ? this.activeNode.tier : null,
       royalGold: this.campaignState?.royalGold ?? 0,
       isCampaign: this.campaignState?.mode === 'campaign',
+      skirmishWave: isSkirmish ? this.skirmishWaveNum : undefined,
     });
+    const skirmishBonusArmor =
+      isSkirmish && (faction === 'enemy' || faction === 'wild')
+        ? computeSkirmishScaling(this.skirmishWaveNum).bonusArmor
+        : 0;
 
     const flying = isFlyingKind(kind);
     const spawnedOutside =
@@ -1162,7 +1175,7 @@ export class GameEngine {
       attackRange: base.attackRange,
       attackCooldown: base.attackCooldown,
       attackTimer: Math.random() * 0.35,
-      armor: base.armor,
+      armor: base.armor + skirmishBonusArmor,
       threatPriority: base.threatPriority,
       targetId: null,
       assignedAttackers: 0,
@@ -2082,6 +2095,18 @@ export class GameEngine {
     boss.enteringArena = false;
     boss.isBoss = true;
     boss.bossName = this.activeNode.bossName;
+    // Progressive Boss Scaling across Tier, Realm Level, Conquered Towns & Difficulty!
+    const bossProg = computeBossProgressionScaling({
+      realmLevel: this.campaignState.realmLevel,
+      nodeTier: this.activeNode.tier,
+      difficulty: this.campaignState.difficulty,
+      conqueredCount: this.campaignState.conqueredCount,
+    });
+    boss.maxHp = Math.round(boss.maxHp * bossProg.hpMult);
+    boss.hp = boss.maxHp;
+    boss.damage = Math.round(boss.damage * bossProg.dmgMult);
+    boss.armor += bossProg.bonusArmor;
+    boss.bossSpecialCdMult = bossProg.specialCdMult;
     if (bossKind === 'rival_necromancer') {
       boss.rivalMaxSpellTier = 2;
     }
@@ -2091,6 +2116,16 @@ export class GameEngine {
       this.omnikingRivalTriggerStage = pickOmnikingRivalStage();
       this.omnikingRivalSpawned = false;
       this.omnikingRivalUnit = null;
+    }
+    if (isKingBossKind(bossKind)) {
+      const kSpec = computeKingRoyalKnightSummon({
+        realmLevel: this.campaignState.realmLevel,
+        nodeTier: this.activeNode.tier,
+        difficulty: this.campaignState.difficulty,
+        isOmniking: bossKind === 'omniking',
+      });
+      this.summonKingRoyalKnights(boss, kSpec.openingCount, kSpec, false);
+      this.kingKnightSummonTimer = kSpec.cooldownSec;
     }
     this.activeBoss = boss;
     this.bossSpawnedAtSec = this.battleElapsed;
@@ -3188,11 +3223,27 @@ export class GameEngine {
     const livingEnemies = this.countFaction('enemy');
 
     if (this.campaignState.mode === 'skirmish') {
+      // Allow Endless Mode Kings to summon Royal Knights progressively while alive!
+      if (this.activeBoss && !this.activeBoss.dead && isKingBossKind(this.activeBoss.kind)) {
+        this.kingKnightSummonTimer -= dt;
+        if (this.kingKnightSummonTimer <= 0) {
+          const kSpec = computeKingRoyalKnightSummon({
+            realmLevel: 1,
+            nodeTier: 0,
+            difficulty: this.campaignState.difficulty,
+            isOmniking: this.activeBoss.kind === 'omniking',
+            skirmishWave: this.skirmishWaveNum,
+          });
+          this.summonKingRoyalKnights(this.activeBoss, kSpec.count, kSpec, true);
+          this.kingKnightSummonTimer = kSpec.cooldownSec;
+        }
+      }
       this.skirmishWaveTimer -= dt;
       if (this.skirmishWaveTimer <= 0 || livingEnemies <= 6) {
         this.skirmishWaveNum++;
-        this.skirmishWaveTimer = 18;
         const w = this.skirmishWaveNum;
+        const sk = computeSkirmishScaling(w);
+        this.skirmishWaveTimer = sk.waveIntervalSec;
         const counts = computeSkirmishWaveCounts(w);
         this.spawnDefenderRing(
           counts.militia,
@@ -3204,7 +3255,63 @@ export class GameEngine {
           counts.crossbowmen,
           counts.giants
         );
-        this.callbacks.onBanner(`SKIRMISH REINFORCEMENTS — WAVE ${w}`);
+        if (sk.milestoneBossKind) {
+          const { x: bx, z: bz } = computeClearBossSpawnPos(
+            this.arena.arenaRadius,
+            this.player?.x ?? 0,
+            this.player?.z ?? 0,
+            (Math.random() - 0.5) * 0.45
+          );
+          const eBoss = this.spawnUnit(sk.milestoneBossKind, 'enemy', bx, bz);
+          eBoss.enteringArena = false;
+          eBoss.isBoss = true;
+          const bossProg = computeBossProgressionScaling({
+            realmLevel: 1,
+            nodeTier: 0,
+            difficulty: this.campaignState.difficulty,
+            skirmishWave: w,
+          });
+          eBoss.maxHp = Math.round(eBoss.maxHp * bossProg.hpMult);
+          eBoss.hp = eBoss.maxHp;
+          eBoss.damage = Math.round(eBoss.damage * bossProg.dmgMult);
+          eBoss.armor += bossProg.bonusArmor;
+          eBoss.bossSpecialCdMult = bossProg.specialCdMult;
+          const label =
+            sk.milestoneBossKind === 'omniking'
+              ? `Endless Omniking (W${w})`
+              : sk.milestoneBossKind === 'king_fire'
+                ? `Endless Pyre King (W${w})`
+                : sk.milestoneBossKind === 'king_ice'
+                  ? `Endless Frost King (W${w})`
+                  : sk.milestoneBossKind === 'king_lightning'
+                    ? `Endless Storm King (W${w})`
+                    : sk.milestoneBossKind === 'rival_necromancer'
+                      ? `Endless Rival Necromancer (W${w})`
+                      : `Endless Warlord (W${w})`;
+          eBoss.bossName = label;
+          this.activeBoss = eBoss;
+          if (isKingBossKind(sk.milestoneBossKind)) {
+            const kSpec = computeKingRoyalKnightSummon({
+              realmLevel: 1,
+              nodeTier: 0,
+              difficulty: this.campaignState.difficulty,
+              isOmniking: sk.milestoneBossKind === 'omniking',
+              skirmishWave: w,
+            });
+            this.summonKingRoyalKnights(eBoss, kSpec.openingCount, kSpec, false);
+            this.kingKnightSummonTimer = kSpec.cooldownSec;
+          }
+          sound.playBossHorn();
+          this.arena.addShake(0.42);
+          this.spawnRingVfx(bx, bz, 5.2, PALETTE.kingGold, 0.7);
+          this.callbacks.onBanner(
+            `⚔ ENDLESS WAVE ${w} (${Math.round(sk.hpMult * 100)}% POWER) — ${label.toUpperCase()}!`
+          );
+        } else {
+          this.callbacks.onBanner(
+            `ENDLESS WAVE ${w} — ENEMY POWER ${Math.round(sk.hpMult * 100)}% HP / ${Math.round(sk.dmgMult * 100)}% DMG`
+          );
+        }
       }
       return;
     }
@@ -3402,6 +3509,20 @@ export class GameEngine {
       if (this.activeBoss.kind === 'omniking') {
         this.updateOmnikingMultiStage(dt);
       }
+      // Kings summon progressive squads of Royal Knights (scaling up with Tier, Realm & Difficulty)!
+      if (isKingBossKind(this.activeBoss.kind)) {
+        this.kingKnightSummonTimer -= dt;
+        if (this.kingKnightSummonTimer <= 0) {
+          const kSpec = computeKingRoyalKnightSummon({
+            realmLevel: this.campaignState.realmLevel,
+            nodeTier: this.activeNode?.tier ?? 0,
+            difficulty: this.campaignState.difficulty,
+            isOmniking: this.activeBoss.kind === 'omniking',
+          });
+          this.summonKingRoyalKnights(this.activeBoss, kSpec.count, kSpec, true);
+          this.kingKnightSummonTimer = kSpec.cooldownSec;
+        }
+      }
       // Periodically send small defender squads during boss fights so you always have corpses to raise/explode!
       this.bossReinforceTimer -= dt;
       if (this.bossReinforceTimer <= 0 && livingEnemies <= 7) {
@@ -3518,6 +3639,65 @@ export class GameEngine {
       this.spawnRingVfx(x, z, stageSpec.ambientStormRadius * 0.9, 0xdf58ff, 0.72);
       this.spawnBurstParticles(x, 1.2, z, 0xdf58ff, 8, 5.2);
     }
+  }
+
+  /**
+   * Summons a gilded formation of Royal Knights around an active King Boss (Elemental Kings & Omniking),
+   * respecting `maxActiveKnights` so Kings progressively summon larger guards as Tier/Realm/Difficulty ramp up.
+   */
+  private summonKingRoyalKnights(
+    king: Unit,
+    requestedCount: number,
+    spec: ReturnType<typeof computeKingRoyalKnightSummon>,
+    announce: boolean
+  ): number {
+    let activeRoyalKnights = 0;
+    for (const u of this.units) {
+      if (!u.dead && u.isKingSummonedKnight) activeRoyalKnights++;
+    }
+    const slotsLeft = Math.max(0, spec.maxActiveKnights - activeRoyalKnights);
+    const toSpawn = Math.min(requestedCount, slotsLeft);
+    if (toSpawn <= 0) return 0;
+
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    const baseAngle = Math.atan2(pz - king.z, px - king.x);
+    const clampR = this.arena.arenaRadius - 2.2;
+
+    for (let i = 0; i < toSpawn; i++) {
+      const spread = toSpawn === 1 ? 0 : (i / (toSpawn - 1) - 0.5) * 1.9;
+      const a = baseAngle + spread;
+      let kx = king.x + Math.cos(a) * 3.1;
+      let kz = king.z + Math.sin(a) * 3.1;
+      const kmag = Math.hypot(kx, kz);
+      if (kmag > clampR) {
+        kx = (kx / kmag) * clampR;
+        kz = (kz / kmag) * clampR;
+      }
+      const rk = this.spawnUnit('knight', 'enemy', kx, kz);
+      rk.enteringArena = false;
+      rk.isKingSummonedKnight = true;
+      rk.maxHp = Math.round(rk.maxHp * spec.knightHpMult);
+      rk.hp = rk.maxHp;
+      rk.damage = Math.round(rk.damage * spec.knightDmgMult);
+      rk.rig.root.scale.setScalar(1.22);
+      rk.facing = Math.atan2(px - kx, pz - kz);
+      rk.rig.body.rotation.y = rk.facing;
+      this.spawnRingVfx(kx, kz, 2.1, PALETTE.kingGold, 0.55);
+      this.spawnBurstParticles(kx, 0.9, kz, PALETTE.kingGold, 9, 4.4);
+    }
+
+    king.swingAnim = 1.0;
+    this.spawnRingVfx(king.x, king.z, 4.4, PALETTE.kingGold, 0.6);
+    if (announce) {
+      sound.playBossHorn();
+      const plural = toSpawn === 1 ? 'ROYAL KNIGHT' : 'ROYAL KNIGHTS';
+      this.spawnFloatText(king.x, 3.8, king.z, `+${toSpawn} ${plural}!`, '#ffd166');
+      this.callbacks.onBanner(
+        `👑 ${(king.bossName ?? 'THE KING').toUpperCase()} SUMMONS ${toSpawn} ${plural}!`
+      );
+    }
+    return toSpawn;
   }
 
   /**
@@ -4208,8 +4388,9 @@ export class GameEngine {
       }
       // Chilled units also recover their attack cooldown 40% slower!
       const atkRate = u.slowTimer > 0 ? 0.6 : 1.0;
+      const specRate = u.bossSpecialCdMult && u.bossSpecialCdMult > 0 ? 1 / u.bossSpecialCdMult : 1;
       if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt * atkRate);
-      if (u.specialTimer > 0) u.specialTimer = Math.max(0, u.specialTimer - dt);
+      if (u.specialTimer > 0) u.specialTimer = Math.max(0, u.specialTimer - dt * specRate);
       if ((u.teleportCooldown ?? 0) > 0) u.teleportCooldown = Math.max(0, (u.teleportCooldown ?? 0) - dt);
       if ((u.chargeCooldown ?? 0) > 0) u.chargeCooldown = Math.max(0, (u.chargeCooldown ?? 0) - dt);
       if ((u.chargeTimer ?? 0) > 0) u.chargeTimer = Math.max(0, (u.chargeTimer ?? 0) - dt);
@@ -8194,12 +8375,13 @@ export class GameEngine {
     const skeletonCount = this.countAllSkeletons();
 
     const isSkirmish = this.campaignState?.mode === 'skirmish';
+    const skScaleHud = isSkirmish ? computeSkirmishScaling(this.skirmishWaveNum) : null;
     const nodeTitle = isSkirmish
-      ? 'Milestone 1 Skirmish Arena'
+      ? 'Endless Skirmish Arena'
       : `Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 10} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
     const remainingHostiles = this.countRemainingHostileEnemies();
-    const nodeSubtitle = isSkirmish
-      ? `Endless Wave ${this.skirmishWaveNum} • Spatial Hash & Boid Frontline Test`
+    const nodeSubtitle = isSkirmish && skScaleHud
+      ? `Endless Wave ${this.skirmishWaveNum} • Enemy Power ${Math.round(skScaleHud.hpMult * 100)}% HP / ${Math.round(skScaleHud.dmgMult * 100)}% DMG`
       : this.activeBossSoul && !this.activeBossSoul.collected
         ? this.activeBossSoul.sealed && remainingHostiles > 0
           ? `⚔ Slay ${remainingHostiles} remaining ${remainingHostiles === 1 ? 'enemy' : 'enemies'} to unseal ${this.activeBossSoul.spec.label}!`

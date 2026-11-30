@@ -26,6 +26,10 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- Dragons should NOT have crowns. Tamed dragons should have golden chains around their necks.
+- Kings should summon one or more royal knights, progressively more as the tier/difficult ramps up.
+- Bosses should get progressively harder
+- Endless Mode should progressively harder
 - add auto increment of versioning of game with every large change; every new idea gets at least a PATCH increment, new features get MINOR, and game engine or core mechanic overhauls get MAJOR. MAJOR upgrades should get developer consent. add auto increment to the AGENT factory instructions
 - dragon encounters should be more rare
 - ensure talent points are only rewarded after king soul pickup

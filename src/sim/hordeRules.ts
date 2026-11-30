@@ -140,6 +140,133 @@ export function computeBossKillGoldReward(kind: UnitKind): number {
   return BOSS_KILL_MIN_GOLD;
 }
 
+/**
+ * Progressive Endless Mode (Skirmish) difficulty scaling:
+ * Every wave ramps enemy HP, Damage, wave tempo, and spawns escalating milestone bosses every 3 waves.
+ */
+export function computeSkirmishScaling(waveNum: number): {
+  hpMult: number;
+  dmgMult: number;
+  bonusArmor: number;
+  waveIntervalSec: number;
+  milestoneBossKind: UnitKind | null;
+} {
+  const w = Math.max(1, Math.floor(waveNum));
+  const late = Math.max(0, w - 5);
+  const hpMult = +(1 + (w - 1) * 0.16 + Math.pow(late, 1.35) * 0.06).toFixed(3);
+  const dmgMult = +(1 + (w - 1) * 0.1 + Math.pow(late, 1.25) * 0.035).toFixed(3);
+  const bonusArmor = Math.min(14, Math.floor((w - 1) / 3));
+  const waveIntervalSec = +Math.max(9.5, 18 - (w - 1) * 0.55).toFixed(2);
+
+  let milestoneBossKind: UnitKind | null = null;
+  if (w >= 3 && w % 3 === 0) {
+    const cycle = Math.floor(w / 3);
+    if (cycle === 1) milestoneBossKind = 'champion';
+    else if (cycle === 2) milestoneBossKind = 'rival_necromancer';
+    else if (cycle === 3) milestoneBossKind = 'king_fire';
+    else if (cycle === 4) milestoneBossKind = 'king_ice';
+    else if (cycle === 5) milestoneBossKind = 'king_lightning';
+    else milestoneBossKind = cycle % 2 === 0 ? 'omniking' : (['king_fire', 'king_ice', 'king_lightning'] as const)[cycle % 3];
+  }
+
+  return { hpMult, dmgMult, bonusArmor, waveIntervalSec, milestoneBossKind };
+}
+
+/**
+ * Progressive Boss scaling across Campaign Tiers, Realms, Conquered Towns, Difficulty, and Endless Waves.
+ * Ensures bosses scale steadily harder throughout a run rather than plateauing against upgraded player builds.
+ */
+export function computeBossProgressionScaling(params: {
+  realmLevel: number;
+  nodeTier: number;
+  difficulty: Difficulty;
+  conqueredCount?: number;
+  skirmishWave?: number;
+}): {
+  hpMult: number;
+  dmgMult: number;
+  bonusArmor: number;
+  specialCdMult: number;
+} {
+  const realm = Math.max(1, params.realmLevel);
+  const tier = Math.max(0, params.nodeTier);
+  const conquered = Math.max(0, params.conqueredCount ?? 0);
+  const diffFactor = params.difficulty === 'hard' ? 1.16 : params.difficulty === 'easy' ? 0.88 : 1.0;
+
+  if (params.skirmishWave !== undefined && params.skirmishWave > 0) {
+    const milestone = Math.max(1, Math.floor(params.skirmishWave / 3));
+    return {
+      hpMult: +((1 + (milestone - 1) * 0.24) * diffFactor).toFixed(3),
+      dmgMult: +((1 + (milestone - 1) * 0.14) * diffFactor).toFixed(3),
+      bonusArmor: Math.min(12, Math.floor(milestone * 1.2)),
+      specialCdMult: +Math.max(0.68, 1 - (milestone - 1) * 0.05).toFixed(3),
+    };
+  }
+
+  const realmCurve = (realm - 1) * 0.12 + Math.pow(realm - 1, 1.35) * 0.022;
+  const tierCurve = tier * 0.075;
+  const conquestCurve = Math.min(0.45, conquered * 0.015);
+  const hpMult = +((1 + realmCurve + tierCurve + conquestCurve) * diffFactor).toFixed(3);
+  const dmgMult = +((1 + (realm - 1) * 0.075 + tier * 0.045 + Math.min(0.24, conquered * 0.008)) * diffFactor).toFixed(3);
+  const bonusArmor = Math.min(
+    12,
+    Math.floor((realm - 1) * 0.85 + tier * 0.5 + (params.difficulty === 'hard' ? 2 : 0))
+  );
+  const specialCdMult = +Math.max(
+    0.68,
+    1 - (realm - 1) * 0.024 - tier * 0.018 - (params.difficulty === 'hard' ? 0.06 : 0)
+  ).toFixed(3);
+
+  return { hpMult, dmgMult, bonusArmor, specialCdMult };
+}
+
+/**
+ * Computes how many Royal Knights a King Boss (Elemental Kings & Omniking) summons per call,
+ * scaling progressively upward with Realm Level, Castle Tier, Difficulty, and Endless Wave!
+ */
+export function computeKingRoyalKnightSummon(params: {
+  realmLevel: number;
+  nodeTier: number;
+  difficulty: Difficulty;
+  isOmniking?: boolean;
+  skirmishWave?: number;
+}): {
+  count: number;
+  openingCount: number;
+  cooldownSec: number;
+  maxActiveKnights: number;
+  knightHpMult: number;
+  knightDmgMult: number;
+} {
+  const realm = Math.max(1, params.realmLevel);
+  const tier = Math.max(0, params.nodeTier);
+  const isEasy = params.difficulty === 'easy';
+  const isHard = params.difficulty === 'hard';
+
+  let count: number;
+  if (params.skirmishWave !== undefined && params.skirmishWave > 0) {
+    count = Math.min(6, Math.max(1, 1 + Math.floor(params.skirmishWave / 4) + (params.isOmniking ? 1 : 0)));
+  } else {
+    const realmExtra = Math.floor((realm - 1) / 3); // +0 on R1-3, +1 on R4-6, +2 on R7-9, +3 on R10
+    const tierExtra = tier >= 6 ? 2 : tier >= 4 ? 1 : 0; // Easy castle=tier2 (+0), Normal=tier4 (+1), Hard=tier6 (+2)
+    const diffExtra = isHard ? 1 : 0;
+    const omniExtra = params.isOmniking ? 1 : 0;
+    const easyCap = isEasy ? 3 : 6;
+    count = Math.min(easyCap, Math.max(1, 1 + realmExtra + tierExtra + diffExtra + omniExtra));
+  }
+
+  const openingCount = Math.max(1, Math.ceil(count * 0.65));
+  const cooldownSec = +Math.max(
+    8.5,
+    14.5 - (realm - 1) * 0.38 - (isHard ? 1.5 : isEasy ? -1.5 : 0) - (params.isOmniking ? 1.0 : 0)
+  ).toFixed(2);
+  const maxActiveKnights = Math.min(10, Math.max(2, count * 2));
+  const knightHpMult = +(1.22 + (realm - 1) * 0.04 + (isHard ? 0.14 : isEasy ? -0.1 : 0)).toFixed(2);
+  const knightDmgMult = +(1.08 + (realm - 1) * 0.025 + (isHard ? 0.08 : 0)).toFixed(2);
+
+  return { count, openingCount, cooldownSec, maxActiveKnights, knightHpMult, knightDmgMult };
+}
+
 export function computeUnitScaling(params: {
   faction: Faction;
   difficulty: Difficulty;
@@ -147,9 +274,15 @@ export function computeUnitScaling(params: {
   nodeTier: number | null;
   royalGold: number;
   isCampaign: boolean;
+  skirmishWave?: number;
 }): { hpMult: number; dmgMult: number } {
   const isHostile = params.faction === 'enemy' || params.faction === 'wild';
   if (!isHostile) return { hpMult: 1, dmgMult: 1 };
+
+  if (!params.isCampaign && params.skirmishWave !== undefined && params.skirmishWave > 0) {
+    const sk = computeSkirmishScaling(params.skirmishWave);
+    return { hpMult: sk.hpMult, dmgMult: sk.dmgMult };
+  }
 
   const diffHpMult =
     params.difficulty === 'easy' ? 0.76 : params.difficulty === 'hard' ? 1.32 : 1.0;
@@ -373,6 +506,22 @@ export function isAllyDragonKind(kind: UnitKind): boolean {
 }
 
 /**
+ * Only tamed Undead Dragon Lieutenants (`ally_dragon_*`) wear golden binding chains around their necks.
+ * No dragons (wild or tamed) wear crowns.
+ */
+export const TAMED_DRAGON_CHAIN_SPEC = {
+  goldColor: 0xffc93c,
+  darkGoldColor: 0xc98a18,
+  collarRings: 2,
+  danglingStrands: 3,
+  linksPerStrand: 4,
+} as const;
+
+export function hasTamedDragonNeckChains(kind: UnitKind): boolean {
+  return isAllyDragonKind(kind);
+}
+
+/**
  * Tuning constants for Friendly Undead Dragon Lieutenants' Sky-Swoop Fly-Dash ability.
  */
 export const ALLY_DRAGON_FLY_DASH = {
@@ -568,8 +717,9 @@ export interface BossCrownSpec {
 }
 
 /**
- * Varied-size crowns for ALL bosses & dragons — scaling cleanly from Town Champions
- * through Special Bosses, Dragons, Grand Elemental Kings, up to the GIANT Omniking Crown!
+ * Varied-size crowns for humanoid/sovereign bosses — scaling cleanly from Town Champions
+ * through Special Bosses, Grand Elemental Kings, up to the GIANT Omniking Crown.
+ * Dragons deliberately do NOT wear crowns (tamed Dragons wear golden binding chains around their necks!).
  */
 export const BOSS_CROWN_SPECS: Readonly<
   Partial<Record<UnitKind, BossCrownSpec>>
@@ -605,54 +755,6 @@ export const BOSS_CROWN_SPECS: Readonly<
     bandHeight: 0.14,
     spireCount: 5,
     maxSpireHeight: 0.3,
-  },
-  dragon_fire: {
-    tier: 'draconic',
-    crownScale: 1.2,
-    bandWidth: 0.56,
-    bandHeight: 0.15,
-    spireCount: 5,
-    maxSpireHeight: 0.38,
-  },
-  dragon_ice: {
-    tier: 'draconic',
-    crownScale: 1.2,
-    bandWidth: 0.56,
-    bandHeight: 0.15,
-    spireCount: 5,
-    maxSpireHeight: 0.38,
-  },
-  dragon_lightning: {
-    tier: 'draconic',
-    crownScale: 1.2,
-    bandWidth: 0.56,
-    bandHeight: 0.15,
-    spireCount: 5,
-    maxSpireHeight: 0.38,
-  },
-  ally_dragon_fire: {
-    tier: 'circlet',
-    crownScale: 0.88,
-    bandWidth: 0.48,
-    bandHeight: 0.12,
-    spireCount: 3,
-    maxSpireHeight: 0.24,
-  },
-  ally_dragon_ice: {
-    tier: 'circlet',
-    crownScale: 0.88,
-    bandWidth: 0.48,
-    bandHeight: 0.12,
-    spireCount: 3,
-    maxSpireHeight: 0.24,
-  },
-  ally_dragon_lightning: {
-    tier: 'circlet',
-    crownScale: 0.88,
-    bandWidth: 0.48,
-    bandHeight: 0.12,
-    spireCount: 3,
-    maxSpireHeight: 0.24,
   },
   king: {
     tier: 'sovereign',
