@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   buildDragonChoiceRewards,
@@ -67,15 +68,24 @@ import {
 import {
   ALLY_DRAGON_BREATH_CONE,
   BOSS_CROWN_SPECS,
+  BOSS_KILL_MIN_GOLD,
   computeBoneShieldMaxHp,
+  computeBossKillGoldReward,
   computeDragonBreathConeOrigin,
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeTownTeleportPhase,
+  getRoyalGoldAlert,
   ICE_STORM_ULT_TUNING,
   isTargetInDragonBreathCone,
+  ROYAL_GOLD_ACCRUAL,
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
+import {
+  getSpecialEventCutscene,
+  ROYAL_RETINUE_TUNING,
+  stepRoyalRetinueTrigger,
+} from '../src/sim/specialEvents';
 import {
   canRaiseCorpseWithSouls,
   computeHordeReplenishSpiritCost,
@@ -100,6 +110,7 @@ import {
   type UnitKind,
 } from '../src/types';
 import { buildRewardItemArtSvg, resolveRewardArtDescriptor } from '../src/ui/rewardArt';
+import { APP_VERSION, APP_VERSION_LABEL } from '../src/version';
 
 function resolveNodeBossKind(node: CampaignNode, state: CampaignState): UnitKind {
   if (node.type === 'castle') {
@@ -193,7 +204,7 @@ describe('Cross-Module Seam Contracts', () => {
         enterRegion(state, nextRegion);
         realmsVisited++;
 
-        const expectedBaselineGold = diff === 'easy' ? 2 : diff === 'hard' ? 12 : 8;
+        const expectedBaselineGold = ROYAL_GOLD_ACCRUAL[diff].regionStart;
         assert.equal(
           state.royalGold,
           expectedBaselineGold,
@@ -619,5 +630,89 @@ describe('Cross-Module Seam Contracts', () => {
     assert.ok(Math.abs(computeFrostNovaRadius(baseT1, true) - baseT1 * ICE_STORM_ULT_TUNING.radiusMult) < 1e-9);
     const ultT3Radius = computeFrostNovaRadius(baseT3, true);
     assert.ok(ultT3Radius > baseT3 && ultT3Radius < 12, 'Ice Storm must stay localized and match its animation size');
+  });
+
+  it('Seam 8: 100% Royal Gold triggers 10s warning -> winnable Royal Retinue (1 Knight Boss + 2 Escorts, 500G) & >=50G boss kill bounties', () => {
+    // 100% Royal Gold alert state transitions cleanly without instant game-over
+    assert.equal(getRoyalGoldAlert(49), 'none');
+    assert.equal(getRoyalGoldAlert(50), 'mobilized');
+    assert.equal(getRoyalGoldAlert(75), 'bounty');
+    assert.equal(getRoyalGoldAlert(100), 'retinue');
+
+    // Tuning matches spec: 10s countdown, 2 escorts, 500G reward, pool relief on spawn
+    assert.equal(ROYAL_RETINUE_TUNING.warningCountdownSec, 10);
+    assert.equal(ROYAL_RETINUE_TUNING.escortCount, 2);
+    assert.equal(ROYAL_RETINUE_TUNING.rewardGold, 500);
+    assert.ok(ROYAL_RETINUE_TUNING.poolSpendOnSpawn > 0);
+
+    // Trigger state machine: reaching 100% warns & sets 10s timer -> 3s final warning -> spawns at 0s
+    const idle = stepRoyalRetinueTrigger(99.5, 0, false, 0.5);
+    assert.equal(idle.shouldWarn, false);
+    assert.equal(idle.shouldSpawn, false);
+
+    const start = stepRoyalRetinueTrigger(100, 0, false, 0.1);
+    assert.equal(start.shouldWarn, true);
+    assert.equal(start.countdownSec, 10);
+    assert.equal(start.shouldSpawn, false);
+
+    const mid = stepRoyalRetinueTrigger(100, start.countdownSec, false, 6.5);
+    assert.equal(mid.shouldWarn, false);
+    assert.equal(mid.shouldWarnFinal, false);
+    assert.equal(mid.shouldSpawn, false);
+
+    const warn3 = stepRoyalRetinueTrigger(100, mid.countdownSec, false, 1.0);
+    assert.equal(warn3.shouldWarnFinal, true, 'Crossing 3s must emit final warning');
+    assert.equal(warn3.shouldSpawn, false);
+
+    const spawn = stepRoyalRetinueTrigger(100, warn3.countdownSec, false, 3.0);
+    assert.equal(spawn.shouldSpawn, true, 'Countdown reaching 0 must spawn the Royal Retinue');
+    assert.equal(spawn.countdownSec, 0);
+
+    // While Retinue is active, reaching 100% does not double-trigger
+    const suppressed = stepRoyalRetinueTrigger(100, 0, true, 0.5);
+    assert.equal(suppressed.shouldWarn, false);
+    assert.equal(suppressed.shouldSpawn, false);
+
+    // Dedicated Royal Gold cutscene metadata
+    const cut = getSpecialEventCutscene('royal_retinue', { bossName: 'Sir Aurelian, Grand Royal Collector' });
+    assert.ok(cut.role.includes('Royal Gold') && cut.quote.includes('500G'));
+
+    // Every boss kill grants at least 50G
+    const allBossKinds: UnitKind[] = [
+      'champion',
+      'arcane_archmage',
+      'squirrel_king',
+      'rival_necromancer',
+      'dragon_fire',
+      'dragon_ice',
+      'dragon_lightning',
+      'king',
+      'king_fire',
+      'king_ice',
+      'king_lightning',
+      'omniking',
+    ];
+    for (const bk of allBossKinds) {
+      assert.ok(
+        computeBossKillGoldReward(bk) >= BOSS_KILL_MIN_GOLD,
+        `${bk} boss kill must award at least ${BOSS_KILL_MIN_GOLD}G`
+      );
+    }
+    assert.equal(computeBossKillGoldReward('champion'), 50);
+    assert.equal(computeBossKillGoldReward('arcane_archmage'), 50);
+
+    // Menu version badge stays strictly synced with package.json version (starts at 0.1.0)
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { version: string };
+    assert.equal(APP_VERSION, pkg.version);
+    assert.equal(APP_VERSION_LABEL, `v${pkg.version}`);
+
+    // Royal Gold accrual is slow, monotonic across difficulties, and well below old aggressive rates
+    assert.ok(
+      ROYAL_GOLD_ACCRUAL.easy.perSec < ROYAL_GOLD_ACCRUAL.standard.perSec &&
+        ROYAL_GOLD_ACCRUAL.standard.perSec < ROYAL_GOLD_ACCRUAL.hard.perSec
+    );
+    assert.ok(ROYAL_GOLD_ACCRUAL.standard.perSec <= 0.1, 'Normal battle Royal Gold accrual must stay slow (<= 0.1%/s)');
+    assert.ok(ROYAL_GOLD_ACCRUAL.hard.perSec <= 0.15, 'Hard battle Royal Gold accrual must stay slow (<= 0.15%/s)');
+    assert.ok(ROYAL_GOLD_ACCRUAL.standard.perTravel <= 3, 'Normal travel Royal Gold jump must stay gentle (<= 3%)');
   });
 });

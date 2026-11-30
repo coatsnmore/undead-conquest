@@ -28,6 +28,7 @@ import {
   unlockTalentPoint,
 } from './core/progression';
 import { telemetry } from './core/telemetry';
+import { ROYAL_GOLD_ACCRUAL } from './sim/hordeRules';
 import { ArenaScene } from './scene/arenaScene';
 import { sound } from './sim/audio';
 import { GameEngine } from './sim/engine';
@@ -315,8 +316,7 @@ const overlays = new OverlayManager(overlayRoot, {
     inputManager.resetAll();
     sound.unlockAndStartMusic();
     if (node.tier > 0) {
-      const travelGold =
-        campaignState.difficulty === 'easy' ? 3 : campaignState.difficulty === 'hard' ? 9 : 7;
+      const travelGold = ROYAL_GOLD_ACCRUAL[campaignState.difficulty].perTravel;
       campaignState.royalGold = Math.min(95, campaignState.royalGold + travelGold);
     }
     saveCampaignSnapshot(store, campaignState);

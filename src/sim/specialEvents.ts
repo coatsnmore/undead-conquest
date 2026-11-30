@@ -79,6 +79,81 @@ export const SQUIRREL_KING_BOSS_NAMES = [
   'Sovereign Chitterclaw',
 ];
 
+export const ROYAL_RETINUE_BOSS_NAMES = [
+  'Sir Aurelian, Grand Royal Collector',
+  'Lord Valerius of the Crown Vault',
+  'High Justiciar Cassian',
+  'Commander Aldric the Gilded',
+];
+
+/**
+ * Dynamic 100% Royal Gold Special Event:
+ * Instead of ending the run, reaching 100% Royal Gold warns the player and dispatches a difficult
+ * but winnable Royal Retinue (1 Knight Boss + 2 Royal Guard Escorts) after a 10-second countdown.
+ * Defeating the Retinue awards 500G and relieves the Royal Gold Pool so it feels like a tense,
+ * lucrative setback rather than a game-ender.
+ */
+export const ROYAL_RETINUE_TUNING = {
+  warningCountdownSec: 10.0,
+  finalWarningAtSec: 3.0,
+  escortCount: 2,
+  rewardGold: 500,
+  poolSpendOnSpawn: 55,
+  poolReliefOnDefeat: 15,
+  bossHpMult: 1.25,
+  bossDamageMult: 1.12,
+  bossScale: 1.78,
+  escortHpMult: 1.45,
+  escortDamageMult: 1.12,
+  escortScale: 1.24,
+} as const;
+
+export type SpecialEventCutsceneId = SpecialEventId | 'royal_retinue';
+
+/**
+ * Pure deterministic countdown state machine for the 100% Royal Gold Retinue trigger:
+ * - Starts a 10s warning countdown the moment Royal Gold hits 100% (when no Retinue is active).
+ * - Emits a final warning crossing 3s remaining.
+ * - Triggers the Royal Retinue spawn when the countdown reaches 0.
+ */
+export function stepRoyalRetinueTrigger(
+  royalGold: number,
+  countdownSec: number,
+  retinueActive: boolean,
+  dt: number
+): {
+  countdownSec: number;
+  shouldWarn: boolean;
+  shouldWarnFinal: boolean;
+  shouldSpawn: boolean;
+} {
+  if (retinueActive) {
+    return { countdownSec: 0, shouldWarn: false, shouldWarnFinal: false, shouldSpawn: false };
+  }
+  if (countdownSec <= 0) {
+    if (royalGold >= 100) {
+      return {
+        countdownSec: ROYAL_RETINUE_TUNING.warningCountdownSec,
+        shouldWarn: true,
+        shouldWarnFinal: false,
+        shouldSpawn: false,
+      };
+    }
+    return { countdownSec: 0, shouldWarn: false, shouldWarnFinal: false, shouldSpawn: false };
+  }
+  const next = Math.max(0, countdownSec - Math.max(0, dt));
+  const shouldWarnFinal =
+    countdownSec > ROYAL_RETINUE_TUNING.finalWarningAtSec &&
+    next <= ROYAL_RETINUE_TUNING.finalWarningAtSec &&
+    next > 0;
+  return {
+    countdownSec: next,
+    shouldWarn: false,
+    shouldWarnFinal,
+    shouldSpawn: next <= 0,
+  };
+}
+
 /**
  * Computes squirrel counts for the intensified Canopy Squirrel Ambush waves
  * and for the Squirrel King's continuous canopy summons while alive.
@@ -153,7 +228,7 @@ export interface SpecialEventCutsceneInfo {
  * with generous reading time (skippable after 0.55s).
  */
 export function getSpecialEventCutscene(
-  event: SpecialEventId,
+  event: SpecialEventCutsceneId,
   opts?: {
     dragonElement?: DragonElement;
     bossName?: string;
@@ -161,6 +236,18 @@ export function getSpecialEventCutscene(
     turnedLieutenants?: number;
   }
 ): SpecialEventCutsceneInfo {
+  if (event === 'royal_retinue') {
+    return {
+      speaker: opts?.bossName ?? ROYAL_RETINUE_BOSS_NAMES[0],
+      role: '👑 Special Event · 100% Royal Gold Retinue',
+      quote: `"The Crown's vaults overflow at 100% Royal Gold! By sovereign warrant, my Royal Retinue marches to collect your head — break our gilded shields if you dare claim our 500G war-chest!"`,
+      accentColor: '#ffd166',
+      spotlightHex: 0xffc83d,
+      durationSec: 5.8,
+      zoomFrustum: 13.8,
+    };
+  }
+
   if (event === 'dragon_intrusion') {
     const el = opts?.dragonElement ?? 'fire';
     const elLabel = el === 'ice' ? 'Frost' : el === 'lightning' ? 'Storm' : 'Fire';

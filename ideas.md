@@ -26,6 +26,10 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- make the royal gold accrual much slower
+- a version number on the main menu, settings menu, and game over menu. start with 0.1.0
+- make it so that when the royal gold gets to 100% it spawns a powerful royal retinue of 1 knight boss with 2 escorts. this should be a special event with a special cutscene related to the royal gold. when the royal gold gets to 100 percent, it should warn the player of the incoming attack and happen after 10 seconds. make the encounter winnable but difficult. reward the player with 500G. royal gold at 100% should not be a game ender and should definitely be winnable. it should fee like a small setback
+- give 50G with each boss kill
 - the upgrade ice storm should not affect the entire map. make it smaller and match the side of the animation
 - friendly dragons should do a breath of fire cone attack that damages area in a cone in front of them.
 - add another root system to the player's roots/horde skill tree, including 2 tiers: horde takes half as 50% as much spirit to replenish the horde, then 75%.

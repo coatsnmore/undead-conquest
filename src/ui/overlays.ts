@@ -71,6 +71,7 @@ import {
   type TalentId,
   type TownTheme,
 } from '../types';
+import { APP_VERSION_LABEL } from '../version';
 
 export interface OverlayCallbacks {
   onStartCampaign: (difficulty: Difficulty) => void;
@@ -439,6 +440,7 @@ export class OverlayManager {
               <button class="gothic-btn menu-item-btn elem-font el-font-blood" id="btn-pause-title">Main Menu</button>
             </div>
           </div>
+          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
         </div>
       </div>
     `;
@@ -577,6 +579,7 @@ export class OverlayManager {
             <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-title-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
             <button class="gothic-btn danger-reset menu-item-btn elem-font el-font-blood" id="btn-delete-save">Delete Progression</button>
           </div>
+          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
         </div>
       </div>
     `;
@@ -1235,6 +1238,7 @@ export class OverlayManager {
             </div>
             <button class="gothic-btn primary elem-font el-font-gold" id="btn-audio-back">${returnLabel}</button>
           </div>
+          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
         </div>
       </div>
     `;
@@ -1529,7 +1533,7 @@ export class OverlayManager {
           <div class="gothic-panel warroom-footer">
             <div class="warroom-footer-note">
               ${state.royalGold >= 75
-        ? '<strong style="color:#e05246">☠ Royal Bounty Active (+30% Enemy Power &amp; Hunter Ambush)!</strong> Visit the Dark Market to sabotage tax ledgers.'
+        ? '<strong style="color:#e05246">☠ Royal Bounty Active (+30% Enemy Power &amp; Hunter Ambush · 100% Summons Royal Retinue for 500G)!</strong> Visit the Dark Market to sabotage tax ledgers.'
         : state.royalGold >= 50
           ? '<strong style="color:#ff9f43">⚠ Crown Mobilized (+15% Enemy Power &amp; Extra Crossbowmen).</strong> Raid Treasuries or bribe tax collectors.'
           : state.golems.length > 0
@@ -2394,6 +2398,7 @@ export class OverlayManager {
             <button class="gothic-btn" id="btn-lose-telemetry">Export Telemetry</button>
             <button class="gothic-btn" id="btn-lose-title">Title Screen</button>
           </div>
+          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
         </div>
       </div>
     `;

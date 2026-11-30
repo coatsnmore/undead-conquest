@@ -4174,3 +4174,16 @@ body.touch-ui-active .controls-hint {
 .soul-meter-wrap.starving .soul-meter-fill {
   background: linear-gradient(90deg, #ff3864 0%, #ff7b29 100%);
 }
+
+/* Subtle gothic build version badge on Main Menu, Settings, Pause & Game Over overlays */
+.menu-version-badge {
+  margin-top: 10px;
+  text-align: center;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(212, 196, 160, 0.56);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  user-select: none;
+}

@@ -1,5 +1,5 @@
 import { applyTalentsToCampaignState, createEmptyTalents } from '../core/progression';
-import { computeBoneShieldMaxHp } from '../sim/hordeRules';
+import { computeBoneShieldMaxHp, ROYAL_GOLD_ACCRUAL } from '../sim/hordeRules';
 import {
   ARCHMAGE_BOSS_NAMES,
   pickSpecialEventForNode,
@@ -764,7 +764,7 @@ export function createInitialCampaignState(
     nodes: generateKingdomMap(firstRegion.element, firstRegion.kingName, 1, totalTiers),
     currentNodeId: null,
     lastClearedTier: -1,
-    royalGold: isEasy ? 2 : isHard ? 12 : 8,
+    royalGold: ROYAL_GOLD_ACCRUAL[difficulty].regionStart,
     stolenGold: isEasy ? 50 : isHard ? 15 : 25,
     skeletonCap: isEasy ? 22 : isHard ? 12 : 15,
     startingSkeletons: isEasy ? 12 : isHard ? 5 : 7,
@@ -809,7 +809,7 @@ export function enterRegion(state: CampaignState, region: RegionNode): void {
   state.activeKingName = region.kingName;
   state.currentNodeId = null;
   state.lastClearedTier = -1;
-  state.royalGold = state.difficulty === 'easy' ? 2 : state.difficulty === 'hard' ? 12 : 8;
+  state.royalGold = ROYAL_GOLD_ACCRUAL[state.difficulty].regionStart;
 
   state.golems.forEach((g) => {
     g.hp = g.maxHp;

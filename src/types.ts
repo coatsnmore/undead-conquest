@@ -841,6 +841,8 @@ export interface Unit {
   dead: boolean;
   isBoss?: boolean;
   isRogueDragon?: boolean;
+  isRoyalRetinueBoss?: boolean;
+  isRoyalRetinueEscort?: boolean;
   bossName?: string;
   golemVariant?: GolemVariant;
   golemInfusion?: string;

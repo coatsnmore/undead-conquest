@@ -28,7 +28,9 @@ export interface HudSnapshot {
   nodeTitle: string;
   nodeSubtitle: string;
   royalGold: number;
-  royalGoldAlert: 'none' | 'mobilized' | 'bounty';
+  royalGoldAlert: 'none' | 'mobilized' | 'bounty' | 'retinue';
+  royalRetinueCountdown: number;
+  royalRetinueActive: boolean;
   stolenGold: number;
   hp: number;
   maxHp: number;
@@ -711,16 +713,22 @@ export class HudView {
       const pct = Math.min(100, Math.max(0, s.royalGold));
       this.purseValEl.textContent = `${Math.floor(pct)}%`;
       this.purseFillEl.style.width = `${pct.toFixed(1)}%`;
-      this.purseFillEl.classList.toggle('danger', pct >= 75);
-      this.purseFillEl.classList.toggle('warn', pct >= 50 && pct < 75);
-      if (s.royalGoldAlert === 'bounty') {
-        this.purseStatusEl.textContent = '☠ ROYAL BOUNTY: +30% Enemy Power & Hunter Ambush!';
+      this.purseFillEl.classList.toggle('danger', pct >= 75 || s.royalRetinueCountdown > 0 || s.royalRetinueActive);
+      this.purseFillEl.classList.toggle('warn', pct >= 50 && pct < 75 && s.royalRetinueCountdown <= 0 && !s.royalRetinueActive);
+      if (s.royalRetinueCountdown > 0) {
+        this.purseStatusEl.textContent = `👑 ROYAL RETINUE INCOMING IN ${Math.ceil(s.royalRetinueCountdown)}s! (+500G Bounty)`;
+        this.purseStatusEl.className = 'purse-status danger';
+      } else if (s.royalRetinueActive) {
+        this.purseStatusEl.textContent = '⚔ ROYAL RETINUE ENGAGED — SLAY ALL 3 FOR +500G!';
+        this.purseStatusEl.className = 'purse-status danger';
+      } else if (s.royalGoldAlert === 'retinue' || s.royalGoldAlert === 'bounty') {
+        this.purseStatusEl.textContent = '☠ ROYAL BOUNTY: +30% Enemy Power · 100% Summons Retinue!';
         this.purseStatusEl.className = 'purse-status danger';
       } else if (s.royalGoldAlert === 'mobilized') {
         this.purseStatusEl.textContent = '⚠ Crown Mobilized: +15% Enemy Power & Extra Crossbowmen';
         this.purseStatusEl.className = 'purse-status warn';
       } else {
-        this.purseStatusEl.textContent = 'Crown Calm · 50% Mobilizes · 75% Bounty Hunters';
+        this.purseStatusEl.textContent = 'Crown Calm · 50% Mobilizes · 75% Hunters · 100% Retinue';
         this.purseStatusEl.className = 'purse-status';
       }
     } else {

@@ -60,6 +60,7 @@ import {
   applyDamageToBoneShield,
   BOSS_ATTACK_TUNING,
   computeBoneShieldMaxHp,
+  computeBossKillGoldReward,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeDragonBreathConeOrigin,
@@ -80,6 +81,7 @@ import {
   pickDragonIntroHordeVictimId,
   pickNextSkeletonKind,
   ROGUE_DRAGON_TUNING,
+  ROYAL_GOLD_ACCRUAL,
   stepBoneShieldTick,
   TOWN_TELEPORT_ARRIVE_SEC,
   TOWN_TELEPORT_DEPART_SEC,
@@ -106,8 +108,12 @@ import {
   isUprisingEligibleSkeleton,
   pickRivalNecroSpell,
   RIVAL_NECRO_TUNING,
+  ROYAL_RETINUE_BOSS_NAMES,
+  ROYAL_RETINUE_TUNING,
   selectUprisingTargets,
   SPECIAL_EVENT_META,
+  stepRoyalRetinueTrigger,
+  type SpecialEventCutsceneId,
 } from './specialEvents';
 import { VfxSystem } from './vfx';
 import {
@@ -290,7 +296,7 @@ export class GameEngine {
     quote: '',
     accentColor: '#f6d48a',
   };
-  private cutsceneEventId: SpecialEventId | null = null;
+  private cutsceneEventId: SpecialEventCutsceneId | null = null;
   private cutsceneFocusUnit: Unit | null = null;
   private cutsceneFocusPos = { x: 0, z: 0 };
   private cutsceneSpotlightHex = 0xffd166;
@@ -357,8 +363,14 @@ export class GameEngine {
   private skirmishWaveNum = 1;
   private battleEnded = false;
 
-  // Royal Gold ambush, special events, Omniking multi-stage + random-stage Rival, talent ultimates & dynamic audio mood
+  // Royal Gold ambush, 100% Royal Retinue event, special events, Omniking multi-stage + random-stage Rival, talent ultimates & dynamic audio mood
   private bountyHunterSpawned = false;
+  private royalRetinueCountdown = 0;
+  private royalRetinueActive = false;
+  private royalRetinueRemaining = 0;
+  private royalRetinueBossUnit: Unit | null = null;
+  private royalRetinueEscorts: Unit[] = [];
+  private royalRetinueCount = 0;
   private rogueDragonSpawned = false;
   private uprisingCutsceneShown = false;
   private omnikingStage: OmnikingStageNumber = 1;
@@ -899,6 +911,11 @@ export class GameEngine {
     this.arena.setEnvironmentTheme(theme, isCastle, node?.specialEvent);
     this.hazards.reset(theme);
     this.bountyHunterSpawned = false;
+    this.royalRetinueCountdown = 0;
+    this.royalRetinueActive = false;
+    this.royalRetinueRemaining = 0;
+    this.royalRetinueBossUnit = null;
+    this.royalRetinueEscorts = [];
     this.rogueDragonSpawned = false;
     this.uprisingCutsceneShown = false;
     this.omnikingStage = 1;
@@ -1094,6 +1111,11 @@ export class GameEngine {
     this.cutsceneMode = 'none';
     this.cutsceneEventId = null;
     this.cutsceneFocusUnit = null;
+    this.royalRetinueCountdown = 0;
+    this.royalRetinueActive = false;
+    this.royalRetinueRemaining = 0;
+    this.royalRetinueBossUnit = null;
+    this.royalRetinueEscorts = [];
     this.dragonCutsceneUnit = null;
     this.dragonCutsceneVictim = null;
     this.dragonCutsceneLanded = false;
@@ -1503,7 +1525,7 @@ export class GameEngine {
   }
 
   private startSpecialEventCutscene(
-    event: SpecialEventId,
+    event: SpecialEventCutsceneId,
     focusUnit: Unit | null,
     focusX: number,
     focusZ: number,
@@ -2293,6 +2315,28 @@ export class GameEngine {
             this.cutsceneVfxTimer = 0.24;
             this.spawnRingVfx(fx, fz, 3.8 + (elapsed % 1.4) * 3.0, 0xff3864, 0.5);
             this.spawnBurstParticles(fx, 1.3, fz, Math.random() > 0.4 ? 0xff3864 : 0xc864ff, 6, 4.8);
+          }
+        } else if (this.cutsceneEventId === 'royal_retinue' && focusU) {
+          // Royal Retinue Knight Boss & 2 Royal Guard Escorts stand in gilded formation bathed in Royal Gold!
+          if (pRef) {
+            focusU.facing = Math.atan2(pRef.x - focusU.x, pRef.z - focusU.z);
+            focusU.rig.body.rotation.y = focusU.facing;
+          }
+          focusU.rig.weaponPivot.rotation.x = -0.78 + Math.sin(elapsed * 4.2) * 0.14;
+          for (const esc of this.royalRetinueEscorts) {
+            if (esc.dead) continue;
+            if (pRef) {
+              esc.facing = Math.atan2(pRef.x - esc.x, pRef.z - esc.z);
+              esc.rig.body.rotation.y = esc.facing;
+            }
+            esc.rig.weaponPivot.rotation.x = -0.58 + Math.sin(elapsed * 4.2 + 0.8) * 0.1;
+          }
+          camY = 1.4;
+          this.cutsceneVfxTimer -= clampedDt;
+          if (this.cutsceneVfxTimer <= 0) {
+            this.cutsceneVfxTimer = 0.22;
+            this.spawnRingVfx(fx, fz, 3.6 + (elapsed % 1.2) * 2.8, 0xffd166, 0.5);
+            this.spawnBurstParticles(fx, 1.5, fz, Math.random() > 0.35 ? 0xffd166 : 0xffaa2b, 7, 5.2);
           }
         } else if (this.cutsceneEventId === 'forest_squirrels') {
           // Dramatic canopy ambush reveal: falling leaves & squirrels mid-drop from the tree line!
@@ -3159,17 +3203,29 @@ export class GameEngine {
     }
 
     // Campaign Mode: Royal Gold Pool slowly ticks up during battle (gentler in Easy, faster in Hard)
-    const goldRate =
-      this.campaignState.difficulty === 'easy'
-        ? 0.1
-        : this.campaignState.difficulty === 'hard'
-          ? 0.32
-          : 0.22;
+    const goldRate = ROYAL_GOLD_ACCRUAL[this.campaignState.difficulty].perSec;
     this.campaignState.royalGold = Math.min(100, this.campaignState.royalGold + dt * goldRate);
-    if (this.campaignState.royalGold >= 100) {
-      const reason =
-        'The Royal Gold Pool reached 100%. The Crown funded an unstoppable Crusade that overwhelmed your army.';
-      this.startPlayerDeathScene(reason, 'Royal Crusade (100% Royal Gold)');
+
+    // 100% Royal Gold Special Event: 10s warning -> powerful Royal Retinue (1 Knight Boss + 2 Escorts, 500G reward!)
+    const retinueStep = stepRoyalRetinueTrigger(
+      this.campaignState.royalGold,
+      this.royalRetinueCountdown,
+      this.royalRetinueActive,
+      dt
+    );
+    this.royalRetinueCountdown = retinueStep.countdownSec;
+    if (retinueStep.shouldWarn) {
+      sound.playBossHorn();
+      this.arena.addShake(0.32);
+      this.callbacks.onBanner('👑 ROYAL GOLD 100% — ROYAL RETINUE ATTACKING IN 10 SECONDS!');
+      if (this.player && !this.player.dead) {
+        this.spawnFloatText(this.player.x, 2.7, this.player.z, 'ROYAL RETINUE: 10s!', '#ffd166');
+      }
+    } else if (retinueStep.shouldWarnFinal) {
+      sound.playBossHorn();
+      this.callbacks.onBanner('⚔ ROYAL RETINUE ARRIVING IN 3 SECONDS — BRACE YOUR HORDE!');
+    } else if (retinueStep.shouldSpawn) {
+      this.spawnRoyalRetinueEvent();
       return;
     }
 
@@ -3455,6 +3511,96 @@ export class GameEngine {
       this.spawnRingVfx(x, z, stageSpec.ambientStormRadius * 0.9, 0xdf58ff, 0.72);
       this.spawnBurstParticles(x, 1.2, z, 0xdf58ff, 8, 5.2);
     }
+  }
+
+  /**
+   * 100% Royal Gold Special Event:
+   * Spends the Crown's accumulated Royal Gold Pool to deploy a difficult-but-winnable Royal Retinue
+   * (1 powerful Knight Boss + 2 Royal Guard Escorts), launches a golden Royal Gold cutscene,
+   * and rewards 500G upon defeating the Retinue!
+   */
+  private spawnRoyalRetinueEvent(): void {
+    if (!this.campaignState) return;
+    const prevPool = this.campaignState.royalGold;
+    this.campaignState.royalGold = Math.max(
+      0,
+      this.campaignState.royalGold - ROYAL_RETINUE_TUNING.poolSpendOnSpawn
+    );
+
+    const px = this.player?.x ?? 0;
+    const pz = this.player?.z ?? 0;
+    const { x: rx, z: rz } = computeClearBossSpawnPos(
+      this.arena.arenaRadius,
+      px,
+      pz,
+      (Math.random() - 0.5) * 0.4
+    );
+
+    // 1 Powerful Royal Knight Boss (Champion chassis with royal scale & 4-move kit)
+    const bossName =
+      ROYAL_RETINUE_BOSS_NAMES[this.royalRetinueCount % ROYAL_RETINUE_BOSS_NAMES.length];
+    this.royalRetinueCount++;
+    const knightBoss = this.spawnUnit('champion', 'enemy', rx, rz);
+    knightBoss.enteringArena = false;
+    knightBoss.isBoss = false; // Does not prematurely end the town battle — awards 500G when Retinue falls!
+    knightBoss.isRoyalRetinueBoss = true;
+    knightBoss.bossName = bossName;
+    knightBoss.maxHp = Math.round(knightBoss.maxHp * ROYAL_RETINUE_TUNING.bossHpMult);
+    knightBoss.hp = knightBoss.maxHp;
+    knightBoss.damage = Math.round(knightBoss.damage * ROYAL_RETINUE_TUNING.bossDamageMult);
+    knightBoss.rig.root.scale.setScalar(ROYAL_RETINUE_TUNING.bossScale);
+    knightBoss.facing = Math.atan2(px - rx, pz - rz);
+    knightBoss.rig.body.rotation.y = knightBoss.facing;
+
+    // 2 Royal Guard Knight Escorts flanking left & right in tight formation
+    const toPlayerAngle = Math.atan2(pz - rz, px - rx);
+    const perpX = -Math.sin(toPlayerAngle);
+    const perpZ = Math.cos(toPlayerAngle);
+    const clampR = this.arena.arenaRadius - 2.4;
+    const escorts: Unit[] = [];
+    for (let i = 0; i < ROYAL_RETINUE_TUNING.escortCount; i++) {
+      const side = i === 0 ? -1 : 1;
+      let ex = rx + perpX * side * 2.5 - Math.cos(toPlayerAngle) * 0.6;
+      let ez = rz + perpZ * side * 2.5 - Math.sin(toPlayerAngle) * 0.6;
+      const emag = Math.hypot(ex, ez);
+      if (emag > clampR) {
+        ex = (ex / emag) * clampR;
+        ez = (ez / emag) * clampR;
+      }
+      const esc = this.spawnUnit('knight', 'enemy', ex, ez);
+      esc.enteringArena = false;
+      esc.isRoyalRetinueEscort = true;
+      esc.maxHp = Math.round(esc.maxHp * ROYAL_RETINUE_TUNING.escortHpMult);
+      esc.hp = esc.maxHp;
+      esc.damage = Math.round(esc.damage * ROYAL_RETINUE_TUNING.escortDamageMult);
+      esc.rig.root.scale.setScalar(ROYAL_RETINUE_TUNING.escortScale);
+      esc.facing = knightBoss.facing;
+      esc.rig.body.rotation.y = esc.facing;
+      escorts.push(esc);
+      this.spawnRingVfx(ex, ez, 2.2, 0xffd166, 0.55);
+      this.spawnBurstParticles(ex, 0.9, ez, 0xffd166, 10, 4.6);
+    }
+
+    this.royalRetinueActive = true;
+    this.royalRetinueRemaining = 1 + escorts.length;
+    this.royalRetinueBossUnit = knightBoss;
+    this.royalRetinueEscorts = escorts;
+
+    sound.playBossHorn();
+    this.arena.addShake(0.48);
+    this.spawnRingVfx(rx, rz, 5.2, 0xffd166, 0.75);
+    this.spawnBurstParticles(rx, 1.3, rz, 0xffd166, 24, 6.8);
+    this.callbacks.onBanner(
+      `👑 ROYAL RETINUE ARRIVES — ${bossName.toUpperCase()} & 2 ESCORTS! (500G BOUNTY)`
+    );
+    this.startSpecialEventCutscene('royal_retinue', knightBoss, rx, rz, { bossName });
+    telemetry.log('special_event_trigger', {
+      event: 'royal_retinue',
+      bossName,
+      royalGoldBefore: Math.round(prevPool),
+      royalGoldAfter: Math.round(this.campaignState.royalGold),
+      realmLevel: this.campaignState.realmLevel,
+    });
   }
 
   private spawnOmnikingRivalEvent(stage: OmnikingStageNumber): void {
@@ -6956,11 +7102,36 @@ export class GameEngine {
             goldLabel = '+30g RIVAL NECRO!';
           }
           sound.playCoin();
+        } else if (u.isRoyalRetinueBoss || u.isRoyalRetinueEscort) {
+          this.royalRetinueRemaining = Math.max(0, this.royalRetinueRemaining - 1);
+          if (u.isRoyalRetinueBoss && this.royalRetinueRemaining > 0) {
+            this.royalRetinueBossUnit = null;
+            this.spawnBurstParticles(u.x, 1.4, u.z, 0xffd166, 20, 6.2);
+            this.callbacks.onBanner('👑 ROYAL KNIGHT COMMANDER SLAIN — FINISH THE ESCORTS FOR 500G!');
+          }
+          if (this.royalRetinueActive && this.royalRetinueRemaining <= 0) {
+            this.royalRetinueActive = false;
+            this.royalRetinueBossUnit = null;
+            this.royalRetinueEscorts = [];
+            goldGain = ROYAL_RETINUE_TUNING.rewardGold;
+            goldLabel = `+${ROYAL_RETINUE_TUNING.rewardGold}G ROYAL TREASURY!`;
+            this.campaignState.royalGold = Math.max(
+              0,
+              this.campaignState.royalGold - ROYAL_RETINUE_TUNING.poolReliefOnDefeat
+            );
+            this.arena.addShake(0.42);
+            this.spawnRingVfx(u.x, u.z, 5.8, 0xffd166, 0.75);
+            this.spawnBurstParticles(u.x, 1.5, u.z, 0xffd166, 32, 7.6);
+            sound.playCoin();
+            this.callbacks.onBanner(
+              `👑 ROYAL RETINUE VANQUISHED — +${ROYAL_RETINUE_TUNING.rewardGold}G PLUNDERED!`
+            );
+          }
         } else if (u.kind === 'champion' && !u.isBoss) {
-          // Royal Bounty Hunter slain: steals gold & cuts Royal Gold Pool!
-          goldGain = 35;
+          // Royal Bounty Hunter slain: steals 50g & cuts Royal Gold Pool!
+          goldGain = 50;
           this.campaignState.royalGold = Math.max(0, this.campaignState.royalGold - 6);
-          goldLabel = '+35g · -6% POOL';
+          goldLabel = '+50g · -6% POOL';
           sound.playCoin();
         } else if (u.kind === 'giant') {
           goldGain = 15;
@@ -6968,24 +7139,9 @@ export class GameEngine {
         } else if (u.kind === 'chicken') {
           goldGain = 2;
         } else if (u.isBoss) {
-          const isKing =
-            u.kind === 'king' ||
-            u.kind === 'king_fire' ||
-            u.kind === 'king_ice' ||
-            u.kind === 'king_lightning' ||
-            u.kind === 'omniking';
-          const isDragon =
-            u.kind === 'dragon_fire' ||
-            u.kind === 'dragon_ice' ||
-            u.kind === 'dragon_lightning';
-          goldGain = isKing
-            ? 90
-            : isDragon
-              ? 55
-              : u.kind === 'rival_necromancer' || u.kind === 'squirrel_king'
-                ? 50
-                : 30;
-          goldLabel = `+${goldGain}g PLUNDER`;
+          goldGain = computeBossKillGoldReward(u.kind);
+          goldLabel = `+${goldGain}g BOSS BOUNTY`;
+          this.spawnBurstParticles(u.x, 1.3, u.z, 0xffd166, 16, 5.6);
           sound.playCoin();
         } else if (Math.random() < 0.18) {
           goldGain = 2;
@@ -7049,7 +7205,10 @@ export class GameEngine {
           timeToKillSec: +(this.battleElapsed - this.bossSpawnedAtSec).toFixed(1),
           realmLevel: this.campaignState.realmLevel,
         });
-        this.callbacks.onBanner(`${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!`);
+        const bossGold = computeBossKillGoldReward(u.kind);
+        this.callbacks.onBanner(
+          `${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!${this.campaignState.mode === 'campaign' ? ` (+${bossGold}G)` : ''}`
+        );
         if (this.campaignState.mode === 'campaign') {
           this.startBossDeathScene(u);
         } else {
@@ -8049,6 +8208,8 @@ export class GameEngine {
       nodeSubtitle,
       royalGold: this.campaignState?.royalGold ?? 0,
       royalGoldAlert: getRoyalGoldAlert(this.campaignState?.royalGold ?? 0),
+      royalRetinueCountdown: this.royalRetinueCountdown,
+      royalRetinueActive: this.royalRetinueActive,
       stolenGold: this.campaignState?.stolenGold ?? 0,
       hp: player?.hp ?? 0,
       maxHp: player?.maxHp ?? 160,
@@ -8082,9 +8243,21 @@ export class GameEngine {
           ? this.activeBoss.kind === 'omniking'
             ? `${this.activeBoss.bossName ?? 'The Omniking'} · ${resolveOmnikingStage(this.activeBoss.hp / Math.max(1, this.activeBoss.maxHp)).title}`
             : (this.activeBoss.bossName ?? 'Champion')
-          : null,
-      bossHp: this.activeBoss?.hp ?? 0,
-      bossMaxHp: this.activeBoss?.maxHp ?? 1,
+          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+            ? `👑 ${this.royalRetinueBossUnit.bossName ?? 'Royal Knight Commander'} (Royal Retinue)`
+            : null,
+      bossHp:
+        this.activeBoss && !this.activeBoss.dead
+          ? this.activeBoss.hp
+          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+            ? this.royalRetinueBossUnit.hp
+            : 0,
+      bossMaxHp:
+        this.activeBoss && !this.activeBoss.dead
+          ? this.activeBoss.maxHp
+          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+            ? this.royalRetinueBossUnit.maxHp
+            : 1,
       lieutenants,
       gamepadConnected: this.lastGamepadConnected,
       debugEnabled: this.arena.debugEnabled,

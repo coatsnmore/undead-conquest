@@ -7,7 +7,7 @@ export interface SkeletonBreakdown {
   brute: number;
 }
 
-export type RoyalGoldAlert = 'none' | 'mobilized' | 'bounty';
+export type RoyalGoldAlert = 'none' | 'mobilized' | 'bounty' | 'retinue';
 
 export interface BossDialogueInfo {
   role: string;
@@ -100,9 +100,44 @@ export function isValidCombatTarget(
 }
 
 export function getRoyalGoldAlert(royalGold: number): RoyalGoldAlert {
+  if (royalGold >= 100) return 'retinue';
   if (royalGold >= 75) return 'bounty';
   if (royalGold >= 50) return 'mobilized';
   return 'none';
+}
+
+/**
+ * Canonical Royal Gold Pool accrual rates across difficulties (deliberately slow & steady so
+ * players can enjoy fights and collect Souls without the bar racing to 100% every region).
+ */
+export const ROYAL_GOLD_ACCRUAL: Record<
+  Difficulty,
+  { perSec: number; perTravel: number; regionStart: number }
+> = {
+  easy: { perSec: 0.035, perTravel: 1, regionStart: 0 },
+  standard: { perSec: 0.08, perTravel: 3, regionStart: 3 },
+  hard: { perSec: 0.13, perTravel: 4, regionStart: 6 },
+};
+
+/**
+ * Guaranteed minimum stolen-gold bounty for slaying any Campaign Boss (50G base, scaling higher for Dragons & Kings).
+ */
+export const BOSS_KILL_MIN_GOLD = 50;
+
+export function computeBossKillGoldReward(kind: UnitKind): number {
+  if (
+    kind === 'king' ||
+    kind === 'king_fire' ||
+    kind === 'king_ice' ||
+    kind === 'king_lightning' ||
+    kind === 'omniking'
+  ) {
+    return 90;
+  }
+  if (kind === 'dragon_fire' || kind === 'dragon_ice' || kind === 'dragon_lightning') {
+    return 55;
+  }
+  return BOSS_KILL_MIN_GOLD;
 }
 
 export function computeUnitScaling(params: {
