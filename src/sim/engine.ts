@@ -55,13 +55,16 @@ import {
 } from './deathScenes';
 import { HazardSystem } from './hazards';
 import {
+  ALLY_DRAGON_BREATH_CONE,
   ALLY_DRAGON_FLY_DASH,
   applyDamageToBoneShield,
   BOSS_ATTACK_TUNING,
   computeBoneShieldMaxHp,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
+  computeDragonBreathConeOrigin,
   computeFlyDashArc,
+  computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeOffscreenSpawnRadius,
   computeTownTeleportPhase,
@@ -69,8 +72,10 @@ import {
   DRAGON_ARRIVAL_TOTAL_SEC,
   getBossDialogue,
   getRoyalGoldAlert,
+  ICE_STORM_ULT_TUNING,
   isAllyDragonKind,
   isDragonBossKind,
+  isTargetInDragonBreathCone,
   isValidCombatTarget,
   pickDragonIntroHordeVictimId,
   pickNextSkeletonKind,
@@ -1153,6 +1158,8 @@ export class GameEngine {
       chargeTimer: 0,
       flyDashCooldown: 2.4 + Math.random() * 1.8,
       flyDashTimer: 0,
+      breathConeTimer: 0,
+      breathConeTickTimer: 0,
       strafeDir: Math.random() < 0.5 ? 1 : -1,
       strafeTimer: 1.6 + Math.random() * 1.8,
       rivalSummonTimer: 4.5,
@@ -2967,7 +2974,21 @@ export class GameEngine {
       const activeTier = this.campaignState.spellLevels[this.activeSpell] ?? 1;
       const activeSpec = getSpellTierSpec(this.activeSpell, activeTier);
       const reticleColor = spellDef.tierColors[Math.min(2, activeTier - 1)];
-      this.arena.setReticle(clampedAimX, clampedAimZ, reticleColor, activeSpec.aoeRadius);
+      let reticleRadius = activeSpec.aoeRadius;
+      if (reticleRadius !== undefined) {
+        if (this.activeSpell === 'frost_nova') {
+          reticleRadius = computeFrostNovaRadius(
+            reticleRadius,
+            (this.campaignState.talents?.talent_ice ?? 0) >= 3
+          );
+        } else if (
+          this.activeSpell === 'firestorm' &&
+          (this.campaignState.talents?.talent_fire ?? 0) >= 3
+        ) {
+          reticleRadius = reticleRadius * 1.38;
+        }
+      }
+      this.arena.setReticle(clampedAimX, clampedAimZ, reticleColor, reticleRadius);
 
       // Mana regen
       const leylineBoost =
@@ -3751,18 +3772,24 @@ export class GameEngine {
       if (critTag) this.spawnFloatText(aimX, 2.3, aimZ, 'CRIT!', '#ffe866');
     } else if (this.activeSpell === 'frost_nova') {
       const iceStormUlt = (talents?.talent_ice ?? 0) >= 3;
-      const radius = spec.aoeRadius ?? 3.8;
-      const slowDur = spec.slowDuration ?? 3.5;
-      const freezeDur = Math.max(spec.freezeDuration ?? 0, iceStormUlt ? 2.0 : 0);
-      const zoneDur = spec.zoneDuration ?? 0;
+      const radius = computeFrostNovaRadius(spec.aoeRadius ?? 3.8, iceStormUlt);
+      const slowDur =
+        (spec.slowDuration ?? 3.5) + (iceStormUlt ? ICE_STORM_ULT_TUNING.extraSlowDurationSec : 0);
+      const freezeDur = Math.max(
+        spec.freezeDuration ?? 0,
+        iceStormUlt ? ICE_STORM_ULT_TUNING.minFreezeDurationSec : 0
+      );
+      const zoneDur =
+        (spec.zoneDuration ?? 0) + (iceStormUlt ? ICE_STORM_ULT_TUNING.extraZoneDurationSec : 0);
 
-      this.spawnRingVfx(aimX, aimZ, iceStormUlt ? 22 : radius, tierColor, 0.65 + tier * 0.12);
+      // Ring, ice spires, lingering blizzard disc, and AoE hitbox all match `radius` 1:1
+      this.spawnRingVfx(aimX, aimZ, radius, tierColor, 0.65 + tier * 0.12);
       this.spawnBurstParticles(aimX, 0.45, aimZ, tierColor, 18 + tier * 10, 5.0 + tier * 1.0);
       if (tier >= 2 || iceStormUlt) {
         this.spawnRingVfx(aimX, aimZ, radius * 0.6, 0xffffff, 0.55);
       }
       if (tier >= 3 || iceStormUlt) {
-        this.spawnIceSpiresVfx(aimX, aimZ, radius * 0.78, 8);
+        this.spawnIceSpiresVfx(aimX, aimZ, radius * 0.82, iceStormUlt ? 10 : 8);
         this.arena.addShake(0.32);
       }
       if (zoneDur > 0) {
@@ -3771,36 +3798,30 @@ export class GameEngine {
           aimZ,
           radius,
           zoneDur,
-          Math.max(12, Math.round(dmg * 0.3)),
+          Math.max(12, Math.round(dmg * (iceStormUlt ? ICE_STORM_ULT_TUNING.zoneDamageRatio : 0.3))),
           slowDur,
           tierColor
         );
       }
 
       sound.playFrostNova();
-
-      // Ice Rank 3 Ultimate freezes/chills EVERY enemy on the map!
       if (iceStormUlt) {
-        this.spawnFloatText(player.x, 2.5, player.z, 'ABSOLUTE ICE STORM!', '#8ce8ff');
-        for (const u of this.units) {
-          if (u.faction !== 'player' && !u.dead) {
-            u.slowTimer = Math.max(u.slowTimer, slowDur + 2);
-            if (!u.isBoss) u.stunTimer = Math.max(u.stunTimer, freezeDur);
-            const inCore = Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius;
-            this.damageUnit(u, inCore ? dmg : Math.round(dmg * 0.55), '#d6f8ff');
-          }
-        }
-      } else {
-        const candidates = this.grid.queryRadius(aimX, aimZ, radius + 1.5, []);
-        for (const u of candidates) {
-          if (u.faction !== 'player' && !u.dead) {
-            if (Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius) {
-              u.slowTimer = Math.max(u.slowTimer, slowDur);
-              if (freezeDur > 0 && !u.isBoss) {
-                u.stunTimer = Math.max(u.stunTimer, freezeDur);
-              }
-              this.damageUnit(u, dmg, critTag ? '#ffe866' : tier >= 3 ? '#d6f8ff' : '#80dcff');
+        this.spawnFloatText(aimX, 2.5, aimZ, 'ICE STORM!', '#8ce8ff');
+      }
+
+      const candidates = this.grid.queryRadius(aimX, aimZ, radius + 1.5, []);
+      for (const u of candidates) {
+        if (u.faction !== 'player' && !u.dead) {
+          if (Math.hypot(u.x - aimX, u.z - aimZ) <= radius + u.radius) {
+            u.slowTimer = Math.max(u.slowTimer, slowDur);
+            if (freezeDur > 0 && !u.isBoss) {
+              u.stunTimer = Math.max(u.stunTimer, freezeDur);
             }
+            this.damageUnit(
+              u,
+              dmg,
+              critTag ? '#ffe866' : iceStormUlt || tier >= 3 ? '#d6f8ff' : '#80dcff'
+            );
           }
         }
       }
@@ -3924,6 +3945,78 @@ export class GameEngine {
           this.damageUnit(e, Math.round(64 * power), '#ff5544');
         }
       }
+    }
+  }
+
+  /**
+   * Emits one volumetric Breath of Fire / Elemental Cone pulse in front of a Friendly Undead Dragon
+   * and damages every hostile unit inside the mathematical cone (including target radii).
+   */
+  private fireAllyDragonBreathConePulse(u: Unit, facingRad: number, isFinalTick: boolean): void {
+    const el =
+      u.kind === 'ally_dragon_ice'
+        ? 'ice'
+        : u.kind === 'ally_dragon_lightning'
+          ? 'lightning'
+          : 'fire';
+    const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#cfa6ff' : '#ff8647';
+    const origin = computeDragonBreathConeOrigin(u.x, u.z, facingRad, ALLY_DRAGON_BREATH_CONE.range);
+
+    this.vfx.spawnDragonBreathCone(
+      origin.mouthX,
+      origin.mouthY,
+      origin.mouthZ,
+      facingRad,
+      ALLY_DRAGON_BREATH_CONE.range,
+      ALLY_DRAGON_BREATH_CONE.halfAngleRad,
+      el
+    );
+
+    const tickDmg = Math.max(8, Math.round(u.damage * ALLY_DRAGON_BREATH_CONE.tickDamageMult));
+    const candidates = this.grid.queryRadius(
+      origin.mouthX,
+      origin.mouthZ,
+      ALLY_DRAGON_BREATH_CONE.range + 2.5,
+      []
+    );
+    let lightningArcs = 0;
+    for (const foe of candidates) {
+      if (foe.dead || foe.faction === 'player') continue;
+      if (
+        !isTargetInDragonBreathCone(
+          origin.mouthX,
+          origin.mouthZ,
+          facingRad,
+          foe.x,
+          foe.z,
+          foe.radius,
+          ALLY_DRAGON_BREATH_CONE.range,
+          ALLY_DRAGON_BREATH_CONE.halfAngleRad
+        )
+      ) {
+        continue;
+      }
+
+      if (el === 'fire') {
+        foe.burnTimer = Math.max(foe.burnTimer, 4.5);
+        this.spawnBurstParticles(foe.x, 0.7, foe.z, 0xff7b29, 5, 3.8);
+      } else if (el === 'ice') {
+        foe.slowTimer = Math.max(foe.slowTimer, 4.5);
+        this.spawnBurstParticles(foe.x, 0.7, foe.z, 0x9ee8ff, 5, 3.6);
+      } else {
+        foe.stunTimer = Math.max(foe.stunTimer, 0.32);
+        if (lightningArcs < 4) {
+          lightningArcs++;
+          this.spawnLightningArc(origin.mouthX, origin.mouthZ, foe.x, foe.z, 0x8af0ff, true);
+        }
+      }
+      this.damageUnit(foe, tickDmg, elCss);
+    }
+
+    if (isFinalTick && el === 'ice') {
+      const midX = (origin.mouthX + origin.tipX) * 0.5;
+      const midZ = (origin.mouthZ + origin.tipZ) * 0.5;
+      this.spawnLingeringBlizzard(midX, midZ, 3.8, 2.8, Math.round(tickDmg * 0.45), 3.5, 0x6ec9f0);
     }
   }
 
@@ -4068,6 +4161,33 @@ export class GameEngine {
         }
         continue;
       }
+
+      // Active Friendly Undead Dragon Breath of Fire / Elemental Cone Channel!
+      if ((u.breathConeTimer ?? 0) > 0 && isAllyDragonKind(u.kind)) {
+        u.breathConeTimer = Math.max(0, (u.breathConeTimer ?? 0) - dt);
+        u.breathConeTickTimer = (u.breathConeTickTimer ?? 0) - dt;
+        u.vx *= 0.72;
+        u.vz *= 0.72;
+
+        // Smoothly sweep/track the cone toward the active target while channeling
+        let facing = u.breathConeAngle ?? u.facing;
+        const trackTarget = u.targetId ? this.unitMap.get(u.targetId) ?? null : null;
+        if (trackTarget && !trackTarget.dead && trackTarget.faction !== 'player') {
+          const desired = Math.atan2(trackTarget.x - u.x, trackTarget.z - u.z);
+          const diff = Math.atan2(Math.sin(desired - facing), Math.cos(desired - facing));
+          const maxStep = ALLY_DRAGON_BREATH_CONE.turnRateRadPerSec * dt;
+          facing += Math.max(-maxStep, Math.min(maxStep, diff));
+        }
+        u.breathConeAngle = facing;
+        u.facing = facing;
+
+        if ((u.breathConeTickTimer ?? 0) <= 0) {
+          u.breathConeTickTimer = ALLY_DRAGON_BREATH_CONE.tickIntervalSec;
+          this.fireAllyDragonBreathConePulse(u, facing, u.breathConeTimer <= 0.01);
+        }
+        continue;
+      }
+
       u.strafeTimer = (u.strafeTimer ?? 2.0) - dt;
       if (u.strafeTimer <= 0) {
         u.strafeTimer = 1.6 + Math.random() * 1.9;
@@ -4201,67 +4321,63 @@ export class GameEngine {
         }
       }
 
-      // Harvested Undead Dragon Lieutenant Elemental Breath!
+      // Harvested Undead Dragon Lieutenant Breath of Fire / Elemental Cone Attack!
       if (
-        (u.kind === 'ally_dragon_fire' ||
-          u.kind === 'ally_dragon_ice' ||
-          u.kind === 'ally_dragon_lightning') &&
-        u.specialTimer <= 0
+        isAllyDragonKind(u.kind) &&
+        u.specialTimer <= 0 &&
+        (u.flyDashTimer ?? 0) <= 0 &&
+        (u.breathConeTimer ?? 0) <= 0
       ) {
-        const breathTarget = u.targetId ? this.unitMap.get(u.targetId) : null;
-        if (
+        let breathTarget = u.targetId ? this.unitMap.get(u.targetId) ?? null : null;
+        const validCurrent =
           breathTarget &&
           !breathTarget.dead &&
           breathTarget.faction !== 'player' &&
-          Math.hypot(breathTarget.x - u.x, breathTarget.z - u.z) <= 11.5
-        ) {
-          u.specialTimer = 5.2;
-          u.swingAnim = 1.0;
-          const bDmg = Math.round(u.damage * 1.15);
-          if (u.kind === 'ally_dragon_fire') {
-            const baseA = Math.atan2(breathTarget.z - u.z, breathTarget.x - u.x);
-            sound.playHordeSpell('fire', false);
-            for (let k = -1; k <= 1; k++) {
-              const a = baseA + k * 0.34;
-              const bx = u.x + Math.cos(a) * 5.2;
-              const bz = u.z + Math.sin(a) * 5.2;
-              this.spawnFirePillarVfx(bx, bz, 1.4, 0xff6b24, 3.8);
-              this.spawnRingVfx(bx, bz, 3.1, 0xff6b24, 0.45);
-              this.spawnBurstParticles(bx, 0.5, bz, 0xff7b29, 10, 4.8);
-              const hits = this.grid.queryRadius(bx, bz, 4.2, []);
-              for (const foe of hits) {
-                if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - bx, foe.z - bz) <= 3.1 + foe.radius) {
-                  foe.burnTimer = Math.max(foe.burnTimer, 4.0);
-                  this.damageUnit(foe, bDmg, '#ff8647');
-                }
-              }
-            }
-          } else if (u.kind === 'ally_dragon_ice') {
-            const bx = breathTarget.x;
-            const bz = breathTarget.z;
-            sound.playHordeSpell('ice', false);
-            this.spawnRingVfx(bx, bz, 4.6, 0x6ec9f0, 0.55);
-            this.spawnBurstParticles(bx, 0.5, bz, 0x9ee8ff, 14, 4.5);
-            this.spawnLingeringBlizzard(bx, bz, 4.4, 3.4, Math.round(bDmg * 0.3), 4.0, 0x6ec9f0);
-            const hits = this.grid.queryRadius(bx, bz, 5.8, []);
-            for (const foe of hits) {
-              if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - bx, foe.z - bz) <= 4.6 + foe.radius) {
-                foe.slowTimer = Math.max(foe.slowTimer, 4.5);
-                this.damageUnit(foe, bDmg, '#80dcff');
-              }
-            }
-          } else {
-            sound.playHordeSpell('lightning', false);
-            const hits = this.grid
-              .queryRadius(breathTarget.x, breathTarget.z, 7.5, [])
-              .filter((foe) => foe.faction !== 'player' && !foe.dead)
-              .slice(0, 5);
-            for (const foe of hits) {
-              this.spawnLightningArc(u.x, u.z, foe.x, foe.z, 0x8af0ff, true);
-              this.spawnRingVfx(foe.x, foe.z, 1.8, 0xb78cff, 0.3);
-              this.damageUnit(foe, bDmg, '#cfa6ff');
+          Math.hypot(breathTarget.x - u.x, breathTarget.z - u.z) <= ALLY_DRAGON_BREATH_CONE.triggerRange;
+        if (!validCurrent) {
+          breathTarget = null;
+          const nearbyFoes = this.grid.queryRadius(
+            u.x,
+            u.z,
+            ALLY_DRAGON_BREATH_CONE.triggerRange,
+            this.targetScratch
+          );
+          let bestDist = Infinity;
+          for (const cand of nearbyFoes) {
+            if (cand.dead || cand.faction === 'player' || cand.enteringArena) continue;
+            const d = Math.hypot(cand.x - u.x, cand.z - u.z);
+            if (d < bestDist) {
+              bestDist = d;
+              breathTarget = cand;
             }
           }
+        }
+
+        if (breathTarget && !breathTarget.dead) {
+          const facing = Math.atan2(breathTarget.x - u.x, breathTarget.z - u.z);
+          const el =
+            u.kind === 'ally_dragon_ice'
+              ? 'ice'
+              : u.kind === 'ally_dragon_lightning'
+                ? 'lightning'
+                : 'fire';
+          const elCss = el === 'ice' ? '#80dcff' : el === 'lightning' ? '#cfa6ff' : '#ff8647';
+          const shout =
+            el === 'ice' ? 'FROST BREATH!' : el === 'lightning' ? 'STORM BREATH!' : 'FIRE BREATH!';
+
+          u.targetId = breathTarget.id;
+          u.facing = facing;
+          u.breathConeAngle = facing;
+          u.breathConeTimer = ALLY_DRAGON_BREATH_CONE.durationSec;
+          u.breathConeTickTimer = ALLY_DRAGON_BREATH_CONE.tickIntervalSec;
+          u.specialTimer = ALLY_DRAGON_BREATH_CONE.cooldownSec;
+          u.swingAnim = 0.7;
+
+          sound.playHordeDragonBreath(el);
+          this.spawnFloatText(u.x, 2.95, u.z, shout, elCss);
+          // Immediate opening blast so the cone erupts and damages without delay
+          this.fireAllyDragonBreathConePulse(u, facing, false);
+          continue;
         }
       }
 
@@ -7615,6 +7731,7 @@ export class GameEngine {
 
       const { rig } = u;
       const isFlyDashing = (u.flyDashTimer ?? 0) > 0;
+      const isBreathingCone = (u.breathConeTimer ?? 0) > 0;
       const flyDashProgress = isFlyDashing
         ? Math.min(1, 1 - (u.flyDashTimer ?? 0) / Math.max(0.05, u.flyDashDuration ?? ALLY_DRAGON_FLY_DASH.durationSec))
         : 0;
@@ -7622,7 +7739,7 @@ export class GameEngine {
 
       rig.root.position.set(u.x, flyDashArc ? flyDashArc.altitude : (u.dropHeight ?? 0), u.z);
       rig.body.rotation.y = u.facing;
-      rig.body.rotation.x = flyDashArc ? flyDashArc.pitchRad : 0;
+      rig.body.rotation.x = flyDashArc ? flyDashArc.pitchRad : isBreathingCone ? 0.14 : 0;
 
       // Chunky pixel-art walk bob & leg stride (Flying enemies hover high above their ground shadow!)
       const speed = Math.hypot(u.vx, u.vz);
@@ -7647,7 +7764,9 @@ export class GameEngine {
       }
 
       // Weapon swing / dragon head lunge animation
-      if (u.swingAnim > 0) {
+      if (isBreathingCone) {
+        rig.weaponPivot.rotation.x = 0.24 + Math.sin(this.battleElapsed * 22) * 0.05;
+      } else if (u.swingAnim > 0) {
         u.swingAnim = Math.max(0, u.swingAnim - dt * 4.5);
         rig.weaponPivot.rotation.x = Math.sin(u.swingAnim * Math.PI) * 1.15;
       } else {
@@ -7667,22 +7786,26 @@ export class GameEngine {
       if (rig.leftWing && rig.rightWing) {
         const flapRate = flyDashArc
           ? flyDashArc.wingFlapRate
-          : u.kind === 'bat'
-            ? 14.5
-            : u.kind === 'chicken'
-              ? 11.5
-              : u.kind === 'flying_demon'
-                ? 7.8
-                : 5.2;
+          : isBreathingCone
+            ? 9.5
+            : u.kind === 'bat'
+              ? 14.5
+              : u.kind === 'chicken'
+                ? 11.5
+                : u.kind === 'flying_demon'
+                  ? 7.8
+                  : 5.2;
         const flapAmp = flyDashArc
           ? 0.68
-          : u.kind === 'bat'
-            ? 0.72
-            : u.kind === 'chicken'
-              ? 0.42
-              : u.kind === 'flying_demon'
-                ? 0.54
-                : 0.42;
+          : isBreathingCone
+            ? 0.56
+            : u.kind === 'bat'
+              ? 0.72
+              : u.kind === 'chicken'
+                ? 0.42
+                : u.kind === 'flying_demon'
+                  ? 0.54
+                  : 0.42;
         const flap = Math.sin(this.battleElapsed * flapRate + u.id) * flapAmp;
         rig.leftWing.rotation.z = flap;
         rig.rightWing.rotation.z = -flap;

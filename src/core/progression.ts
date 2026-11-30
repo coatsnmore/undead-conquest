@@ -73,8 +73,9 @@ export const TALENT_DEFS: Record<TalentId, TalentDef> = {
     branch: 'Ice',
     color: '#6ec9f0',
     perRankSummary: '-10% Spell Cooldowns & +20% Ice Lieutenant Power per rank',
-    ultimateName: 'ULT: Map-Wide Ice Storm',
-    ultimateDesc: 'Blizzard Nova unleashes a screen-wide Ice Storm that freezes & chills enemies across the entire map!',
+    ultimateName: 'ULT: Absolute Ice Storm',
+    ultimateDesc:
+      'Blizzard Nova erupts into a larger Ice Storm (+38% radius) that freezes & chills all foes inside the storm!',
   },
   talent_lightning: {
     id: 'talent_lightning',

@@ -3,7 +3,6 @@
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
 
-
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
 - Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
@@ -27,6 +26,8 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- the upgrade ice storm should not affect the entire map. make it smaller and match the side of the animation
+- friendly dragons should do a breath of fire cone attack that damages area in a cone in front of them.
 - add another root system to the player's roots/horde skill tree, including 2 tiers: horde takes half as 50% as much spirit to replenish the horde, then 75%.
 - instead of soul siphon just happening it should be that all the people dropped souls and the player has to pick them up and replenish the horde. add a new soul meter. the horde needs a soul resource to be managed. the horde is currently too strong. it should balanced with a cost to the player beyond corpses.
 - add an animation for horde minions dying and their souls fading away.

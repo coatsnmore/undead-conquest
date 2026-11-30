@@ -369,6 +369,94 @@ export function computeFlyDashArc(progress: number): {
 }
 
 /**
+ * Tuning constants for Friendly Undead Dragon Lieutenants' sustained Breath of Fire / Elemental Cone attack.
+ * Channels a wide volumetric cone in front of the dragon's jaws that repeatedly damages all foes inside the cone.
+ */
+export const ALLY_DRAGON_BREATH_CONE = {
+  cooldownSec: 4.8,
+  durationSec: 0.96,
+  tickIntervalSec: 0.22,
+  range: 10.5,
+  triggerRange: 9.8,
+  halfAngleRad: 0.56, // ~64 deg full cone arc
+  tickDamageMult: 0.52,
+  turnRateRadPerSec: 1.15,
+  mouthOffsetForward: 1.55,
+  mouthHeight: 2.05,
+} as const;
+
+/**
+ * Computes the world-space jaw origin and cone centerline tip for a dragon facing `facingRad`
+ * (using the game's Three.js XZ facing convention where forward = (sin(facing), cos(facing))).
+ */
+export function computeDragonBreathConeOrigin(
+  dragonX: number,
+  dragonZ: number,
+  facingRad: number,
+  range = ALLY_DRAGON_BREATH_CONE.range
+): { mouthX: number; mouthY: number; mouthZ: number; tipX: number; tipZ: number } {
+  const fx = Math.sin(facingRad);
+  const fz = Math.cos(facingRad);
+  const mouthX = dragonX + fx * ALLY_DRAGON_BREATH_CONE.mouthOffsetForward;
+  const mouthZ = dragonZ + fz * ALLY_DRAGON_BREATH_CONE.mouthOffsetForward;
+  return {
+    mouthX,
+    mouthY: ALLY_DRAGON_BREATH_CONE.mouthHeight,
+    mouthZ,
+    tipX: mouthX + fx * range,
+    tipZ: mouthZ + fz * range,
+  };
+}
+
+/**
+ * Pure geometric cone check for a Friendly Dragon's Breath Cone attack.
+ * Uses the game's XZ facing convention (`facingRad = Math.atan2(dx, dz)`, forward = `(sin, cos)`),
+ * includes `targetRadius` in both range and angular spread checks, and excludes targets behind the dragon.
+ */
+export function isTargetInDragonBreathCone(
+  originX: number,
+  originZ: number,
+  facingRad: number,
+  targetX: number,
+  targetZ: number,
+  targetRadius: number,
+  range = ALLY_DRAGON_BREATH_CONE.range,
+  halfAngleRad = ALLY_DRAGON_BREATH_CONE.halfAngleRad
+): boolean {
+  const dx = targetX - originX;
+  const dz = targetZ - originZ;
+  const dist = Math.hypot(dx, dz);
+  const r = Math.max(0, targetRadius);
+
+  // Anything overlapping right at the jaws is scorched immediately
+  if (dist <= Math.max(0.35, r)) return true;
+  if (dist > range + r) return false;
+
+  const targetAngle = Math.atan2(dx, dz);
+  const rawDiff = targetAngle - facingRad;
+  const angleDiff = Math.abs(Math.atan2(Math.sin(rawDiff), Math.cos(rawDiff)));
+  const angularSlack = Math.asin(Math.min(1, r / dist));
+  return angleDiff <= halfAngleRad + angularSlack;
+}
+
+/**
+ * Tuning constants for the Glacial Dominion Rank III Ultimate (`talent_ice >= 3`, Absolute Ice Storm):
+ * Enlarges Blizzard Nova's storm radius by +38% (matching Fire Blizzard) so the damage, freeze,
+ * chill, targeting reticle, ice spires, and lingering blizzard disc all match 1:1 instead of hitting the whole map.
+ */
+export const ICE_STORM_ULT_TUNING = {
+  radiusMult: 1.38,
+  extraZoneDurationSec: 2.0,
+  extraSlowDurationSec: 2.0,
+  minFreezeDurationSec: 2.0,
+  zoneDamageRatio: 0.36,
+} as const;
+
+export function computeFrostNovaRadius(baseRadius: number, hasIceStormUlt: boolean): number {
+  return baseRadius * (hasIceStormUlt ? ICE_STORM_ULT_TUNING.radiusMult : 1);
+}
+
+/**
  * Tuning constants for Rogue Intruder Dragons (Special Event: Dragon Egg Intrusion):
  * Significantly tougher than standard lair dragons, faster special cadence, and armed
  * with a colossal 10.2m telegraphed Cataclysm AoE affecting both player & townsfolk.

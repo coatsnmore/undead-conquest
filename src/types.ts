@@ -825,6 +825,9 @@ export interface Unit {
   flyDashTargetX?: number;
   flyDashTargetZ?: number;
   flyDashHitIds?: number[];
+  breathConeTimer?: number;
+  breathConeAngle?: number;
+  breathConeTickTimer?: number;
   strafeDir?: number;
   strafeTimer?: number;
   rivalSummonTimer?: number;

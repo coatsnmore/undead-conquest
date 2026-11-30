@@ -278,7 +278,7 @@ export class OverlayManager {
         const curIdx = TALENT_TREE_ZONE_ORDER.indexOf(curNode.zone);
         const nextZone =
           TALENT_TREE_ZONE_ORDER[
-          (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
+            (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
           ];
         const anchor = pickZoneAnchorNode(nav.nodes, nextZone);
         nav.selectNode(anchor.key, true);
@@ -894,8 +894,9 @@ export class OverlayManager {
       nodeMeta.set(node.key, { node, canBuy });
 
       const btn = document.createElement('button');
-      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
-        }`;
+      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${
+        unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
+      }`;
       btn.style.left = `${node.x}px`;
       btn.style.top = `${node.y}px`;
       btn.style.setProperty('--node-accent', def.color);
@@ -1062,11 +1063,11 @@ export class OverlayManager {
             <div class="music-mood-pills">
               <span style="font-size:11px;color:#938a7a;text-transform:uppercase;letter-spacing:0.08em;margin-right:4px;">Tempo:</span>
               ${moods
-        .map(
-          (m) =>
-            `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
-        )
-        .join('')}
+                .map(
+                  (m) =>
+                    `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
+                )
+                .join('')}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="talent-jump-btn" id="btn-music-room-settings">🎚 Volume Sliders</button>

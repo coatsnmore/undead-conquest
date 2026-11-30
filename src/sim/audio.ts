@@ -1659,6 +1659,42 @@ class SoundEngine {
     }
   }
 
+  /**
+   * Warm, low-pass dulled sustained breath cone whoosh for Friendly Undead Dragons
+   * so the cone attack feels unmistakably draconic without overpowering player spells or music.
+   */
+  public playHordeDragonBreath(element: 'fire' | 'ice' | 'lightning' = 'fire'): void {
+    if (!this.canPlayThrottled(`horde_dragon_breath_${element}`, 320)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const bus = this.createDulledBus(
+      ctx,
+      HORDE_SFX_PROFILE.hordeGainScale * 1.15,
+      HORDE_SFX_PROFILE.lowpassHz + 120
+    );
+    const now = ctx.currentTime;
+    const dur = 0.85;
+
+    // Sustained filtered breath roar noise
+    const cutoff = element === 'ice' ? 880 : element === 'lightning' ? 1100 : 480;
+    this.noiseBurstTo(ctx, bus, dur, cutoff, 0.22);
+
+    // Deep draconic chest rumble beneath the breath cone
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = element === 'ice' ? 'triangle' : 'sawtooth';
+    const baseFreq = element === 'ice' ? 190 : element === 'lightning' ? 145 : 98;
+    osc.frequency.setValueAtTime(baseFreq * 1.15, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.58, now + dur);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain).connect(bus);
+    osc.start(now);
+    osc.stop(now + dur + 0.04);
+  }
+
   public playHordeTeleport(): void {
     if (!this.canPlayThrottled('horde_teleport', 200)) return;
     const ctx = this.ensureContext();

@@ -213,6 +213,143 @@ export class VfxSystem {
     }
   }
 
+  /**
+   * Wide 3D Breath of Fire / Elemental Cone attack VFX sprayed from a friendly dragon's jaws:
+   * renders a ground-hugging glowing cone sector wedge matching the exact damage cone,
+   * dual volumetric outer/inner 3D flame cones, and billowing forward embers across the full arc.
+   */
+  public spawnDragonBreathCone(
+    mouthX: number,
+    mouthY: number,
+    mouthZ: number,
+    facingRad: number,
+    range: number,
+    halfAngleRad: number,
+    element: 'fire' | 'ice' | 'lightning' = 'fire'
+  ): void {
+    const outerColor =
+      element === 'ice' ? 0x5ecfff : element === 'lightning' ? 0xb78cff : 0xff5a18;
+    const midColor =
+      element === 'ice' ? 0xa9ecff : element === 'lightning' ? 0x8af0ff : 0xff9a28;
+    const coreColor =
+      element === 'ice' ? 0xe8fcff : element === 'lightning' ? 0xf5e8ff : 0xffe46b;
+
+    const fx = Math.sin(facingRad);
+    const fz = Math.cos(facingRad);
+    const tipX = mouthX + fx * range;
+    const tipZ = mouthZ + fz * range;
+
+    // 1. Ground-hugging luminous cone sector wedge built directly in XZ (exact match to damage cone)
+    const segs = 12;
+    const positions = new Float32Array(segs * 3 * 3);
+    const innerR = 0.25;
+    for (let i = 0; i < segs; i++) {
+      const a0 = facingRad - halfAngleRad + (i / segs) * (halfAngleRad * 2);
+      const a1 = facingRad - halfAngleRad + ((i + 1) / segs) * (halfAngleRad * 2);
+      const base = i * 9;
+      positions[base] = Math.sin(facingRad) * innerR;
+      positions[base + 1] = 0;
+      positions[base + 2] = Math.cos(facingRad) * innerR;
+
+      positions[base + 3] = Math.sin(a0) * range;
+      positions[base + 4] = 0;
+      positions[base + 5] = Math.cos(a0) * range;
+
+      positions[base + 6] = Math.sin(a1) * range;
+      positions[base + 7] = 0;
+      positions[base + 8] = Math.cos(a1) * range;
+    }
+    const sectorGeo = new THREE.BufferGeometry();
+    sectorGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const sectorMesh = new THREE.Mesh(
+      sectorGeo,
+      new THREE.MeshBasicMaterial({
+        color: outerColor,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    sectorMesh.position.set(mouthX, 0.14, mouthZ);
+    this.scene.add(sectorMesh);
+    this.transients.push({ mesh: sectorMesh, life: 0.28, maxLife: 0.28 });
+
+    // 2. Wide volumetric 3D breath cone frustum from jaws flaring out across the cone width
+    const start = new THREE.Vector3(mouthX, mouthY, mouthZ);
+    const end = new THREE.Vector3(tipX, 0.58, tipZ);
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = Math.max(1.2, dir.length());
+    const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      dir.clone().normalize()
+    );
+    const farRadius = Math.max(1.8, Math.tan(halfAngleRad) * range * 0.62);
+
+    const outerCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(farRadius, 0.3, len, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: outerColor,
+        transparent: true,
+        opacity: 0.54,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    outerCone.position.copy(mid);
+    outerCone.quaternion.copy(quat);
+    this.scene.add(outerCone);
+    this.transients.push({ mesh: outerCone, life: 0.26, maxLife: 0.26 });
+
+    const innerCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(farRadius * 0.48, 0.14, len * 0.94, 9, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: coreColor,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    innerCone.position.copy(mid);
+    innerCone.quaternion.copy(quat);
+    this.scene.add(innerCone);
+    this.transients.push({ mesh: innerCone, life: 0.22, maxLife: 0.22 });
+
+    // 3. Billowing directional flame/elemental particles fanned across the entire cone arc
+    const matOuter = new THREE.MeshBasicMaterial({ color: outerColor });
+    const matMid = new THREE.MeshBasicMaterial({ color: midColor });
+    const matCore = new THREE.MeshBasicMaterial({ color: coreColor });
+    for (let i = 0; i < 14; i++) {
+      const spreadFrac = Math.random() * 2 - 1; // [-1, 1]
+      const a = facingRad + spreadFrac * halfAngleRad * 0.96;
+      const distFrac = 0.08 + Math.random() * 0.72;
+      const px = mouthX + Math.sin(a) * range * distFrac;
+      const pz = mouthZ + Math.cos(a) * range * distFrac;
+      const py = Math.max(0.22, mouthY * (1 - distFrac * 0.72) + (Math.random() - 0.4) * 0.55);
+      const mat = i % 3 === 0 ? matCore : i % 3 === 1 ? matMid : matOuter;
+      const mesh = new THREE.Mesh(particleBoxGeo, mat);
+      const baseScale = 1.15 + distFrac * 1.25;
+      mesh.scale.setScalar(baseScale);
+      mesh.position.set(px, py, pz);
+      this.scene.add(mesh);
+      const speed = 7.5 + Math.random() * 6.5;
+      const maxLife = 0.22 + Math.random() * 0.2;
+      this.particles.push({
+        x: px,
+        y: py,
+        z: pz,
+        vx: Math.sin(a) * speed,
+        vy: 1.2 + Math.random() * 3.1,
+        vz: Math.cos(a) * speed,
+        life: maxLife,
+        maxLife,
+        mesh,
+      });
+    }
+  }
+
   public spawnIceSpiresVfx(x: number, z: number, ringRadius: number, count: number): void {
     const spireGeo = new THREE.ConeGeometry(0.45, 2.6, 5);
     for (let i = 0; i < count; i++) {

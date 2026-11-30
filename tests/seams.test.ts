@@ -65,10 +65,15 @@ import {
   resolveDecisionDialogueKind,
 } from '../src/sim/decisionDialogue';
 import {
+  ALLY_DRAGON_BREATH_CONE,
   BOSS_CROWN_SPECS,
   computeBoneShieldMaxHp,
+  computeDragonBreathConeOrigin,
+  computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeTownTeleportPhase,
+  ICE_STORM_ULT_TUNING,
+  isTargetInDragonBreathCone,
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
 import {
@@ -540,5 +545,79 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(shouldMissileBeSkull(0, 1, () => 0.1), true);
     assert.equal(shouldMissileBeSkull(0, 1, () => 0.9), false);
     assert.equal(shouldMissileBeSkull(1, 3, () => 0.6), true);
+  });
+
+  it('Seam 7: Friendly Dragon Breath of Fire Cone geometry hits enemies in front cone, includes radii, and excludes rear/out-of-range targets', () => {
+    // Facing +Z (facingRad = 0 -> forward = (0, +1))
+    const origin = computeDragonBreathConeOrigin(0, 0, 0);
+    assert.ok(Math.abs(origin.mouthX) < 1e-9);
+    assert.equal(origin.mouthZ, ALLY_DRAGON_BREATH_CONE.mouthOffsetForward);
+    assert.equal(origin.tipZ, origin.mouthZ + ALLY_DRAGON_BREATH_CONE.range);
+
+    // Centerline enemy directly in front of jaws -> HIT
+    assert.equal(
+      isTargetInDragonBreathCone(origin.mouthX, origin.mouthZ, 0, 0, origin.mouthZ + 5.0, 0.5),
+      true
+    );
+    // Enemy inside the wide cone arc (~25 deg off center, within ~32 deg half-angle) -> HIT
+    assert.equal(
+      isTargetInDragonBreathCone(origin.mouthX, origin.mouthZ, 0, 2.5, origin.mouthZ + 5.5, 0.45),
+      true
+    );
+    // Large boss slightly past cone range whose radius overlaps cone tip -> HIT (Invariant #2)
+    assert.equal(
+      isTargetInDragonBreathCone(
+        origin.mouthX,
+        origin.mouthZ,
+        0,
+        0,
+        origin.mouthZ + ALLY_DRAGON_BREATH_CONE.range + 0.9,
+        1.2
+      ),
+      true
+    );
+    // Enemy strictly beyond range + radius -> MISS
+    assert.equal(
+      isTargetInDragonBreathCone(
+        origin.mouthX,
+        origin.mouthZ,
+        0,
+        0,
+        origin.mouthZ + ALLY_DRAGON_BREATH_CONE.range + 2.5,
+        0.5
+      ),
+      false
+    );
+    // Enemy flanking 90 deg to the side -> MISS
+    assert.equal(
+      isTargetInDragonBreathCone(origin.mouthX, origin.mouthZ, 0, 6.0, origin.mouthZ, 0.5),
+      false
+    );
+    // Enemy directly behind the dragon -> MISS
+    assert.equal(
+      isTargetInDragonBreathCone(origin.mouthX, origin.mouthZ, 0, 0, origin.mouthZ - 4.0, 0.5),
+      false
+    );
+
+    // Wraparound angle near -PI / +PI (facing -Z) works identically
+    const southFacing = Math.PI;
+    assert.equal(
+      isTargetInDragonBreathCone(0, 0, southFacing, 1.5, -6.0, 0.5),
+      true,
+      'South-facing breath cone must handle PI wraparound cleanly'
+    );
+    assert.equal(
+      isTargetInDragonBreathCone(0, 0, southFacing, 0, 5.0, 0.5),
+      false,
+      'North enemy behind south-facing dragon must not be hit'
+    );
+
+    // Absolute Ice Storm (talent_ice >= 3) stays localized to its +38% animation radius (not map-wide)
+    const baseT1 = 4.2;
+    const baseT3 = 7.4;
+    assert.equal(computeFrostNovaRadius(baseT1, false), baseT1);
+    assert.ok(Math.abs(computeFrostNovaRadius(baseT1, true) - baseT1 * ICE_STORM_ULT_TUNING.radiusMult) < 1e-9);
+    const ultT3Radius = computeFrostNovaRadius(baseT3, true);
+    assert.ok(ultT3Radius > baseT3 && ultT3Radius < 12, 'Ice Storm must stay localized and match its animation size');
   });
 });
