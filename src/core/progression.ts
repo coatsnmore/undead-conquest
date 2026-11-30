@@ -353,10 +353,9 @@ export function recordRunCompletion(
   slot.runsPlayed += 1;
   slot.bestRealm = Math.max(slot.bestRealm, state.realmLevel);
 
-  let bonusTalentPoints = 0;
+  const bonusTalentPoints = 0;
   if (outcome === 'victory') {
     slot.omnibossKills += 1;
-    bonusTalentPoints = awardTalentPoints(slot, 1);
   }
 
   slot.highScores.push({

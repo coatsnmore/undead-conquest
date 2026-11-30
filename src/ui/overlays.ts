@@ -797,7 +797,7 @@ export class OverlayManager {
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
             <div id="talent-pad-hint" class="talent-pad-hint">
-              Earn +1 ⭐ per Town/Castle Boss kill &amp; +1 ⭐ on Omniking victory · Gamepad: D-Pad/Stick Move · R-Stick Scroll · LB/RB Zone · A Unlock · B Return
+              Earn +1 ⭐ upon claiming a King's Soul · Gamepad: D-Pad/Stick Move · R-Stick Scroll · LB/RB Zone · A Unlock · B Return
             </div>
             <button class="gothic-btn primary elem-font el-font-gold" id="btn-talent-back">
               ${isRunStart
@@ -2141,12 +2141,12 @@ export class OverlayManager {
         ? SPECIAL_EVENT_META[node.specialEvent]
         : null;
     const eyebrow = isKingReward
-      ? 'Sovereign Dethroned · +1 ⭐ Talent Point'
+      ? 'Sovereign Dethroned · +1 ⭐ Talent Point (King Soul Claimed)'
       : isDragonChoice
-        ? '🐉 Dragon Slain — Choose Its Fate · +1 ⭐ Talent Point'
+        ? '🐉 Dragon Slain — Choose Its Fate'
         : evMeta
-          ? `${evMeta.shortBadge} Conquered · +1 ⭐ Talent Point`
-          : 'Town Conquered · +1 ⭐ Talent Point';
+          ? `${evMeta.shortBadge} Conquered`
+          : 'Town Conquered';
     const headline = isKingReward
       ? `${node.bossName} Has Fallen!`
       : isDragonChoice

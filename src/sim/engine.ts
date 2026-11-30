@@ -20,6 +20,7 @@ import {
   canEndTownRound,
   canUnsealBossSoul,
   resolveBossSoulSpec,
+  shouldRewardTalentPointOnSoulPickup,
   stepBossSoulPickup,
   type BossSoulSpec,
 } from './bossSouls';
@@ -218,6 +219,7 @@ interface LingeringZone {
 
 export interface EngineCallbacks {
   onBanner: (text: string) => void;
+  onKingSoulPickup?: (bossKind: UnitKind, soulLabel: string) => void;
   onNodeVictory: (node: CampaignNode | null) => void;
   onDefeat: (reason: string, deathReplay?: DeathReplayData) => void;
 }
@@ -1949,6 +1951,11 @@ export class GameEngine {
       soul.collected = true;
       this.arena.scene.remove(soul.visual.root);
       this.triggerBossSoulExplosion(player.x, player.z, soul.spec);
+      if (shouldRewardTalentPointOnSoulPickup(soul.spec)) {
+        this.callbacks.onKingSoulPickup?.(this.lastDefeatedBossKind, soul.spec.label);
+        this.spawnFloatText(player.x, 3.05, player.z, '+1 ⭐ TALENT POINT!', '#ffd166');
+        this.callbacks.onBanner(`⭐ ${soul.spec.label.toUpperCase()} CLAIMED — +1 TALENT POINT!`);
+      }
       this.bossSoulPostClaimTimer = 0.9;
     }
   }

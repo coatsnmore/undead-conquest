@@ -311,6 +311,29 @@ export function getSpecialEventCutscene(
 }
 
 /**
+ * Tuning constants for Dragon encounter rarity:
+ * Dragon Lairs & Rogue Dragon Intrusions should feel rare, memorable, and never appear on Realm 1.
+ */
+export const DRAGON_ENCOUNTER_RARITY = {
+  minRealmLevel: 2,
+  intrusionHashThreshold: 10, // 10% roll on eligible mountain/elemental towns (down from 36%)
+} as const;
+
+/**
+ * Determines whether a given Realm should include a single rare Dragon Lair node on its Region Map:
+ * - Never appears on Realm 1 (gives players time to establish their build first).
+ * - Appears at most once on ~30–40% of Realms (Easy: 3, 6, 9; Normal: 2, 5, 8; Hard: 2, 5, 7, 9).
+ */
+export function shouldRealmHaveDragonLair(realmLevel: number, totalTiers: 3 | 5 | 7): boolean {
+  if (realmLevel < DRAGON_ENCOUNTER_RARITY.minRealmLevel) return false;
+  if (totalTiers === 3) return realmLevel === 3 || realmLevel === 6 || realmLevel === 9;
+  if (totalTiers === 7) {
+    return realmLevel === 2 || realmLevel === 5 || realmLevel === 7 || realmLevel === 9;
+  }
+  return realmLevel === 2 || realmLevel === 5 || realmLevel === 8;
+}
+
+/**
  * Pure deterministic helper to decide whether a town node triggers a themed Special Event.
  * - Never triggers on Castle nodes or dedicated Dragon Lairs (which already have Dragon Bosses).
  * - Guarantees players see clear, themed special encounters across regions without overwhelming every tile.
@@ -364,7 +387,11 @@ export function pickSpecialEventForNode(params: {
     townTheme === 'ice' ||
     townTheme === 'lightning'
   ) {
-    if (hash < 36) {
+    // Dragon Intrusions are rare (10% roll, never on Realm 1) so every Dragon sighting feels special!
+    if (
+      realmLevel >= DRAGON_ENCOUNTER_RARITY.minRealmLevel &&
+      hash < DRAGON_ENCOUNTER_RARITY.intrusionHashThreshold
+    ) {
       const elements: DragonElement[] = ['fire', 'ice', 'lightning'];
       const dragonElement: DragonElement =
         townTheme === 'fire' || townTheme === 'ice' || townTheme === 'lightning'
@@ -372,7 +399,7 @@ export function pickSpecialEventForNode(params: {
           : elements[(seed + tier + realmLevel) % elements.length];
       return { event: 'dragon_intrusion', dragonElement };
     }
-    if (hash < 60) {
+    if (hash < 40) {
       return { event: 'rival_necromancer' };
     }
     return {};

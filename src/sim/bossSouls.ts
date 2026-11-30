@@ -33,8 +33,27 @@ export interface BossSoulSpec {
   magnetRadius: number;
   /** True for Rival Necromancer souls: streams straight into the player with extra arcane/necrotic magic! */
   autoAbsorbStream: boolean;
+  /** True ONLY for Elemental Kings and The Omniking — claiming a King Soul is the sole way to earn Talent Points! */
+  isKingSoul: boolean;
   /** Boss souls NEVER despawn — the round waits until the player claims the soul. */
   neverDespawns: true;
+}
+
+export function isKingBossKind(kind: UnitKind): boolean {
+  return (
+    kind === 'king' ||
+    kind === 'king_fire' ||
+    kind === 'king_ice' ||
+    kind === 'king_lightning' ||
+    kind === 'omniking'
+  );
+}
+
+/**
+ * Talent Points are strictly rewarded ONLY upon claiming a King's Soul (Elemental King or Omniking).
+ */
+export function shouldRewardTalentPointOnSoulPickup(spec: Pick<BossSoulSpec, 'isKingSoul'>): boolean {
+  return Boolean(spec.isKingSoul);
 }
 
 export interface BossSoulPickupStep {
@@ -69,6 +88,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.35,
       magnetRadius: 4.5,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -86,6 +106,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.5,
       magnetRadius: 6.4,
       autoAbsorbStream: true,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -103,6 +124,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.25,
       magnetRadius: 4.1,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -120,6 +142,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.25,
       magnetRadius: 4.1,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -137,6 +160,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.25,
       magnetRadius: 4.1,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -154,6 +178,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.2,
       magnetRadius: 4.3,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -171,6 +196,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.15,
       magnetRadius: 3.9,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -189,6 +215,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.15,
       magnetRadius: 3.9,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -205,6 +232,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.15,
       magnetRadius: 3.9,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -221,6 +249,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.15,
       magnetRadius: 3.9,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -237,6 +266,7 @@ export function resolveBossSoulSpec(
       pickupRadius: 2.15,
       magnetRadius: 4.0,
       autoAbsorbStream: false,
+      isKingSoul: isKingBossKind(bossKind),
       neverDespawns: true,
     };
   }
@@ -253,7 +283,8 @@ export function resolveBossSoulSpec(
     pickupRadius: 2.15,
     magnetRadius: 3.9,
     autoAbsorbStream: false,
-    neverDespawns: true,
+    isKingSoul: isKingBossKind(bossKind),
+      neverDespawns: true,
   };
 }
 

@@ -4,6 +4,7 @@ import {
   ARCHMAGE_BOSS_NAMES,
   pickSpecialEventForNode,
   RIVAL_NECRO_BOSS_NAMES,
+  shouldRealmHaveDragonLair,
   SPECIAL_EVENT_META,
   SQUIRREL_KING_BOSS_NAMES,
 } from '../sim/specialEvents';
@@ -448,14 +449,17 @@ export function generateKingdomMap(
   const firstTheme: TownTheme =
     realmLevel <= 2 ? 'neutral' : realmLevel % 2 === 1 ? 'forest' : 'mountain';
   const easyCenterTheme: TownTheme = realmLevel % 2 === 1 ? 'mountain' : 'forest';
+  const hasRareDragonLair = shouldRealmHaveDragonLair(realmLevel, totalTiers);
 
   const tierSpecs: TierNodeSpec[][] =
     totalTiers === 3
       ? [
-          // Easy (3-Tier): Entry -> Magical / Dragon / Mountain-or-Forest choice -> Castle
+          // Easy (3-Tier): Entry -> Magical / Rare Dragon Lair / Mountain-or-Forest choice -> Castle
           [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
           [
-            { lane: 0, type: 'dragon_lair', townTheme: primaryEl, dragonElement: primaryEl },
+            hasRareDragonLair
+              ? { lane: 0, type: 'dragon_lair', townTheme: primaryEl, dragonElement: primaryEl }
+              : { lane: 0, type: 'foundry', townTheme: primaryEl },
             { lane: 1, type: 'foundry', townTheme: easyCenterTheme },
             { lane: 2, type: 'shrine', townTheme: 'temple' },
           ],
@@ -463,7 +467,7 @@ export function generateKingdomMap(
         ]
       : totalTiers === 7
         ? [
-            // Hard (7-Tier): Deep gauntlet with Mountain strongholds, Treasuries, Dragon Lairs, and Foundries!
+            // Hard (7-Tier): Deep gauntlet with Mountain strongholds, Treasuries, Foundries & at most 1 rare Dragon Lair!
             [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
             [
               { lane: 0, type: 'graveyard', townTheme: 'forest' },
@@ -476,22 +480,24 @@ export function generateKingdomMap(
               { lane: 2, type: 'graveyard', townTheme: secondaryEl },
             ],
             [
-              { lane: 0, type: 'dragon_lair', townTheme: primaryEl, dragonElement: primaryEl },
-              { lane: 2, type: 'foundry', townTheme: tertiaryEl },
+              { lane: 0, type: 'foundry', townTheme: primaryEl },
+              { lane: 2, type: 'graveyard', townTheme: tertiaryEl },
             ],
             [
               { lane: 0, type: 'shrine', townTheme: 'temple' },
               { lane: 1, type: 'treasury', townTheme: primaryEl },
-              { lane: 2, type: 'dragon_lair', townTheme: secondaryEl, dragonElement: secondaryEl },
+              hasRareDragonLair
+                ? { lane: 2, type: 'dragon_lair', townTheme: secondaryEl, dragonElement: secondaryEl }
+                : { lane: 2, type: 'foundry', townTheme: secondaryEl },
             ],
             [
-              { lane: 0, type: 'dragon_lair', townTheme: tertiaryEl, dragonElement: tertiaryEl },
+              { lane: 0, type: 'treasury', townTheme: tertiaryEl },
               { lane: 2, type: 'foundry', townTheme: 'mountain' },
             ],
             [{ lane: 1, type: 'castle', townTheme: kingElement }],
           ]
         : [
-            // Normal (5-Tier): 4 towns + King's Castle
+            // Normal (5-Tier): 4 towns + King's Castle (at most 1 rare Dragon Lair on selected realms!)
             [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
             [
               { lane: 0, type: 'graveyard', townTheme: 'forest' },
@@ -499,12 +505,14 @@ export function generateKingdomMap(
               { lane: 2, type: 'shrine', townTheme: 'temple' },
             ],
             [
-              { lane: 0, type: 'dragon_lair', townTheme: primaryEl, dragonElement: primaryEl },
-              { lane: 1, type: 'foundry', townTheme: secondaryEl },
+              { lane: 0, type: 'foundry', townTheme: primaryEl },
+              { lane: 1, type: 'graveyard', townTheme: secondaryEl },
               { lane: 2, type: 'treasury', townTheme: 'temple' },
             ],
             [
-              { lane: 0, type: 'dragon_lair', townTheme: tertiaryEl, dragonElement: tertiaryEl },
+              hasRareDragonLair
+                ? { lane: 0, type: 'dragon_lair', townTheme: tertiaryEl, dragonElement: tertiaryEl }
+                : { lane: 0, type: 'treasury', townTheme: tertiaryEl },
               { lane: 2, type: 'foundry', townTheme: primaryEl },
             ],
             [{ lane: 1, type: 'castle', townTheme: kingElement }],
@@ -625,14 +633,9 @@ export function generateKingdomMap(
         chosen.specialEvent = 'forest_squirrels';
         chosen.bossName = pick(SQUIRREL_KING_BOSS_NAMES, seed + chosen.tier + chosen.lane);
       } else {
-        const elements: DragonElement[] = ['fire', 'ice', 'lightning'];
-        chosen.specialEvent = 'dragon_intrusion';
-        chosen.specialEventDragonElement =
-          chosen.townTheme === 'fire' ||
-          chosen.townTheme === 'ice' ||
-          chosen.townTheme === 'lightning'
-            ? chosen.townTheme
-            : elements[(seed + chosen.tier + realmLevel) % elements.length];
+        // Keep Dragon Intrusions rare: fall back to Rival Necromancer instead of forcing a Dragon Event!
+        chosen.specialEvent = 'rival_necromancer';
+        chosen.bossName = pick(RIVAL_NECRO_BOSS_NAMES, seed + chosen.tier + chosen.lane);
       }
     }
   }

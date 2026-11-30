@@ -8,6 +8,7 @@ import {
   buildShopItems,
   createInitialCampaignState,
   enterRegion,
+  generateKingdomMap,
   getAvailableNodeIds,
   getAvailableRegionIds,
   recordShopPurchase,
@@ -48,7 +49,9 @@ import {
 import {
   canEndTownRound,
   canUnsealBossSoul,
+  isKingBossKind,
   resolveBossSoulSpec,
+  shouldRewardTalentPointOnSoulPickup,
   stepBossSoulPickup,
 } from '../src/sim/bossSouls';
 import {
@@ -82,8 +85,11 @@ import {
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
 import {
+  DRAGON_ENCOUNTER_RARITY,
   getSpecialEventCutscene,
+  pickSpecialEventForNode,
   ROYAL_RETINUE_TUNING,
+  shouldRealmHaveDragonLair,
   stepRoyalRetinueTrigger,
 } from '../src/sim/specialEvents';
 import {
@@ -110,7 +116,7 @@ import {
   type UnitKind,
 } from '../src/types';
 import { buildRewardItemArtSvg, resolveRewardArtDescriptor } from '../src/ui/rewardArt';
-import { APP_VERSION, APP_VERSION_LABEL } from '../src/version';
+import { APP_VERSION, APP_VERSION_LABEL, computeNextVersion } from '../src/version';
 
 function resolveNodeBossKind(node: CampaignNode, state: CampaignState): UnitKind {
   if (node.type === 'castle') {
@@ -709,10 +715,70 @@ describe('Cross-Module Seam Contracts', () => {
     // Royal Gold accrual is slow, monotonic across difficulties, and well below old aggressive rates
     assert.ok(
       ROYAL_GOLD_ACCRUAL.easy.perSec < ROYAL_GOLD_ACCRUAL.standard.perSec &&
-        ROYAL_GOLD_ACCRUAL.standard.perSec < ROYAL_GOLD_ACCRUAL.hard.perSec
+      ROYAL_GOLD_ACCRUAL.standard.perSec < ROYAL_GOLD_ACCRUAL.hard.perSec
     );
     assert.ok(ROYAL_GOLD_ACCRUAL.standard.perSec <= 0.1, 'Normal battle Royal Gold accrual must stay slow (<= 0.1%/s)');
     assert.ok(ROYAL_GOLD_ACCRUAL.hard.perSec <= 0.15, 'Hard battle Royal Gold accrual must stay slow (<= 0.15%/s)');
     assert.ok(ROYAL_GOLD_ACCRUAL.standard.perTravel <= 3, 'Normal travel Royal Gold jump must stay gentle (<= 3%)');
+
+    // Seam 9a: Talent Points are rewarded ONLY on King Soul pickup (Elemental Kings + Omniking)
+    const kingKinds: UnitKind[] = ['king', 'king_fire', 'king_ice', 'king_lightning', 'omniking'];
+    const nonKingBossKinds: UnitKind[] = [
+      'champion',
+      'arcane_archmage',
+      'squirrel_king',
+      'rival_necromancer',
+      'dragon_fire',
+      'dragon_ice',
+      'dragon_lightning',
+    ];
+    for (const k of kingKinds) {
+      assert.equal(isKingBossKind(k), true);
+      assert.equal(
+        shouldRewardTalentPointOnSoulPickup(resolveBossSoulSpec(k)),
+        true,
+        `${k} soul pickup must reward a Talent Point`
+      );
+    }
+    for (const nk of nonKingBossKinds) {
+      assert.equal(isKingBossKind(nk), false);
+      assert.equal(
+        shouldRewardTalentPointOnSoulPickup(resolveBossSoulSpec(nk)),
+        false,
+        `${nk} soul pickup must NOT reward a Talent Point`
+      );
+    }
+
+    // Seam 9b: Dragon encounters are rare (never on Realm 1, <= 4 lairs across 10 Realms, low intrusion roll)
+    for (const tiers of [3, 5, 7] as const) {
+      assert.equal(shouldRealmHaveDragonLair(1, tiers), false, 'Realm 1 must never spawn a Dragon Lair');
+      let totalLairs = 0;
+      for (let realm = 1; realm <= 10; realm++) {
+        const map = generateKingdomMap('fire', 'King Test', realm, tiers);
+        const lairs = map.filter((n) => n.type === 'dragon_lair').length;
+        assert.ok(lairs <= 1, `Realm ${realm} (${tiers}-tier) must have at most 1 Dragon Lair`);
+        totalLairs += lairs;
+      }
+      assert.ok(totalLairs >= 2 && totalLairs <= 4, `${tiers}-tier 10-realm run should have 2–4 rare Dragon Lairs, got ${totalLairs}`);
+    }
+    assert.ok(DRAGON_ENCOUNTER_RARITY.intrusionHashThreshold <= 12);
+    // Realm 1 mountain/elemental nodes must never roll dragon_intrusion
+    for (let seed = 0; seed < 50; seed++) {
+      const r1Pick = pickSpecialEventForNode({
+        tier: 1,
+        lastTierIdx: 4,
+        lane: 1,
+        nodeType: 'foundry',
+        townTheme: 'mountain',
+        realmLevel: 1,
+        seed,
+      });
+      assert.notEqual(r1Pick.event, 'dragon_intrusion');
+    }
+
+    // Seam 9c: SemVer auto-increment computation works for patch / minor / major
+    assert.equal(computeNextVersion('0.1.0', 'patch'), '0.1.1');
+    assert.equal(computeNextVersion('0.1.4', 'minor'), '0.2.0');
+    assert.equal(computeNextVersion('0.2.3', 'major'), '1.0.0');
   });
 });

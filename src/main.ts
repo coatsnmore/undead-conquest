@@ -133,6 +133,20 @@ document.addEventListener('visibilitychange', () => {
 
 const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
   onBanner: (text) => hud.showBanner(text),
+  onKingSoulPickup: (bossKind, soulLabel) => {
+    // Talent Points are strictly rewarded ONLY upon claiming a King's Soul!
+    const slot = getActiveSlot(store);
+    const awarded = awardTalentPoints(slot, 1);
+    saveStore(store);
+    if (awarded > 0) {
+      telemetry.log('talent_point_earned', {
+        source: 'king_soul_pickup',
+        bossKind,
+        soulLabel,
+        totalUnspent: slot.talentPoints,
+      });
+    }
+  },
   onNodeVictory: (node) => handleNodeVictory(node),
   onDefeat: (reason, deathReplay) => {
     inputManager.resetAll();
@@ -454,7 +468,7 @@ function handleNodeVictory(node: CampaignNode | null): void {
   campaignState.lastClearedTier = node.tier;
   campaignState.conqueredCount++;
 
-  // Award Stolen Gold plunder + 1 Persistent Talent Point per Town/Castle Boss slain!
+  // Award Stolen Gold plunder (Talent Points are rewarded strictly upon King Soul pickup!)
   const townGold =
     node.type === 'castle'
       ? 75
@@ -464,8 +478,6 @@ function handleNodeVictory(node: CampaignNode | null): void {
           ? 40
           : 25;
   campaignState.stolenGold += townGold;
-  const slot = getActiveSlot(store);
-  awardTalentPoints(slot, 1);
   saveCampaignSnapshot(store, campaignState);
   sound.setMusicTheme('default');
 
@@ -497,7 +509,7 @@ function handleNodeVictory(node: CampaignNode | null): void {
         runTimeSeconds: Math.round(campaignState.runTimeSeconds),
       });
       void telemetry.flush();
-      overlays.showVictory(campaignState, score, bonusTalentPoints);
+      overlays.showVictory(campaignState, score, 1);
       return;
     }
 

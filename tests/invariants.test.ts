@@ -530,12 +530,12 @@ describe('Difficulty Modes (3/5/7 Tiers), Balance Function & Persistent Talent P
     assert.equal(run.golems.length, 1, 'Conjuration Rank 3 Ultimate should grant a starting Clay Golem');
     assert.equal(run.maxLieutenantsBonus, 3);
 
-    // Record Omniking victory -> awards score + 1 bonus talent point
+    // Record Omniking victory -> awards high score (Talent Points are strictly awarded on King Soul pickup, not duplicated here)
     run.realmLevel = 10;
     run.kingsSlain = 10;
     const { score, bonusTalentPoints } = recordRunCompletion(store, run, 'victory');
     assert.ok(score > 5000);
-    assert.equal(bonusTalentPoints, 1);
+    assert.equal(bonusTalentPoints, 0);
     assert.equal(slot.highScores.length, 1);
 
     // Apply talents idempotency check + Reset slot check

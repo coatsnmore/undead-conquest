@@ -1,6 +1,6 @@
 {
   "name": "necro-survival",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE.md",
   "author": "Nick Coats <coats.18@gmail.com>",
@@ -15,6 +15,9 @@
     "verify:full": "npm run verify && npm run smoke && npm run balance:report",
     "balance:report": "node scripts/balance-report.mjs",
     "telemetry:summary": "node scripts/telemetry-summary.mjs",
+    "version:patch": "node scripts/bump-version.mjs patch",
+    "version:minor": "node scripts/bump-version.mjs minor",
+    "version:major": "node scripts/bump-version.mjs major",
     "preview": "vite preview"
   },
   "dependencies": {

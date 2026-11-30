@@ -22,6 +22,7 @@ This repository is **Undead Conquest** (`necro-survival`), a 2.5D isometric dark
 * `npm run telemetry:summary` — Print a compact agent-readable digest of `.telemetry/events.jsonl` (battle durations, min HP %, OOM time, rewards, `F8` bookmarks).
 * `npm run balance:report` — Print live Spell Tier parity, Horde Hierarchy, 10-Realm scaling, and Easy/Normal/Hard Run-Time Scorecard tables.
 * `npm run smoke` — Fast production bundle & HTTP preview check (`scripts/smoke-test.mjs`, no browser overhead).
+* `npm run version:patch` / `npm run version:minor` / `npm run version:major -- --confirm-major` — Atomically increment SemVer across both `package.json` and `src/version.ts` (`scripts/bump-version.mjs`). `major` refuses to run without explicit `--confirm-major` developer consent.
 
 ---
 
@@ -60,12 +61,17 @@ Refer to **[DECISIONS.md](./DECISIONS.md)** for full rationale; key non-negotiab
 6. **WebGL Resource Cleanup:** Auxiliary renderers (like `KingPortraitRenderer`) must cancel `requestAnimationFrame` and call `.dispose()` on close.
 7. **Fast Build Budget (<30s):** Keep `npm run verify` fast (<30s, no browser automation). Run `npm run verify:full` only on user instruction, and ask the user occasionally after major milestones if they want a full verification pass.
 8. **Defer Open Loops (`## Blocked`):** Never guess, stall, or push through blocked/ambiguous items, sensitive tool approvals, or risky security/complexity changes—defer them to `## Blocked` in [ideas.md](./ideas.md) for developer review and flag them in your reply.
+9. **Semantic Auto-Versioning & MAJOR Consent (`scripts/bump-version.mjs`):** Automatically increment the game version (`package.json` + `src/version.ts`) with every completed backlog idea or significant change:
+   * **`PATCH` (`npm run version:patch`):** Minimum bump for every resolved idea, bug fix, balance tweak, or polish change.
+   * **`MINOR` (`npm run version:minor`):** New gameplay features, systems, content additions, or agent-factory tooling.
+   * **`MAJOR` (`npm run version:major -- --confirm-major`):** Game engine or core mechanic overhauls. **MAJOR upgrades MUST obtain explicit developer consent first** — never run `--confirm-major` unprompted; ask the developer or defer to `## Blocked` in [ideas.md](./ideas.md).
 
 ---
 
 ## Definition of Done
 Before finishing any feature, fix, or balance change:
-1. Run `npm run verify` (`tsc --noEmit && npm test && vite build`, `<30s`) and confirm zero errors and all tests passing. (Do **not** auto-run `npm run verify:full` unless asked; after big milestones, ask the user if they're ready for full verification.)
-2. Update affected sections of **[DECISIONS.md](./DECISIONS.md)** in place (capture *why*, current truth only).
-3. Move completed items from `## Ideas` to the top of `## Done` in **[ideas.md](./ideas.md)** (and record any deferred open loops under `## Blocked`).
-4. For multi-item backlog runs, create clean atomic Git checkpoints per verified item when Git writes are permitted (see `.agents/skills/executable-backlog/SKILL.md`).
+1. Auto-increment the version (`npm run version:patch` for every resolved idea/fix/tweak, `npm run version:minor` for new features; obtain developer consent before any `MAJOR` overhaul via `npm run version:major -- --confirm-major`).
+2. Run `npm run verify` (`tsc --noEmit && npm test && vite build`, `<30s`) and confirm zero errors and all tests passing. (Do **not** auto-run `npm run verify:full` unless asked; after big milestones, ask the user if they're ready for full verification.)
+3. Update affected sections of **[DECISIONS.md](./DECISIONS.md)** in place (capture *why*, current truth only).
+4. Move completed items from `## Ideas` to the top of `## Done` in **[ideas.md](./ideas.md)** (and record any deferred open loops under `## Blocked`).
+5. For multi-item backlog runs, create clean atomic Git checkpoints per verified item when Git writes are permitted (see `.agents/skills/executable-backlog/SKILL.md`).

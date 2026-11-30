@@ -26,6 +26,9 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- add auto increment of versioning of game with every large change; every new idea gets at least a PATCH increment, new features get MINOR, and game engine or core mechanic overhauls get MAJOR. MAJOR upgrades should get developer consent. add auto increment to the AGENT factory instructions
+- dragon encounters should be more rare
+- ensure talent points are only rewarded after king soul pickup
 - make the royal gold accrual much slower
 - a version number on the main menu, settings menu, and game over menu. start with 0.1.0
 - make it so that when the royal gold gets to 100% it spawns a powerful royal retinue of 1 knight boss with 2 escorts. this should be a special event with a special cutscene related to the royal gold. when the royal gold gets to 100 percent, it should warn the player of the incoming attack and happen after 10 seconds. make the encounter winnable but difficult. reward the player with 500G. royal gold at 100% should not be a game ender and should definitely be winnable. it should fee like a small setback
