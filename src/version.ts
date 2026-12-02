@@ -2,7 +2,7 @@
  * Canonical application version displayed on the Main Menu, Settings Menu, Pause Menu, and Game Over Menu.
  * Kept strictly in sync with `package.json` ("version") via `scripts/bump-version.mjs` and guarded by `tests/seams.test.ts`.
  */
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.4.1';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export type SemverBumpLevel = 'patch' | 'minor' | 'major';
