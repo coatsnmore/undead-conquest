@@ -61,9 +61,11 @@ import {
   ALLY_DRAGON_FLY_DASH,
   applyDamageToBoneShield,
   BOSS_ATTACK_TUNING,
+  capBossHitDamageToPlayer,
   computeBoneShieldMaxHp,
   computeBossKillGoldReward,
   computeBossProgressionScaling,
+  computeChainLightningManaRefund,
   computeClearBossSpawnPos,
   computeDragonArrivalPhase,
   computeDragonBreathConeOrigin,
@@ -80,6 +82,7 @@ import {
   getRoyalGoldAlert,
   ICE_STORM_ULT_TUNING,
   isAllyDragonKind,
+  isBossDamageSource,
   isDragonBossKind,
   isTargetInDragonBreathCone,
   isValidCombatTarget,
@@ -96,6 +99,7 @@ import {
   canRaiseCorpseWithSouls,
   computeHordeReplenishSpiritCost,
   computeMaxSouls,
+  computeSoulOverflowShieldGain,
   computeStartingSouls,
   evaluateMinionSoulFade,
   getEnemySoulDropValue,
@@ -4221,11 +4225,11 @@ export class GameEngine {
         }
       }
 
-      // Mana Siphon: Chain Lightning refunds +3 Mana per enemy struck (up to +12) for rapid casting tempo!
-      const manaRefund = Math.min(12, hitsDone * 3);
+      // Modest Mana Siphon (+1 MP per enemy struck, max +6 MP) so continuous casting drains Mana!
+      const manaRefund = computeChainLightningManaRefund(hitsDone);
       if (manaRefund > 0) {
         this.mana = Math.min(this.maxMana, this.mana + manaRefund);
-        if (manaRefund >= 6) {
+        if (manaRefund >= 4) {
           this.spawnFloatText(player.x, 2.1, player.z, `+${manaRefund} MP`, '#80d8ff');
         }
       }
@@ -7161,6 +7165,19 @@ export class GameEngine {
     const hpBefore = target.hp;
     let blockedAmt = 0;
 
+    // Hard safety cap: NO single boss hit may deal more damage than the player's full health!
+    const sourceUnit = source?.unitId !== undefined ? this.unitMap.get(source.unitId) : undefined;
+    const fromBoss =
+      isPlayer &&
+      isBossDamageSource({
+        label: source?.label,
+        kind: source?.kind ?? sourceUnit?.kind,
+        isBoss: Boolean(sourceUnit?.isBoss || sourceUnit?.isRoyalRetinueBoss),
+      });
+    if (fromBoss) {
+      rawDamage = capBossHitDamageToPlayer(rawDamage, target.maxHp, true);
+    }
+
     // Bone shield absorbs damage for Necromancer until broken
     if (isPlayer && this.shieldHp > 0) {
       const res = applyDamageToBoneShield(this.shieldHp, rawDamage);
@@ -7198,7 +7215,10 @@ export class GameEngine {
       rawDamage *= 1.2;
     }
 
-    const dmg = Math.max(1, Math.round(rawDamage - target.armor * 0.55));
+    let dmg = Math.max(1, Math.round(rawDamage - target.armor * 0.55));
+    if (fromBoss) {
+      dmg = capBossHitDamageToPlayer(dmg, target.maxHp, true);
+    }
     target.hp -= dmg;
     target.hitFlash = 0.14;
 
@@ -7480,7 +7500,39 @@ export class GameEngine {
       ds.root.position.set(ds.x, 0, ds.z);
 
       if (step.collected && player && !player.dead) {
-        this.souls = Math.min(this.maxSouls, this.souls + ds.value);
+        const effectiveMaxShield = Math.max(
+          this.shieldMaxHp,
+          computeBoneShieldMaxHp(
+            this.campaignState.maxHpBonus,
+            this.campaignState.shieldHpBonus,
+            this.campaignState.talents?.talent_shield ?? 0
+          )
+        );
+        const soulRes = computeSoulOverflowShieldGain(
+          this.souls,
+          this.maxSouls,
+          ds.value,
+          this.shieldHp,
+          effectiveMaxShield
+        );
+        this.souls = soulRes.soulsAfter;
+
+        // If the Soul Meter is full, overflow Souls regenerate the Necromancer's Bone Shield!
+        if (soulRes.shieldGained > 0) {
+          this.shieldMaxHp = effectiveMaxShield;
+          this.shieldHp = soulRes.shieldHpAfter;
+          this.shieldActiveTimer = 1;
+          this.arena.shieldGroup.visible = true;
+          this.spawnBurstParticles(player.x, 1.15, player.z, 0x7be8c4, 8, 4.2);
+          this.spawnFloatText(
+            player.x,
+            2.35,
+            player.z,
+            `+${Math.round(soulRes.shieldGained)} 🦴 SHIELD`,
+            '#7be8c4'
+          );
+        }
+
         // Picking up Souls triggers Soul Siphon HP heal + Mana restore!
         const healAmt = this.campaignState.soulSiphonHeal * ds.value;
         if (player.hp < player.maxHp) {
@@ -7491,7 +7543,7 @@ export class GameEngine {
         }
         this.mana = Math.min(this.maxMana, this.mana + ds.value * SOUL_ECONOMY.soulManaRestorePerPoint);
         this.spawnBurstParticles(player.x, 1.0, player.z, ds.value >= 2 ? 0xdf78ff : 0x56f0c8, 6, 3.6);
-        if (ds.value >= 2) {
+        if (ds.value >= 2 && soulRes.shieldGained <= 0) {
           this.spawnFloatText(player.x, 2.1, player.z, `+${ds.value} SOULS`, '#6df2cf');
         }
         this.arena.scene.remove(ds.root);

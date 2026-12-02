@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
 import type { Faction, Unit, UnitKind } from '../types';
 import { sound } from './audio';
+import { pickOverheadCloudStrikeTargets } from './hordeRules';
 import type { VfxSystem } from './vfx';
 
 /**
@@ -41,6 +42,12 @@ export const HAZARD_TUNING = {
     delay: 2.25,
     baseDamage: 38,
     knockbackDist: 3.8,
+    cloudBoltInitialDelay: 4.5,
+    cloudBoltCooldownMin: 5.5,
+    cloudBoltCooldownRange: 3.0,
+    cloudBoltRadius: 3.3,
+    cloudBoltDelay: 1.85,
+    cloudBoltDamage: 30,
   },
 } as const;
 
@@ -57,6 +64,9 @@ interface TelegraphAoE {
   fillMesh: THREE.Mesh;
   hazardKind?: 'fireball' | 'lightning';
   meteorMesh?: THREE.Mesh;
+  forecastBeamMesh?: THREE.Mesh;
+  cloudHeight?: number;
+  cloudIndex?: number;
   sourceLabel?: string;
 }
 
@@ -127,6 +137,7 @@ export class HazardSystem {
 
   private activeTheme: ArenaTheme = 'default';
   private hazardTimer: number = HAZARD_TUNING.initialDelaySec;
+  private cloudBoltTimer: number = HAZARD_TUNING.lightning.cloudBoltInitialDelay;
   private bearSpawnsDone = 0;
 
   constructor(
@@ -139,6 +150,7 @@ export class HazardSystem {
     this.clear();
     this.activeTheme = theme;
     this.hazardTimer = HAZARD_TUNING.initialDelaySec;
+    this.cloudBoltTimer = HAZARD_TUNING.lightning.cloudBoltInitialDelay;
     this.bearSpawnsDone = 0;
   }
 
@@ -165,7 +177,8 @@ export class HazardSystem {
     faction: Faction,
     color: number,
     hazardKind?: 'fireball' | 'lightning',
-    sourceLabel?: string
+    sourceLabel?: string,
+    cloudMeta?: { cloudHeight: number; cloudIndex: number }
   ): void {
     const group = new THREE.Group();
     group.position.set(x, 0.05, z);
@@ -198,6 +211,7 @@ export class HazardSystem {
     group.add(fillMesh);
 
     let meteorMesh: THREE.Mesh | undefined;
+    let forecastBeamMesh: THREE.Mesh | undefined;
     if (hazardKind === 'fireball') {
       const mSize = radius >= 3.5 ? 1.65 : 0.95;
       meteorMesh = new THREE.Mesh(
@@ -206,6 +220,22 @@ export class HazardSystem {
       );
       meteorMesh.position.set(0, 16, 0);
       group.add(meteorMesh);
+    } else if (hazardKind === 'lightning' && cloudMeta) {
+      // Glowing vertical charge tether connecting the overhead storm cloud directly to the forecasted ground zone!
+      const h = Math.max(6, cloudMeta.cloudHeight);
+      forecastBeamMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.34, h, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.18,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      forecastBeamMesh.position.set(0, h * 0.5, 0);
+      group.add(forecastBeamMesh);
+      this.arena.pulseStormCloud(cloudMeta.cloudIndex, 52);
     }
 
     this.arena.scene.add(group);
@@ -222,6 +252,9 @@ export class HazardSystem {
       fillMesh,
       hazardKind,
       meteorMesh,
+      forecastBeamMesh,
+      cloudHeight: cloudMeta?.cloudHeight,
+      cloudIndex: cloudMeta?.cloudIndex,
       sourceLabel,
     });
   }
@@ -269,6 +302,37 @@ export class HazardSystem {
         this.host.onBanner('WILD DIRE BEAR CHARGES INTO THE CLEARING!');
       }
       return;
+    }
+
+    // Lightning towns: overhead storm clouds periodically forecast and drop lightning bolts directly underneath them!
+    if (theme === 'lightning') {
+      this.cloudBoltTimer -= dt;
+      if (this.cloudBoltTimer <= 0) {
+        this.cloudBoltTimer =
+          HAZARD_TUNING.lightning.cloudBoltCooldownMin +
+          Math.random() * HAZARD_TUNING.lightning.cloudBoltCooldownRange;
+        const overheadClouds = this.arena.getOverheadStormCloudPositions();
+        const strikes = pickOverheadCloudStrikeTargets(
+          overheadClouds,
+          this.arena.arenaRadius,
+          1 + (Math.random() < 0.55 ? 1 : 0)
+        );
+        for (let k = 0; k < strikes.length; k++) {
+          const c = strikes[k];
+          this.spawnTelegraphAoE(
+            c.x,
+            c.z,
+            HAZARD_TUNING.lightning.cloudBoltRadius,
+            HAZARD_TUNING.lightning.cloudBoltDelay + k * 0.25,
+            Math.round(HAZARD_TUNING.lightning.cloudBoltDamage * hazardScale),
+            'wild',
+            0x8af0ff,
+            'lightning',
+            'Storm Cloud Lightning',
+            { cloudHeight: c.y, cloudIndex: c.index }
+          );
+        }
+      }
     }
 
     this.hazardTimer -= dt;
@@ -324,24 +388,34 @@ export class HazardSystem {
       }
       this.host.onBanner('⛩ SURGING ARCANE VORTICES ERUPT FROM THE TEMPLE!');
     } else if (effectiveTheme === 'lightning') {
-      // Rare, massive storm strikes with clear telegraph and heavy knockback + shock stun
+      // Rare, massive storm strikes cast from overhead storm clouds with clear telegraph, knockback & shock stun
       this.hazardTimer = HAZARD_TUNING.lightning.cooldownMin + Math.random() * HAZARD_TUNING.lightning.cooldownRange;
       const count = 2 + (Math.random() < 0.35 ? 1 : 0);
+      const overheadClouds = pickOverheadCloudStrikeTargets(
+        this.arena.getOverheadStormCloudPositions(),
+        this.arena.arenaRadius,
+        count
+      );
       for (let k = 0; k < count; k++) {
+        const cloud = overheadClouds[k];
         const a = Math.random() * Math.PI * 2;
         const r = 3 + Math.random() * 18;
+        const sx = cloud ? cloud.x : Math.cos(a) * r;
+        const sz = cloud ? cloud.z : Math.sin(a) * r;
         this.spawnTelegraphAoE(
-          Math.cos(a) * r,
-          Math.sin(a) * r,
+          sx,
+          sz,
           HAZARD_TUNING.lightning.radius,
           HAZARD_TUNING.lightning.delay + k * 0.3,
           Math.round(HAZARD_TUNING.lightning.baseDamage * hazardScale),
           'wild',
           0x8af0ff,
-          'lightning'
+          'lightning',
+          'Storm Cloud Lightning',
+          cloud ? { cloudHeight: cloud.y, cloudIndex: cloud.index } : undefined
         );
       }
-      this.host.onBanner('⚡ CATACLYSMIC LIGHTNING CHARGES OVERHEAD!');
+      this.host.onBanner('⚡ STORM CLOUDS CHARGE OVERHEAD — WATCH THE GROUND!');
     }
   }
 
@@ -364,12 +438,21 @@ export class HazardSystem {
         t.meteorMesh.rotation.x += dt * 7;
         t.meteorMesh.rotation.z += dt * 5;
       }
+      if (t.forecastBeamMesh) {
+        const mat = t.forecastBeamMesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.14 + ratio * 0.56;
+        const pulse = 0.75 + Math.sin(t.age * 24) * 0.22;
+        t.forecastBeamMesh.scale.set(pulse, 1, pulse);
+      }
 
       if (t.age >= t.delay) {
         const isLargeKingAoe = t.radius >= 7.0;
         this.vfx.spawnRingVfx(t.x, t.z, t.radius, t.color, isLargeKingAoe ? 0.7 : 0.35);
         if (t.hazardKind === 'lightning') {
-          this.vfx.spawnSkyLightningBolt(t.x, t.z, t.color);
+          if (t.cloudIndex !== undefined) {
+            this.arena.pulseStormCloud(t.cloudIndex, 92);
+          }
+          this.vfx.spawnSkyLightningBolt(t.x, t.z, t.color, t.cloudHeight ?? 15);
           this.vfx.spawnRingVfx(t.x, t.z, t.radius * 1.25, 0xffffff, 0.45);
           this.arena.addShake(0.4);
           sound.playLightning();

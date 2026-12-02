@@ -23,6 +23,7 @@ export const SOUL_ECONOMY = {
   soulMagnetSpeed: 10.5,
   soulLifetimeSec: 22.0,
   soulManaRestorePerPoint: 2.5,
+  soulOverflowShieldPerPoint: 10,
 } as const;
 
 export const MINION_DEATH_ANIM_DURATION_SEC = 1.2;
@@ -125,6 +126,44 @@ export function canRaiseCorpseWithSouls(
 ): boolean {
   const cost = computeHordeReplenishSpiritCost(spiritRootsRank);
   return skeletonCount < skeletonCap && currentSouls >= cost;
+}
+
+/**
+ * Applies a collected dropped Soul to the Soul Meter; any overflow Souls when the Soul Meter
+ * is full regenerate the player's Bone Shield HP up to `maxShieldHp`!
+ */
+export function computeSoulOverflowShieldGain(
+  currentSouls: number,
+  maxSouls: number,
+  pickedSoulValue: number,
+  currentShieldHp: number,
+  maxShieldHp: number
+): {
+  soulsAfter: number;
+  overflowSouls: number;
+  shieldHpAfter: number;
+  shieldGained: number;
+} {
+  const safeVal = Math.max(0, pickedSoulValue);
+  const rawTotal = currentSouls + safeVal;
+  const soulsAfter = Math.min(maxSouls, rawTotal);
+  const overflowSouls = Math.max(0, rawTotal - maxSouls);
+  if (overflowSouls <= 0 || maxShieldHp <= 0 || currentShieldHp >= maxShieldHp) {
+    return {
+      soulsAfter,
+      overflowSouls,
+      shieldHpAfter: currentShieldHp,
+      shieldGained: 0,
+    };
+  }
+  const potential = overflowSouls * SOUL_ECONOMY.soulOverflowShieldPerPoint;
+  const shieldHpAfter = Math.min(maxShieldHp, currentShieldHp + potential);
+  return {
+    soulsAfter,
+    overflowSouls,
+    shieldHpAfter,
+    shieldGained: +(shieldHpAfter - currentShieldHp).toFixed(3),
+  };
 }
 
 /**

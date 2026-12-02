@@ -26,6 +26,10 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- no boss hit should do more than the player's full health
+- souls should regenerate bone shield if the soul meter is full
+- in the lightning towns, the clouds should cast lightning bolts periodically onto the ground underneatht them as environmental hazards. these should be forecasted.
+- the lightning spell, volt, is too powerful when upgraded; it should have a slightly higher mana cost so mana depletes faster than it can be recovered when casting the spell continuously. it should also do slightly less damage
 - Dragons should NOT have crowns. Tamed dragons should have golden chains around their necks.
 - Kings should summon one or more royal knights, progressively more as the tier/difficult ramps up.
 - Bosses should get progressively harder

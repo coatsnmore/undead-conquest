@@ -72,9 +72,12 @@ import {
   ALLY_DRAGON_BREATH_CONE,
   BOSS_CROWN_SPECS,
   BOSS_KILL_MIN_GOLD,
+  capBossHitDamageToPlayer,
+  CHAIN_LIGHTNING_MANA_SIPHON,
   computeBoneShieldMaxHp,
   computeBossKillGoldReward,
   computeBossProgressionScaling,
+  computeChainLightningManaRefund,
   computeDragonBreathConeOrigin,
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
@@ -85,12 +88,15 @@ import {
   getRoyalGoldAlert,
   hasTamedDragonNeckChains,
   ICE_STORM_ULT_TUNING,
+  isBossDamageSource,
   isDragonBossKind,
   isTargetInDragonBreathCone,
+  pickOverheadCloudStrikeTargets,
   ROYAL_GOLD_ACCRUAL,
   TAMED_DRAGON_CHAIN_SPEC,
   TOWN_TELEPORT_ARRIVE_SEC,
 } from '../src/sim/hordeRules';
+import { HAZARD_TUNING } from '../src/sim/hazards';
 import { computeSkirmishWaveCounts } from '../src/sim/waves';
 import {
   DRAGON_ENCOUNTER_RARITY,
@@ -105,6 +111,7 @@ import {
   computeHordeReplenishSpiritCost,
   computeHordeSoulUpkeepPerSec,
   computeMaxSouls,
+  computeSoulOverflowShieldGain,
   computeSpiritRootsCostMultiplier,
   computeStartingSouls,
   evaluateMinionSoulFade,
@@ -117,6 +124,7 @@ import {
 } from '../src/sim/soulEconomy';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
+  getSpellTierSpec,
   SPELL_ORDER,
   type CampaignNode,
   type CampaignState,
@@ -834,5 +842,53 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(hasTamedDragonNeckChains('dragon_ice'), false);
     assert.equal(hasTamedDragonNeckChains('king_fire'), false);
     assert.ok(TAMED_DRAGON_CHAIN_SPEC.collarRings >= 2 && TAMED_DRAGON_CHAIN_SPEC.danglingStrands >= 3);
+
+    // Seam 11a: Upgraded Chain Lightning ("Volt") burns net Mana faster than recovery when cast continuously
+    const volt1 = getSpellTierSpec('chain_lightning', 1);
+    const volt2 = getSpellTierSpec('chain_lightning', 2);
+    const volt3 = getSpellTierSpec('chain_lightning', 3);
+    assert.ok(volt1.baseDamage < volt2.baseDamage && volt2.baseDamage < volt3.baseDamage);
+    assert.ok(volt3.baseDamage <= 125, 'Upgraded Volt damage should be slightly reduced from 145');
+    const maxVoltRefund = computeChainLightningManaRefund(20);
+    assert.equal(maxVoltRefund, CHAIN_LIGHTNING_MANA_SIPHON.maxRefund);
+    const baseManaRegenPerSec = 11;
+    const talentManaRegenPerSec = 17; // Base 11 + Rank 3 Tempest Conduit (+6/s)
+    const volt2NetBurnPerSec = (volt2.manaCost - maxVoltRefund) / volt2.cooldown;
+    const volt3NetBurnPerSec = (volt3.manaCost - maxVoltRefund) / volt3.cooldown;
+    assert.ok(volt2NetBurnPerSec > baseManaRegenPerSec, 'Volt II continuous casting must drain Mana');
+    assert.ok(volt3NetBurnPerSec > talentManaRegenPerSec, 'Volt III continuous casting must drain Mana even with Tempest Conduit');
+
+    // Seam 11b: Lightning town overhead clouds forecast and strike inside the playable arena
+    assert.ok(HAZARD_TUNING.lightning.cloudBoltDelay >= 1.5, 'Cloud bolts must be clearly forecasted');
+    const sampleClouds = [
+      { x: 5, y: 12, z: 4, index: 0 },
+      { x: -8, y: 12.5, z: 6, index: 1 },
+      { x: 26, y: 14, z: 0, index: 2 }, // outside arenaRadius=21 -> must be filtered out
+    ];
+    const pickedClouds = pickOverheadCloudStrikeTargets(sampleClouds, 21, 3, () => 0.1);
+    assert.equal(pickedClouds.length, 2);
+    assert.ok(pickedClouds.every((c) => Math.hypot(c.x, c.z) <= 19));
+
+    // Seam 11c: Souls regenerate Bone Shield when the Soul Meter is full
+    const notFull = computeSoulOverflowShieldGain(10, 30, 2, 40, 100);
+    assert.equal(notFull.soulsAfter, 12);
+    assert.equal(notFull.shieldGained, 0, 'Souls must not regenerate shield before Soul Meter is full');
+    const fullZeroShield = computeSoulOverflowShieldGain(30, 30, 2, 0, 100);
+    assert.equal(fullZeroShield.soulsAfter, 30);
+    assert.equal(fullZeroShield.shieldGained, 2 * SOUL_ECONOMY.soulOverflowShieldPerPoint);
+    assert.equal(fullZeroShield.shieldHpAfter, 2 * SOUL_ECONOMY.soulOverflowShieldPerPoint);
+    const partialOverflow = computeSoulOverflowShieldGain(29, 30, 3, 95, 100);
+    assert.equal(partialOverflow.soulsAfter, 30);
+    assert.equal(partialOverflow.overflowSouls, 2);
+    assert.equal(partialOverflow.shieldHpAfter, 100, 'Shield regeneration must clamp to maxShieldHp');
+    assert.equal(partialOverflow.shieldGained, 5);
+
+    // Seam 11d: No boss hit may deal more damage than the player's full health
+    assert.equal(isBossDamageSource({ kind: 'omniking' }), true);
+    assert.equal(isBossDamageSource({ label: "Omniking's Omnicrown Cataclysm" }), true);
+    assert.equal(isBossDamageSource({ kind: 'militia', label: 'Militia' }), false);
+    assert.equal(capBossHitDamageToPlayer(320, 180, true), 179);
+    assert.equal(capBossHitDamageToPlayer(95, 180, true), 95);
+    assert.equal(capBossHitDamageToPlayer(250, 180, false), 250);
   });
 });

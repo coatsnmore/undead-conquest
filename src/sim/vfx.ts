@@ -404,19 +404,28 @@ export class VfxSystem {
     }
   }
 
-  public spawnSkyLightningBolt(x: number, z: number, color = 0x8af0ff): void {
+  public spawnSkyLightningBolt(
+    x: number,
+    z: number,
+    color = 0x8af0ff,
+    fromY = 15,
+    fromX = x,
+    fromZ = z
+  ): void {
     for (let s = 0; s < 2; s++) {
       const pts: THREE.Vector3[] = [];
       const segments = 7;
       for (let i = 0; i <= segments; i++) {
         const t = i / segments;
-        const y = 15 * (1 - t);
+        const bx = fromX + (x - fromX) * t;
+        const bz = fromZ + (z - fromZ) * t;
+        const y = fromY * (1 - t);
         const jitter = i === 0 || i === segments ? 0 : s === 0 ? 0.55 : 0.9;
         pts.push(
           new THREE.Vector3(
-            x + (Math.random() - 0.5) * jitter,
+            bx + (Math.random() - 0.5) * jitter,
             y,
-            z + (Math.random() - 0.5) * jitter
+            bz + (Math.random() - 0.5) * jitter
           )
         );
       }

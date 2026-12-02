@@ -641,6 +641,99 @@ export function computeFrostNovaRadius(baseRadius: number, hasIceStormUlt: boole
 }
 
 /**
+ * Chain Lightning ("Volt") Mana Siphon tuning:
+ * Modest refund (+1 MP per struck foe, max +6 MP) so continuous spam depletes Mana
+ * faster than passive regeneration at every tier.
+ */
+export const CHAIN_LIGHTNING_MANA_SIPHON = {
+  perHit: 1,
+  maxRefund: 6,
+} as const;
+
+export function computeChainLightningManaRefund(hitsDone: number): number {
+  return Math.min(
+    CHAIN_LIGHTNING_MANA_SIPHON.maxRefund,
+    Math.max(0, hitsDone) * CHAIN_LIGHTNING_MANA_SIPHON.perHit
+  );
+}
+
+export const BOSS_UNIT_KINDS: ReadonlySet<UnitKind> = new Set([
+  'champion',
+  'squirrel_king',
+  'arcane_archmage',
+  'rival_necromancer',
+  'dragon_fire',
+  'dragon_ice',
+  'dragon_lightning',
+  'king',
+  'king_fire',
+  'king_ice',
+  'king_lightning',
+  'omniking',
+]);
+
+/**
+ * Identifies whether an incoming hit against the player originated from a Boss or boss ability.
+ */
+export function isBossDamageSource(source?: {
+  label?: string;
+  kind?: UnitKind;
+  isBoss?: boolean;
+}): boolean {
+  if (!source) return false;
+  if (source.isBoss) return true;
+  if (source.kind && BOSS_UNIT_KINDS.has(source.kind)) return true;
+  const lbl = (source.label ?? '').toLowerCase();
+  return (
+    lbl.includes('king') ||
+    lbl.includes('omniking') ||
+    lbl.includes('omnicrown') ||
+    lbl.includes('dragon') ||
+    lbl.includes('wyrm') ||
+    lbl.includes('champion') ||
+    lbl.includes('archmage') ||
+    lbl.includes('squirrel') ||
+    lbl.includes('rival') ||
+    lbl.includes('sovereign') ||
+    lbl.includes('cataclysm') ||
+    lbl.includes('royal') ||
+    lbl.includes('warlord')
+  );
+}
+
+/**
+ * Hard player protection invariant: NO single boss hit may deal more damage than the player's full health.
+ * Caps boss hits strictly below `playerMaxHp` (`maxHp - 1`) so a full-health Necromancer can never be one-shot.
+ */
+export function capBossHitDamageToPlayer(
+  damage: number,
+  playerMaxHp: number,
+  isFromBoss: boolean
+): number {
+  if (!isFromBoss || playerMaxHp <= 1) return damage;
+  return Math.min(damage, Math.max(1, Math.floor(playerMaxHp) - 1));
+}
+
+/**
+ * Selects up to `maxCount` overhead storm clouds currently inside the playable arena
+ * for forecasted cloud-to-ground lightning hazards in Lightning towns.
+ */
+export function pickOverheadCloudStrikeTargets<
+  T extends { x: number; y: number; z: number; index: number },
+>(clouds: readonly T[], arenaRadius: number, maxCount: number, rng: () => number = Math.random): T[] {
+  const limitR = Math.max(2, arenaRadius - 2.0);
+  const eligible = clouds.filter((c) => Math.hypot(c.x, c.z) <= limitR);
+  if (eligible.length <= maxCount) return [...eligible];
+  const pool = [...eligible];
+  const picked: T[] = [];
+  while (picked.length < maxCount && pool.length > 0) {
+    const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+/**
  * Tuning constants for Rogue Intruder Dragons (Special Event: Dragon Egg Intrusion):
  * Significantly tougher than standard lair dragons, faster special cadence, and armed
  * with a colossal 10.2m telegraphed Cataclysm AoE affecting both player & townsfolk.

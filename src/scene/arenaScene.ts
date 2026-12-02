@@ -1409,8 +1409,12 @@ export class ArenaScene {
 
     for (let i = 0; i < cloudCount; i++) {
       const angle = (i / cloudCount) * Math.PI * 2;
-      const radius = this.arenaRadius - 2 + (i % 3) * 5.5;
-      const baseY = 12.5 + (i % 3) * 2.2;
+      // Half of the storm clouds drift directly overhead across the playable arena so they can cast forecasted lightning bolts underneath them!
+      const isOverhead = i % 2 === 0;
+      const radius = isOverhead
+        ? 4.2 + ((i / 2) % 4) * 3.8
+        : this.arenaRadius - 1.5 + (i % 3) * 5.2;
+      const baseY = isOverhead ? 11.4 + (i % 3) * 1.4 : 13.0 + (i % 3) * 2.2;
 
       const cloud = new THREE.Group();
       const blocks: Array<[number, number, number, number, number, number, boolean]> = [
@@ -1427,7 +1431,7 @@ export class ArenaScene {
       }
 
       let flashLight: THREE.PointLight | undefined;
-      if (i % 3 === 0) {
+      if (isOverhead || i % 3 === 0) {
         flashLight = new THREE.PointLight(0x8af0ff, 2, 34, 1.5);
         flashLight.position.set(0, -1.5, 0);
         cloud.add(flashLight);
@@ -1440,9 +1444,33 @@ export class ArenaScene {
         angle,
         radius,
         baseY,
-        speed: 0.04 + (i % 3) * 0.015,
+        speed: isOverhead ? 0.055 + (i % 3) * 0.014 : 0.04 + (i % 3) * 0.015,
         flashLight,
       });
+    }
+  }
+
+  /**
+   * Returns current world coordinates of overhead storm clouds drifting inside the playable arena
+   * so Lightning town environmental hazards can forecast and cast bolts directly underneath them.
+   */
+  public getOverheadStormCloudPositions(): Array<{ x: number; y: number; z: number; index: number }> {
+    const res: Array<{ x: number; y: number; z: number; index: number }> = [];
+    const maxR = this.arenaRadius - 2.0;
+    for (let i = 0; i < this.stormClouds.length; i++) {
+      const p = this.stormClouds[i].group.position;
+      if (Math.hypot(p.x, p.z) <= maxR) {
+        res.push({ x: p.x, y: p.y - 0.7, z: p.z, index: i });
+      }
+    }
+    return res;
+  }
+
+  /** Flashes a specific overhead storm cloud's internal light when forecasting or discharging a bolt. */
+  public pulseStormCloud(index: number, intensity = 75): void {
+    const sc = this.stormClouds[index];
+    if (sc?.flashLight) {
+      sc.flashLight.intensity = Math.max(sc.flashLight.intensity, intensity);
     }
   }
 
