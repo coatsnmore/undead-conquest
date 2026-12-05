@@ -76,7 +76,9 @@ export class CharacterShowcaseRenderer {
     const detachContextRecovery = attachWebGLContextRecovery(canvas, {});
     this.cleanupListeners.push(detachContextRecovery);
 
-    const { defaultCam } = computeShowcaseCameraFraming(hordeKinds);
+    const showcaseSeed = Math.floor(Math.random() * 1_000_000) + 1;
+    const formations = computeShowcaseHordeFormation(hordeKinds, showcaseSeed);
+    const { defaultCam } = computeShowcaseCameraFraming(hordeKinds, formations);
     const fogDensity = Math.max(0.02, 0.056 - Math.max(0, defaultCam.distance - 8.5) * 0.002);
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b1016);
@@ -169,7 +171,6 @@ export class CharacterShowcaseRenderer {
     daisRing.position.set(0, 0.02, 1.1);
     this.scene.add(daisRing);
 
-    const formations = computeShowcaseHordeFormation(hordeKinds);
     const deepestRowZ = formations.reduce((minZ, p) => Math.min(minZ, p.z), -3.2);
     const fenceZ = Math.min(-7.2, deepestRowZ - 2.6);
 

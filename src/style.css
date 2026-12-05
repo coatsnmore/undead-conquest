@@ -4665,7 +4665,28 @@ body.touch-ui-active .hud-minimap {
   height: 100vh;
   display: block;
   z-index: 0;
+  pointer-events: auto;
+}
+
+.pause-enemy-tooltip {
+  position: fixed;
+  top: clamp(18px, 3vh, 34px);
+  left: clamp(20px, 4.5vw, 56px);
+  width: min(320px, 46vw);
+  padding: 10px 12px;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 4px solid #e05252;
+  background: linear-gradient(165deg, rgba(20, 15, 22, 0.95) 0%, rgba(10, 9, 14, 0.97) 100%);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.82), inset 0 0 16px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(5px);
   pointer-events: none;
+  z-index: 3;
+}
+
+.pause-enemy-tooltip.visible {
+  display: flex;
 }
 
 .pause-bg-vignette {

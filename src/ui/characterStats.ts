@@ -279,133 +279,347 @@ export function computePerimeterGraveyardRuins(fenceZ: number): GraveyardRuinSpe
   return ruins;
 }
 
+function isSmallHordeUnit(kind: UnitKind): boolean {
+  return (
+    kind === 'skeleton' ||
+    kind === 'skeleton_archer' ||
+    kind === 'skeleton_healer' ||
+    kind === 'skeleton_brute' ||
+    kind === 'ally_bat' ||
+    kind === 'ally_spider' ||
+    kind === 'skeleton_ghost'
+  );
+}
+
+function getShowcaseFootprintRadius(kind: UnitKind): number {
+  if (isDragonAlly(kind)) return 1.55;
+  if (isZombieKingAlly(kind)) return 0.95;
+  if (isGolemAlly(kind)) return 0.9;
+  if (isApprenticeAlly(kind)) return 0.62;
+  return 0.52;
+}
+
 /**
- * Lays out ANY size of horde in the Character Screen graveyard with natural depth & organic scatter:
- * - Special character types (Apprentices, Golems, Specialist Horde, Raised Bosses/Kings & Dragons)
- *   stand proudly right behind the Necromancer in the front/mid ranks
- * - Basic `skeleton` warriors gather BEHIND the player and ALL special character types toward the back
- *   of the graveyard, scattered naturally so the undead legion feels alive rather than grid-locked!
+ * Lays out ANY size of horde in the Character Screen graveyard with natural organic dispersion:
+ * - Randomizes all character positions across the graveyard clearing (pass a fresh `seed` per open
+ *   for live variety, or a fixed seed for deterministic tests)
+ * - Surrounds large characters (Undead Dragons, Zombified Bosses/Kings & Golems) with small
+ *   characters like skeletons around their flanks and feet
+ * - Disperses the remaining skeletons naturally throughout and around the entire horde
+ * - Runs a 2D relaxation pass keeping every model collision-free and clear of the Necromancer's
+ *   dais, foreground tree, and dug-up grave!
  */
-export function computeShowcaseHordeFormation(hordeKinds: readonly UnitKind[]): ShowcaseUnitPlacement[] {
-  const specialFrontRow: Array<{ kind: UnitKind; sourceIndex: number }> = [];
-  const kingRow: Array<{ kind: UnitKind; sourceIndex: number }> = [];
-  const dragonRow: Array<{ kind: UnitKind; sourceIndex: number }> = [];
-  const basicSkeletonBackRow: Array<{ kind: UnitKind; sourceIndex: number }> = [];
+export function computeShowcaseHordeFormation(
+  hordeKinds: readonly UnitKind[],
+  seed = 1337
+): ShowcaseUnitPlacement[] {
+  if (hordeKinds.length === 0) return [];
+
+  // Mulberry32 deterministic PRNG seeded per showcase open (or fixed for tests)
+  let s = (Math.floor(seed) >>> 0) || 1337;
+  const rand = (): number => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randRange = (lo: number, hi: number): number => lo + rand() * (hi - lo);
+
+  const dragons: Array<{ kind: UnitKind; sourceIndex: number }> = [];
+  const kings: Array<{ kind: UnitKind; sourceIndex: number }> = [];
+  const mids: Array<{ kind: UnitKind; sourceIndex: number }> = [];
+  const smalls: Array<{ kind: UnitKind; sourceIndex: number }> = [];
 
   for (let idx = 0; idx < hordeKinds.length; idx++) {
     const k = hordeKinds[idx];
     const item = { kind: k, sourceIndex: idx };
-    if (k === 'skeleton') basicSkeletonBackRow.push(item);
-    else if (isDragonAlly(k)) dragonRow.push(item);
-    else if (isZombieKingAlly(k)) kingRow.push(item);
-    else specialFrontRow.push(item);
+    if (isDragonAlly(k)) dragons.push(item);
+    else if (isZombieKingAlly(k)) kings.push(item);
+    else if (isGolemAlly(k) || isApprenticeAlly(k)) mids.push(item);
+    else smalls.push(item);
   }
 
-  const orderedRows: Array<{
-    units: Array<{ kind: UnitKind; sourceIndex: number }>;
-    baseZ: number;
-    spacing: number;
-    curveDepth: number;
-    scatterX: number;
-    scatterZ: number;
-    isBackSkeletons: boolean;
-  }> = [];
+  // Shuffle order within each cohort so identical types & special characters vary naturally every time
+  const shuffle = <T>(arr: T[]): void => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+  };
+  shuffle(dragons);
+  shuffle(kings);
+  shuffle(mids);
+  shuffle(smalls);
 
-  let nextZ = -0.75;
-  const pushRow = (
-    units: Array<{ kind: UnitKind; sourceIndex: number }>,
-    spacing: number,
-    depthStep: number,
-    curveDepth: number,
-    maxPerRow: number,
-    scatterX: number,
-    scatterZ: number,
-    isBackSkeletons: boolean
-  ): void => {
-    if (units.length === 0) return;
-    for (let i = 0; i < units.length; i += maxPerRow) {
-      orderedRows.push({
-        units: units.slice(i, i + maxPerRow),
-        baseZ: nextZ,
-        spacing,
-        curveDepth,
-        scatterX,
-        scatterZ,
-        isBackSkeletons,
+  const totalCount = hordeKinds.length;
+  const spreadX = Math.min(11.5, 4.4 + Math.sqrt(totalCount) * 1.15 + dragons.length * 0.85);
+  const spreadZ = Math.min(11.5, 4.2 + Math.sqrt(totalCount) * 1.1 + dragons.length * 0.7);
+
+  interface DraftUnit {
+    kind: UnitKind;
+    sourceIndex: number;
+    x: number;
+    z: number;
+    radius: number;
+    scale: number;
+    baseY: number;
+    row: number;
+    rotOffset: number;
+  }
+
+  const drafts: DraftUnit[] = [];
+  const largeAnchors: DraftUnit[] = [];
+
+  const getScale = (kind: UnitKind): number =>
+    isDragonAlly(kind)
+      ? 1.56
+      : isZombieKingAlly(kind)
+        ? 1.12
+        : isGolemAlly(kind)
+          ? 1.36
+          : isApprenticeAlly(kind)
+            ? 1.02
+            : kind === 'ally_spider'
+              ? 0.85
+              : 0.92;
+
+  const getBaseY = (kind: UnitKind): number =>
+    kind === 'skeleton_ghost' ? 0.38 : kind === 'ally_bat' ? 1.32 : 0;
+
+  // 1. Place Dragons organically across the mid-rear clearing so they have room for small skeleton escorts all around them
+  for (let i = 0; i < dragons.length; i++) {
+    const item = dragons[i];
+    const sector = dragons.length === 1 ? 0 : (i / (dragons.length - 1)) * 2 - 1;
+    const x = sector * Math.min(spreadX * 0.72, dragons.length * 2.4) + randRange(-1.4, 1.4);
+    const z = randRange(-spreadZ * 0.85, -3.1);
+    const u: DraftUnit = {
+      kind: item.kind,
+      sourceIndex: item.sourceIndex,
+      x,
+      z,
+      radius: getShowcaseFootprintRadius(item.kind),
+      scale: getScale(item.kind),
+      baseY: getBaseY(item.kind),
+      row: 2,
+      rotOffset: randRange(-0.26, 0.26),
+    };
+    drafts.push(u);
+    largeAnchors.push(u);
+  }
+
+  // 2. Place Zombified Kings & Bosses randomly throughout the mid graveyard
+  for (let i = 0; i < kings.length; i++) {
+    const item = kings[i];
+    const angle = randRange(Math.PI * 0.14, Math.PI * 0.86);
+    const dist = randRange(2.6, Math.max(4.4, spreadZ * 0.82));
+    const x = Math.cos(angle) * dist * 1.18 + randRange(-0.9, 0.9);
+    const z = 0.2 - Math.sin(angle) * dist + randRange(-0.6, 0.6);
+    const u: DraftUnit = {
+      kind: item.kind,
+      sourceIndex: item.sourceIndex,
+      x,
+      z,
+      radius: getShowcaseFootprintRadius(item.kind),
+      scale: getScale(item.kind),
+      baseY: getBaseY(item.kind),
+      row: 1,
+      rotOffset: randRange(-0.34, 0.34),
+    };
+    drafts.push(u);
+    largeAnchors.push(u);
+  }
+
+  // 3. Place Golems & Cultist Apprentices naturally across near-mid flanks & pockets
+  for (let i = 0; i < mids.length; i++) {
+    const item = mids[i];
+    const angle = randRange(Math.PI * 0.08, Math.PI * 0.92);
+    const dist = randRange(2.2, Math.max(3.8, spreadZ * 0.72));
+    const x = Math.cos(angle) * dist * 1.2 + randRange(-0.85, 0.85);
+    const z = 0.45 - Math.sin(angle) * dist + randRange(-0.55, 0.55);
+    const u: DraftUnit = {
+      kind: item.kind,
+      sourceIndex: item.sourceIndex,
+      x,
+      z,
+      radius: getShowcaseFootprintRadius(item.kind),
+      scale: getScale(item.kind),
+      baseY: getBaseY(item.kind),
+      row: 1,
+      rotOffset: randRange(-0.38, 0.38),
+    };
+    drafts.push(u);
+    if (isGolemAlly(item.kind)) {
+      largeAnchors.push(u);
+    }
+  }
+
+  // 4. Surround large characters (Dragons first, then Zombified Bosses & Golems) with small characters (skeletons)!
+  // Prioritize basic skeletons as escorts so specialists can weave organically everywhere too
+  const escortPool = [
+    ...smalls.filter((u) => u.kind === 'skeleton'),
+    ...smalls.filter((u) => u.kind !== 'skeleton'),
+  ];
+  const placedSmallIndices = new Set<number>();
+  let escortCursor = 0;
+
+  for (let aIdx = 0; aIdx < largeAnchors.length && escortCursor < escortPool.length; aIdx++) {
+    const anchor = largeAnchors[aIdx];
+    const desiredEscorts = isDragonAlly(anchor.kind)
+      ? 4
+      : isZombieKingAlly(anchor.kind)
+        ? 2
+        : 2;
+    const baseOrbitR = isDragonAlly(anchor.kind) ? 2.25 : 1.55;
+    const startTheta = randRange(0, Math.PI * 2);
+
+    for (let e = 0; e < desiredEscorts && escortCursor < escortPool.length; e++) {
+      const small = escortPool[escortCursor++];
+      placedSmallIndices.add(small.sourceIndex);
+      const theta = startTheta + (e / desiredEscorts) * Math.PI * 2 + randRange(-0.35, 0.35);
+      const orbitR = baseOrbitR + randRange(-0.22, 0.48);
+      drafts.push({
+        kind: small.kind,
+        sourceIndex: small.sourceIndex,
+        x: anchor.x + Math.cos(theta) * orbitR,
+        z: anchor.z + Math.sin(theta) * orbitR,
+        radius: getShowcaseFootprintRadius(small.kind),
+        scale: getScale(small.kind),
+        baseY: getBaseY(small.kind),
+        row: 0,
+        rotOffset: randRange(-0.52, 0.52),
       });
-      nextZ -= depthStep;
     }
-  };
-
-  // 1. Special character types first (right behind the Necromancer!)
-  pushRow(specialFrontRow, 1.52, 1.45, 0.28, 7, 0.24, 0.2, false);
-  pushRow(kingRow, 2.25, 1.85, 0.36, 6, 0.26, 0.22, false);
-  pushRow(dragonRow, 3.45, 2.25, 0.42, 5, 0.28, 0.22, false);
-
-  // 2. Basic Skeleton horde strictly BEHIND the player and all special character types (scattered naturally in the back!)
-  if (basicSkeletonBackRow.length > 0) {
-    nextZ -= 0.75; // Clear breathing gap separating the special cohort from the back skeleton horde
-    pushRow(basicSkeletonBackRow, 1.24, 1.32, 0.18, 9, 0.46, 0.38, true);
   }
 
-  // Deterministic pseudo-random helper so formation is natural-looking yet 100% reproducible
-  const hashUnit = (seed: number): number => {
-    const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
-    return (s - Math.floor(s)) * 2 - 1; // [-1, 1]
-  };
+  // 5. Disperse all remaining skeletons & small horde types organically around the entire horde!
+  const remainingSmalls = smalls.filter((u) => !placedSmallIndices.has(u.sourceIndex));
+  for (let i = 0; i < remainingSmalls.length; i++) {
+    const item = remainingSmalls[i];
+    // Semi-circular natural scatter spanning left flanks, center pockets, right flanks, and rear mist
+    const angle = randRange(-0.08, Math.PI + 0.08);
+    const radialNorm = Math.sqrt(randRange(0.14, 1.0));
+    const rx = spreadX * radialNorm;
+    const rz = spreadZ * radialNorm;
+    const x = Math.cos(angle) * rx + randRange(-0.75, 0.75);
+    const z = 0.65 - Math.sin(angle) * rz + randRange(-0.65, 0.55);
+    drafts.push({
+      kind: item.kind,
+      sourceIndex: item.sourceIndex,
+      x,
+      z,
+      radius: getShowcaseFootprintRadius(item.kind),
+      scale: getScale(item.kind),
+      baseY: getBaseY(item.kind),
+      row: z < -spreadZ * 0.55 ? 2 : z < -2.2 ? 1 : 0,
+      rotOffset: randRange(-0.55, 0.55),
+    });
+  }
 
-  const placements: ShowcaseUnitPlacement[] = [];
-  let deepestSpecialZ = 0;
-  for (let r = 0; r < orderedRows.length; r++) {
-    const row = orderedRows[r];
-    const n = row.units.length;
-    for (let i = 0; i < n; i++) {
-      const { kind, sourceIndex } = row.units[i];
-      const centered = i - (n - 1) * 0.5;
-      const jx = hashUnit(sourceIndex * 7 + r * 31 + 3) * row.scatterX;
-      const jz = hashUnit(sourceIndex * 11 + r * 19 + 17) * row.scatterZ;
-      const x = +(centered * row.spacing + jx).toFixed(3);
-      const curveOffset = Math.abs(centered) * row.curveDepth;
-      let rawZ = row.baseZ - curveOffset + jz;
-      if (row.isBackSkeletons) {
-        // Strictly keep every back-row basic skeleton behind all special character types
-        rawZ = Math.min(rawZ, deepestSpecialZ - 0.85);
-      } else {
-        deepestSpecialZ = Math.min(deepestSpecialZ, rawZ);
+  // 6. 2D Relaxation pass: prevent clipping between any two models AND keep clear of hero dais, foreground tree & dug-up grave
+  const exclusions = [
+    { x: 0, z: 1.1, r: 1.85 }, // Necromancer central dais
+    {
+      x: CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.x,
+      z: CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z,
+      r: 2.15,
+    },
+    {
+      x: CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.x,
+      z: CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.z,
+      r: 1.85,
+    },
+  ];
+  const maxAbsX = Math.max(8.5, spreadX + 1.8);
+  const minBoundZ = -(Math.max(7.2, spreadZ + 2.2));
+  const maxBoundZ = 1.05;
+
+  for (let iter = 0; iter < 16; iter++) {
+    // Pairwise separation
+    for (let i = 0; i < drafts.length; i++) {
+      const a = drafts[i];
+      for (let j = i + 1; j < drafts.length; j++) {
+        const b = drafts[j];
+        const minSep = a.radius + b.radius + 0.14;
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        let d = Math.hypot(dx, dz);
+        if (d < 0.001) {
+          dx = 0.01 * (i % 2 === 0 ? 1 : -1);
+          dz = -0.01;
+          d = Math.hypot(dx, dz);
+        }
+        if (d < minSep) {
+          const push = (minSep - d) * 0.52;
+          const nx = dx / d;
+          const nz = dz / d;
+          // Larger anchors move less so small skeletons flow smoothly around Dragons & Bosses!
+          const weightA = isSmallHordeUnit(a.kind) ? 0.65 : 0.35;
+          const weightB = isSmallHordeUnit(b.kind) ? 0.65 : 0.35;
+          const wSum = weightA + weightB;
+          a.x -= nx * push * (weightA / wSum) * 2;
+          a.z -= nz * push * (weightA / wSum) * 2;
+          b.x += nx * push * (weightB / wSum) * 2;
+          b.z += nz * push * (weightB / wSum) * 2;
+        }
       }
-      const z = +rawZ.toFixed(3);
-      const rotJitter = hashUnit(sourceIndex * 5 + 41) * (row.isBackSkeletons ? 0.36 : 0.16);
-      const rotY = +(-Math.sign(x) * Math.min(0.35, Math.abs(x) * 0.055) + rotJitter).toFixed(3);
-      const scale = isDragonAlly(kind)
-        ? 1.56
-        : isZombieKingAlly(kind)
-          ? 1.12
-          : isGolemAlly(kind)
-            ? 1.36
-            : isApprenticeAlly(kind)
-              ? 1.02
-              : kind === 'ally_spider'
-                ? 0.85
-                : 0.92;
-      const baseY = kind === 'skeleton_ghost' ? 0.38 : kind === 'ally_bat' ? 1.32 : 0;
-      placements.push({ kind, sourceIndex, x, z, rotY, scale, baseY, row: r });
+    }
+
+    // Exclusion zones & graveyard perimeter clamps
+    for (let i = 0; i < drafts.length; i++) {
+      const u = drafts[i];
+      for (const ex of exclusions) {
+        const minR = ex.r + u.radius;
+        const dx = u.x - ex.x;
+        const dz = u.z - ex.z;
+        const d = Math.hypot(dx, dz);
+        if (d < minR) {
+          const nx = d > 0.001 ? dx / d : 0;
+          const nz = d > 0.001 ? dz / d : -1;
+          u.x = ex.x + nx * minR;
+          u.z = ex.z + nz * minR;
+        }
+      }
+      u.x = Math.max(-maxAbsX, Math.min(maxAbsX, u.x));
+      u.z = Math.max(minBoundZ, Math.min(maxBoundZ, u.z));
+      // Keep units from crowding directly in front of the Necromancer's front camera sightline
+      if (Math.abs(u.x) < 1.65 && u.z > -0.35) {
+        u.z = -0.35 - u.radius * 0.5;
+      }
     }
   }
-  return placements;
+
+  return drafts.map((u) => {
+    const faceCamera = -Math.sign(u.x) * Math.min(0.42, Math.abs(u.x) * 0.055) + u.rotOffset;
+    return {
+      kind: u.kind,
+      sourceIndex: u.sourceIndex,
+      x: +u.x.toFixed(3),
+      z: +u.z.toFixed(3),
+      rotY: +faceCamera.toFixed(3),
+      scale: u.scale,
+      baseY: u.baseY,
+      row: u.row,
+    };
+  });
 }
 
 /**
  * Dynamically zooms out the Character Screen graveyard camera as the player's horde accumulates
  * more character types, skeleton cap, and Lieutenants — granting a clear visual sense of achievement!
  */
-export function computeShowcaseCameraFraming(hordeKinds: readonly UnitKind[]): {
+export function computeShowcaseCameraFraming(
+  hordeKinds: readonly UnitKind[],
+  precomputedPlacements?: readonly ShowcaseUnitPlacement[]
+): {
   defaultCam: ShowcaseCameraState;
   distinctTypeCount: number;
   totalUnits: number;
 } {
   const distinctTypeCount = new Set(hordeKinds).size;
   const totalUnits = hordeKinds.length;
-  const placements = computeShowcaseHordeFormation(hordeKinds);
+  const placements = precomputedPlacements ?? computeShowcaseHordeFormation(hordeKinds);
 
   let maxAbsX = 3.2;
   let minZ = -2.4;

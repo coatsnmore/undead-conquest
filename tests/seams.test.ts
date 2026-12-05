@@ -215,7 +215,11 @@ import {
 import {
   buildPauseDioramaSpec,
   buildPauseLevelHordeKinds,
+  buildPauseUnitTooltip,
+  computePauseHordeFormation,
   getPauseLandscapePalette,
+  isPauseBasicPopulationKind,
+  renderPauseEnemyTooltipHtml,
 } from '../src/ui/pauseSceneSpec';
 import {
   computeSkirmishWaveCounts,
@@ -1769,7 +1773,7 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(cavePauseSpec.kingKind, 'king_fire');
     assert.equal(cavePauseSpec.displayMode, 'background-landscape');
     assert.equal(cavePauseSpec.onRunestone, false);
-    assert.equal(cavePauseSpec.hordeKinds.length, 9);
+    assert.ok(cavePauseSpec.hordeKinds.length >= 22, 'Pause menu horde must populate special units + large general population');
     assert.ok(cavePauseSpec.hordeKinds.includes('two_headed_ogre') && cavePauseSpec.hordeKinds.includes('goblin'));
     const iceHorde = buildPauseLevelHordeKinds({ kingElement: 'ice', townTheme: 'ice' });
     assert.ok(iceHorde.includes('yeti') && iceHorde.includes('knight'));
@@ -2247,27 +2251,76 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(resolveMenuShortcutAction('Escape', { ctrlKey: true }), 'pause');
     assert.equal(resolveMenuShortcutAction('KeyW'), null);
 
-    // Seam 35: Character Screen Graveyard Composition — Specials in Front, Scattered Skeletons in Back,
+    // Seam 35: Character Screen Graveyard Composition — Randomized Natural Dispersion,
+    // Skeletons Dispersed Around the Horde & Surrounding Large Characters (Dragons/Bosses),
     // Foreground Tree, Dug-Up Grave, Background Trees Outside Fence & Circumference Graveyard Ruins
-    const backSkeletons = empireFormation.filter((p) => p.kind === 'skeleton');
-    const specialUnits = empireFormation.filter((p) => p.kind !== 'skeleton');
-    assert.ok(backSkeletons.length >= 10 && specialUnits.length >= 15);
-    const maxBackSkelZ = Math.max(...backSkeletons.map((p) => p.z));
-    const minSpecialZ = Math.min(...specialUnits.map((p) => p.z));
-    assert.ok(
-      maxBackSkelZ < minSpecialZ && maxBackSkelZ < 1.1,
-      `Basic skeletons (maxZ=${maxBackSkelZ}) must stand strictly behind the Necromancer and ALL special character types (minSpecialZ=${minSpecialZ})`
+    const formSeedA = computeShowcaseHordeFormation(empireKinds, 101);
+    const formSeedB = computeShowcaseHordeFormation(empireKinds, 909);
+    const movedBetweenSeeds = formSeedA.filter(
+      (a, idx) =>
+        Math.hypot(a.x - formSeedB[idx].x, a.z - formSeedB[idx].z) > 0.25
     );
-    // Natural organic scatter: skeletons in the same back row must not all share identical rigid Z values
-    const firstSkelRow = backSkeletons[0].row;
-    const sameRowSkels = backSkeletons.filter((p) => p.row === firstSkelRow);
-    const uniqueSameRowZs = new Set(sameRowSkels.map((p) => p.z));
     assert.ok(
-      uniqueSameRowZs.size >= Math.min(4, sameRowSkels.length),
-      'Back-row skeletons must be organically scattered rather than aligned on a rigid grid line'
+      movedBetweenSeeds.length >= Math.floor(empireKinds.length * 0.7),
+      'Different seeds must genuinely randomize horde character positions naturally'
     );
 
-    const testFenceZ = Math.min(-7.2, Math.min(...empireFormation.map((p) => p.z)) - 2.6);
+    const dispersedSkels = formSeedA.filter((p) => p.kind === 'skeleton');
+    const dragonUnits = formSeedA.filter(
+      (p) => p.kind === 'ally_dragon_fire' || p.kind === 'ally_dragon_ice' || p.kind === 'ally_dragon_lightning'
+    );
+    const smallUnits = formSeedA.filter(
+      (p) =>
+        p.kind === 'skeleton' ||
+        p.kind === 'skeleton_archer' ||
+        p.kind === 'skeleton_healer' ||
+        p.kind === 'skeleton_brute' ||
+        p.kind === 'ally_bat' ||
+        p.kind === 'ally_spider' ||
+        p.kind === 'skeleton_ghost'
+    );
+    assert.ok(dispersedSkels.length >= 10 && dragonUnits.length >= 2);
+    // Skeletons must be dispersed around both left/right flanks AND multiple depth bands across the horde
+    const leftSkels = dispersedSkels.filter((p) => p.x < -1.0).length;
+    const rightSkels = dispersedSkels.filter((p) => p.x > 1.0).length;
+    const zSpan = Math.max(...dispersedSkels.map((p) => p.z)) - Math.min(...dispersedSkels.map((p) => p.z));
+    assert.ok(
+      leftSkels >= 3 && rightSkels >= 3 && zSpan >= 4.0,
+      `Skeletons must be dispersed naturally around the entire horde (left=${leftSkels}, right=${rightSkels}, zSpan=${zSpan.toFixed(2)})`
+    );
+    // Every large Undead Dragon must be surrounded by nearby small characters (skeletons)
+    for (const dragon of dragonUnits) {
+      const nearbySmalls = smallUnits.filter(
+        (s) => Math.hypot(s.x - dragon.x, s.z - dragon.z) <= 3.6
+      );
+      assert.ok(
+        nearbySmalls.length >= 2,
+        `Large character ${dragon.kind} must be surrounded by nearby small characters like skeletons (found ${nearbySmalls.length})`
+      );
+    }
+    // Zero units clipping inside the Necromancer's front dais, foreground tree, or dug-up grave
+    for (const u of formSeedA) {
+      assert.ok(
+        Math.hypot(u.x - 0, u.z - 1.1) >= 1.75,
+        `Horde unit ${u.kind} must not clip into the Necromancer dais`
+      );
+      assert.ok(
+        Math.hypot(
+          u.x - CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.x,
+          u.z - CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z
+        ) >= 1.9,
+        `Horde unit ${u.kind} must not clip into the foreground tree`
+      );
+      assert.ok(
+        Math.hypot(
+          u.x - CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.x,
+          u.z - CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.z
+        ) >= 1.65,
+        `Horde unit ${u.kind} must not clip into the dug-up grave`
+      );
+    }
+
+    const testFenceZ = Math.min(-7.2, Math.min(...formSeedA.map((p) => p.z)) - 2.6);
     assert.ok(
       CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.insideFence &&
         CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > 0 &&
@@ -2298,6 +2351,71 @@ describe('Cross-Module Seam Contracts', () => {
         ruinStyles.has('crumbled_wall') &&
         ruinStyles.has('bone_obelisk'),
       'Perimeter graveyard ruins must include mausoleums, broken arches, crumbled walls & bone obelisks around the circumference'
+    );
+
+    // Seam 36: Pause Menu Populated Randomized Enemy Horde (Specials Up Front, General Population Surrounding) + Hover Stats
+    const townPauseSpec = buildPauseDioramaSpec({
+      kingElement: 'fire',
+      townTheme: 'neutral',
+      liveEnemyKinds: ['knight', 'giant', 'militia'],
+    });
+    const townBasicCount = townPauseSpec.hordeKinds.filter(isPauseBasicPopulationKind).length;
+    const townSpecialCount = townPauseSpec.hordeKinds.length - townBasicCount;
+    assert.ok(
+      townBasicCount >= 18 && townSpecialCount >= 5,
+      `Pause Menu enemy horde must fill out general townspeople population (basics=${townBasicCount}, specials=${townSpecialCount})`
+    );
+    assert.ok(
+      townPauseSpec.hordeKinds.filter((k) => k === 'militia').length >= 8,
+      'Neutral town Pause Menu must show plenty of basic militia/townspeople filling out the general population'
+    );
+
+    const pauseFormA = computePauseHordeFormation(townPauseSpec.hordeKinds, 303);
+    const pauseFormB = computePauseHordeFormation(townPauseSpec.hordeKinds, 808);
+    assert.equal(pauseFormA.length, townPauseSpec.hordeKinds.length);
+    const pauseMoved = pauseFormA.filter(
+      (a, idx) => Math.hypot(a.x - pauseFormB[idx].x, a.z - pauseFormB[idx].z) > 0.25
+    );
+    assert.ok(
+      pauseMoved.length >= Math.floor(townPauseSpec.hordeKinds.length * 0.7),
+      'Pause Menu enemy horde must randomize positions organically per seed'
+    );
+    const pauseSpecials = pauseFormA.filter((p) => p.isSpecial);
+    const pauseBasics = pauseFormA.filter((p) => !p.isSpecial);
+    const avgSpecialZ = pauseSpecials.reduce((s, p) => s + p.z, 0) / pauseSpecials.length;
+    const avgBasicZ = pauseBasics.reduce((s, p) => s + p.z, 0) / pauseBasics.length;
+    assert.ok(
+      pauseSpecials.every((p) => p.z >= -3.65) && avgSpecialZ > avgBasicZ,
+      `Special enemy units must stand up front (avgSpecialZ=${avgSpecialZ.toFixed(2)}, avgBasicZ=${avgBasicZ.toFixed(2)})`
+    );
+    for (const sp of pauseSpecials) {
+      const nearbyBasics = pauseBasics.filter((b) => Math.hypot(b.x - sp.x, b.z - sp.z) <= 3.8);
+      assert.ok(
+        nearbyBasics.length >= 1,
+        `Special Pause Menu unit ${sp.kind} must be surrounded by nearby basic units`
+      );
+    }
+    for (const u of pauseFormA) {
+      assert.ok(Math.hypot(u.x - 0, u.z - 1.05) >= 1.95, `Pause unit ${u.kind} must stay clear of Sovereign King dais`);
+    }
+
+    const kingHover = buildPauseUnitTooltip({
+      id: 'pause_king',
+      kind: 'king_fire',
+      realmLevel: 4,
+      customName: 'King Ignar the Scorched',
+    });
+    const militiaHover = buildPauseUnitTooltip({ id: 'pause_m1', kind: 'militia', realmLevel: 4 });
+    assert.equal(kingHover.name, 'King Ignar the Scorched');
+    assert.ok(kingHover.maxHp > UNIT_STATS.king_fire.maxHp, 'Pause hover stats must reflect Realm Level scaling');
+    assert.ok(militiaHover.damage > UNIT_STATS.militia.damage);
+    const pauseHtml = renderPauseEnemyTooltipHtml(kingHover);
+    assert.ok(
+      pauseHtml.includes('King Ignar the Scorched') &&
+        pauseHtml.includes('Armor') &&
+        pauseHtml.includes('DMG') &&
+        pauseHtml.includes('<svg'),
+      'Pause hover tooltip HTML must render name, SVG portrait, HP/MP, Armor, DMG, resistances & traits'
     );
   });
 });

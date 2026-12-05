@@ -53,6 +53,10 @@ import {
   type TalentTreeNodeSpec,
 } from '../core/talentTreeLayout';
 import { KingPortraitRenderer } from './kingPortrait';
+import {
+  renderPauseEnemyTooltipHtml,
+  type PauseEnemyTooltipData,
+} from './pauseSceneSpec';
 import { CharacterShowcaseRenderer } from './characterShowcase';
 import {
   buildCharacterShowcaseRoster,
@@ -481,10 +485,12 @@ export class OverlayManager {
         <canvas class="pause-bg-canvas" id="pause-king-canvas" aria-label="Sovereign King and Level Horde Diorama"></canvas>
         <div class="pause-bg-vignette" aria-hidden="true"></div>
 
+        <div class="gothic-panel pause-enemy-tooltip" id="pause-enemy-tooltip" aria-live="polite"></div>
+
         <div class="pause-king-banner el-${state.activeKingElement}">
           <div class="pause-king-eyebrow">${kingMeta.icon} ${kingMeta.label} · Realm ${state.realmLevel}</div>
           <div class="pause-king-title elem-font ${kingFontClass}">${escapeHtml(state.activeKingName)}</div>
-          <div class="pause-king-sub">Commanding the Forces of ${levelLabel}</div>
+          <div class="pause-king-sub">Commanding the Forces of ${levelLabel} · Hover Forces to Inspect Stats</div>
         </div>
 
         <div class="gothic-panel pause-modal pause-simple gravestone-panel">
@@ -511,13 +517,31 @@ export class OverlayManager {
       </div>
     `;
 
-    // Spin up full-background animated 3D King & current level horde landscape!
+    // Spin up full-background animated 3D King & populated level horde landscape with hover stat tooltips!
     const portraitCanvas = this.root.querySelector('#pause-king-canvas') as HTMLCanvasElement | null;
+    const pauseTooltipEl = this.root.querySelector('#pause-enemy-tooltip') as HTMLElement | null;
     if (portraitCanvas) {
+      let lastHoveredId: string | null = null;
       this.portraitRenderer = new KingPortraitRenderer(portraitCanvas, state.activeKingElement, {
         townTheme: activeTownTheme ?? activeNode?.townTheme,
         specialEvent: activeNode?.specialEvent,
         liveEnemyKinds,
+        realmLevel: state.realmLevel,
+        kingName: state.activeKingName,
+        onHoverChange: (tooltip: PauseEnemyTooltipData | null) => {
+          if (!pauseTooltipEl) return;
+          if (!tooltip) {
+            lastHoveredId = null;
+            pauseTooltipEl.classList.remove('visible');
+            return;
+          }
+          if (tooltip.id !== lastHoveredId) {
+            lastHoveredId = tooltip.id;
+            pauseTooltipEl.style.borderLeftColor = tooltip.accentColor;
+            pauseTooltipEl.innerHTML = renderPauseEnemyTooltipHtml(tooltip);
+          }
+          pauseTooltipEl.classList.add('visible');
+        },
       });
     }
 

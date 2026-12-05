@@ -1,20 +1,26 @@
 import * as THREE from 'three';
 import { buildUnitRig } from '../art/voxelBuilder';
 import { attachWebGLContextRecovery, disposeAuxiliaryRenderer } from '../scene/webglLifecycle';
-import { isFlyingKind, type KingElement, type SpecialEventId, type TownTheme, type UnitKind, type UnitVisualRig } from '../types';
+import type { KingElement, SpecialEventId, TownTheme, UnitKind, UnitVisualRig } from '../types';
 import {
   buildPauseDioramaSpec,
+  buildPauseUnitTooltip,
+  computePauseHordeFormation,
   getPauseLandscapePalette,
+  type PauseEnemyTooltipData,
 } from './pauseSceneSpec';
 
 interface AnimatedPauseUnit {
+  id: string;
   kind: UnitKind;
   rig: UnitVisualRig;
   baseY: number;
   baseRotY: number;
   phase: number;
+  scale: number;
   isKing: boolean;
   isFlying: boolean;
+  tooltip: PauseEnemyTooltipData;
 }
 
 interface LandscapeSpark {
@@ -30,6 +36,9 @@ export interface KingPauseSceneOptions {
   townTheme?: TownTheme | null;
   specialEvent?: SpecialEventId;
   liveEnemyKinds?: readonly UnitKind[];
+  realmLevel?: number;
+  kingName?: string;
+  onHoverChange?: (tooltip: PauseEnemyTooltipData | null) => void;
 }
 
 /**
@@ -45,6 +54,7 @@ export class KingPortraitRenderer {
   private rafId: number | null = null;
   private disposed = false;
   private readonly onResizeHandler: () => void;
+  private readonly cleanupListeners: Array<() => void> = [];
   private readonly detachContextRecovery: () => void;
 
   constructor(canvas: HTMLCanvasElement, element: KingElement, opts?: KingPauseSceneOptions) {
@@ -76,9 +86,9 @@ export class KingPortraitRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(palette.bg);
-    this.scene.fog = new THREE.FogExp2(palette.fog, 0.068);
+    this.scene.fog = new THREE.FogExp2(palette.fog, 0.032);
 
-    this.camera = new THREE.PerspectiveCamera(36, initSize.w / initSize.h, 0.1, 60);
+    this.camera = new THREE.PerspectiveCamera(38, initSize.w / initSize.h, 0.1, 110);
     const updateCameraFraming = (w: number, h: number): void => {
       const aspect = w / Math.max(1, h);
       this.camera.aspect = aspect;
@@ -132,9 +142,9 @@ export class KingPortraitRenderer {
       return m;
     };
 
-    // Grounded landscape terrain plane
+    // Grounded landscape terrain plane (expanded for populated general population & royal guard!)
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(38, 38),
+      new THREE.PlaneGeometry(76, 76),
       new THREE.MeshStandardMaterial({
         color: palette.floor,
         roughness: spec.theme === 'ice' ? 0.45 : 0.95,
@@ -144,6 +154,11 @@ export class KingPortraitRenderer {
     );
     floor.rotation.x = -Math.PI / 2;
     this.scene.add(floor);
+
+    const pauseSeed = Math.floor(Math.random() * 1_000_000) + 1;
+    const placements = computePauseHordeFormation(spec.hordeKinds, pauseSeed);
+    const deepestZ = placements.reduce((minZ, p) => Math.min(minZ, p.z), -5.0);
+    const fenceZ = Math.min(-8.4, deepestZ - 2.6);
 
     // Royal stone dais & glowing sovereign rune ring beneath the mounted King
     const daisSlab = addBox(this.scene, 3.1, 0.14, 2.8, 0, 0.07, 1.05, palette.stone);
@@ -163,34 +178,34 @@ export class KingPortraitRenderer {
     daisRing.position.set(0, 0.15, 1.05);
     this.scene.add(daisRing);
 
-    // Distant gothic citadel fence, fortress pillars & royal banner silhouette (mirroring Character Screen framing!)
-    for (let i = -7; i <= 7; i++) {
-      const fx = i * 1.15;
-      addBox(this.scene, 0.08, 1.9, 0.08, fx, 0.95, -6.4, 0x232630);
+    // Distant gothic citadel fence, fortress pillars & royal banner silhouette behind the full army
+    for (let i = -14; i <= 14; i++) {
+      const fx = i * 1.2;
+      addBox(this.scene, 0.08, 1.9, 0.08, fx, 0.95, fenceZ, 0x232630);
     }
-    addBox(this.scene, 16.4, 0.1, 0.1, 0, 1.65, -6.4, 0x2a2d38);
-    addBox(this.scene, 16.4, 0.1, 0.1, 0, 0.65, -6.4, 0x2a2d38);
+    addBox(this.scene, 34.0, 0.1, 0.1, 0, 1.65, fenceZ, 0x2a2d38);
+    addBox(this.scene, 34.0, 0.1, 0.1, 0, 0.65, fenceZ, 0x2a2d38);
 
     // Twin fortress gate towers behind the King's horde
-    for (const px of [-3.6, 3.6]) {
-      addBox(this.scene, 0.85, 4.2, 0.85, px, 2.1, -6.2, palette.stone);
-      addBox(this.scene, 1.05, 0.3, 1.05, px, 4.25, -6.2, palette.stone);
-      addBox(this.scene, 0.28, 0.38, 0.28, px, 4.6, -6.2, palette.flameCore, palette.glow, 2.2);
+    for (const px of [-4.2, 4.2]) {
+      addBox(this.scene, 0.85, 4.2, 0.85, px, 2.1, fenceZ + 0.2, palette.stone);
+      addBox(this.scene, 1.05, 0.3, 1.05, px, 4.25, fenceZ + 0.2, palette.stone);
+      addBox(this.scene, 0.28, 0.38, 0.28, px, 4.6, fenceZ + 0.2, palette.flameCore, palette.glow, 2.2);
       // Hanging royal banner
-      addBox(this.scene, 0.48, 1.55, 0.08, px, 2.5, -5.72, palette.rim, palette.rim, 0.32);
+      addBox(this.scene, 0.48, 1.55, 0.08, px, 2.5, fenceZ + 0.68, palette.rim, palette.rim, 0.32);
     }
 
     // Distant central fortress spire silhouette
-    addBox(this.scene, 2.4, 5.2, 1.4, 0, 2.6, -9.8, 0x1b1924);
-    addBox(this.scene, 1.2, 2.4, 1.1, 0, 6.2, -9.8, 0x221f2e);
-    addBox(this.scene, 0.34, 0.9, 0.15, 0, 3.6, -9.05, palette.glow, palette.glow, 1.8);
+    addBox(this.scene, 2.8, 5.8, 1.6, 0, 2.9, fenceZ - 3.6, 0x1b1924);
+    addBox(this.scene, 1.4, 2.8, 1.2, 0, 6.8, fenceZ - 3.6, 0x221f2e);
+    addBox(this.scene, 0.38, 1.0, 0.16, 0, 4.0, fenceZ - 2.75, palette.glow, palette.glow, 1.8);
 
     // Celestial moon / eclipse disc in the upper backdrop
     const moonMesh = new THREE.Mesh(
-      new THREE.CircleGeometry(1.15, 28),
+      new THREE.CircleGeometry(1.55, 28),
       new THREE.MeshBasicMaterial({ color: palette.key, transparent: true, opacity: 0.66 })
     );
-    moonMesh.position.set(-4.2, 5.2, -12.5);
+    moonMesh.position.set(-4.6, 6.4, fenceZ - 8.5);
     this.scene.add(moonMesh);
 
     // Biome-themed landscape props flanking the left & right horizon
@@ -199,10 +214,10 @@ export class KingPortraitRenderer {
     // 4 Flaming Gothic Braziers (tinted to the King's element, matching Character Screen ambiance!)
     const brazierFlames: Array<{ outer: THREE.Mesh; core: THREE.Mesh; light: THREE.PointLight; phase: number }> = [];
     const brazierCoords: Array<[number, number]> = [
-      [-2.85, -4.1],
-      [2.85, -4.1],
-      [-4.65, -1.4],
-      [4.65, -1.4],
+      [-3.2, -4.4],
+      [3.2, -4.4],
+      [-5.4, -1.4],
+      [5.4, -1.4],
     ];
     for (let i = 0; i < brazierCoords.length; i++) {
       const [bx, bz] = brazierCoords[i];
@@ -237,62 +252,174 @@ export class KingPortraitRenderer {
       brazierFlames.push({ outer, core, light: bLight, phase: i * 1.55 });
     }
 
-    // Build grounded Sovereign King center-front on the royal dais
+    // Build grounded Sovereign King center-front on the royal dais + populated randomized enemy horde!
     const animatedUnits: AnimatedPauseUnit[] = [];
+    const unitById = new Map<string, AnimatedPauseUnit>();
+    const tagPauseUnitMeshes = (rootObj: THREE.Object3D, unitId: string): void => {
+      rootObj.traverse((node) => {
+        node.userData.pauseUnitId = unitId;
+      });
+    };
+
     const kingScale = spec.kingKind === 'omniking' ? 1.24 : 1.16;
     const kingRig = buildUnitRig(spec.kingKind, kingScale, 'enemy');
+    if (kingRig.hpBarBg) kingRig.hpBarBg.visible = false;
     kingRig.root.position.set(0, 0.14, 1.05);
     this.scene.add(kingRig.root);
-    animatedUnits.push({
+    const kingTooltip = buildPauseUnitTooltip({
+      id: 'pause_king',
+      kind: spec.kingKind,
+      realmLevel: opts?.realmLevel,
+      customName: opts?.kingName,
+    });
+    const kingEntry: AnimatedPauseUnit = {
+      id: 'pause_king',
       kind: spec.kingKind,
       rig: kingRig,
       baseY: 0.14,
       baseRotY: 0.18,
       phase: 0,
+      scale: kingScale,
       isKing: true,
       isFlying: false,
-    });
+      tooltip: kingTooltip,
+    };
+    tagPauseUnitMeshes(kingRig.root, kingEntry.id);
+    unitById.set(kingEntry.id, kingEntry);
+    animatedUnits.push(kingEntry);
 
-    // Build the King's enemy horde from the current level in tiered curved ranks behind the King!
-    const hordeSlots: Array<[number, number, number]> = [
-      [-1.75, -0.55, 0.26],
-      [1.75, -0.55, -0.26],
-      [-0.95, -1.65, 0.14],
-      [0.95, -1.65, -0.14],
-      [-2.95, -1.95, 0.34],
-      [2.95, -1.95, -0.34],
-      [0.0, -2.75, 0.0],
-      [-1.85, -3.25, 0.22],
-      [1.85, -3.25, -0.22],
-    ];
-
-    for (let i = 0; i < Math.min(spec.hordeKinds.length, hordeSlots.length); i++) {
-      const kind = spec.hordeKinds[i];
-      const [hx, hz, rotY] = hordeSlots[i];
-      const flying = isFlyingKind(kind);
-      const isHeavy =
-        kind === 'giant' ||
-        kind === 'ogre' ||
-        kind === 'yeti' ||
-        kind === 'two_headed_ogre' ||
-        kind === 'hill_giant_king' ||
-        kind === 'bear_king' ||
-        kind === 'squirrel_king';
-      const isSmall = kind === 'squirrel' || kind === 'spider' || kind === 'snake' || kind === 'bat';
-      const scale = isHeavy ? 1.18 : isSmall ? 0.85 : 0.98;
-      const rig = buildUnitRig(kind, scale, 'enemy');
-      const baseY = flying ? 1.55 : 0;
-      rig.root.position.set(hx, baseY, hz);
-      rig.body.rotation.y = rotY;
+    // Build special units up front surrounded by the randomized general population!
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      const rig = buildUnitRig(p.kind, p.scale, 'enemy');
+      if (rig.hpBarBg) rig.hpBarBg.visible = false;
+      rig.root.position.set(p.x, p.baseY, p.z);
+      rig.body.rotation.y = p.rotY;
       this.scene.add(rig.root);
-      animatedUnits.push({
-        kind,
+      const tooltip = buildPauseUnitTooltip({
+        id: p.id,
+        kind: p.kind,
+        realmLevel: opts?.realmLevel,
+      });
+      const entry: AnimatedPauseUnit = {
+        id: p.id,
+        kind: p.kind,
         rig,
-        baseY,
-        baseRotY: rotY,
-        phase: 0.75 + i * 0.9,
+        baseY: p.baseY,
+        baseRotY: p.rotY,
+        phase: 0.75 + i * 0.65,
+        scale: p.scale,
         isKing: false,
-        isFlying: flying,
+        isFlying: p.isFlying,
+        tooltip,
+      };
+      tagPauseUnitMeshes(rig.root, entry.id);
+      unitById.set(entry.id, entry);
+      animatedUnits.push(entry);
+    }
+
+    // Glowing hover highlight ring beneath the inspected enemy / Sovereign King
+    const hoverRingMat = new THREE.MeshBasicMaterial({
+      color: palette.glow,
+      transparent: true,
+      opacity: 0.74,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hoverRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.84, 28), hoverRingMat);
+    hoverRing.rotation.x = -Math.PI / 2;
+    hoverRing.position.y = 0.05;
+    hoverRing.visible = false;
+    this.scene.add(hoverRing);
+
+    // 3D Raycast + projected screen-space fallback hover picking for Sovereign King & enemy horde!
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const projVec = new THREE.Vector3();
+    const unitRoots = animatedUnits.map((u) => u.rig.root);
+    let hoveredUnitId: string | null = null;
+
+    const setHoveredUnit = (entry: AnimatedPauseUnit | null): void => {
+      const nextId = entry?.id ?? null;
+      if (nextId === hoveredUnitId) return;
+      hoveredUnitId = nextId;
+      if (entry) {
+        hoverRing.visible = true;
+        const rScale = Math.max(0.85, entry.scale * 0.94);
+        hoverRing.scale.set(rScale, rScale, 1);
+        hoverRing.position.set(entry.rig.root.position.x, entry.isKing ? 0.16 : 0.05, entry.rig.root.position.z);
+        hoverRingMat.color.set(entry.tooltip.accentColor);
+        canvas.style.cursor = 'pointer';
+        opts?.onHoverChange?.(entry.tooltip);
+      } else {
+        hoverRing.visible = false;
+        canvas.style.cursor = 'default';
+        opts?.onHoverChange?.(null);
+      }
+    };
+
+    const pickPauseUnit = (clientX: number, clientY: number): AnimatedPauseUnit | null => {
+      if (!opts?.onHoverChange || unitById.size === 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+        return null;
+      }
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, this.camera);
+      const hits = raycaster.intersectObjects(unitRoots, true);
+      for (let i = 0; i < hits.length; i++) {
+        let cur: THREE.Object3D | null = hits[i].object;
+        while (cur) {
+          const uid = cur.userData?.pauseUnitId as string | undefined;
+          if (uid) {
+            const found = unitById.get(uid);
+            if (found) return found;
+          }
+          cur = cur.parent;
+        }
+      }
+      // Generous screen-space fallback so slim archers, squirrels, goblins & flying units are easy to hover
+      let best: AnimatedPauseUnit | null = null;
+      let bestDistSq = Infinity;
+      const localX = clientX - rect.left;
+      const localY = clientY - rect.top;
+      for (let i = 0; i < animatedUnits.length; i++) {
+        const entry = animatedUnits[i];
+        projVec.set(
+          entry.rig.root.position.x,
+          entry.rig.root.position.y + 0.78 * entry.scale,
+          entry.rig.root.position.z
+        );
+        projVec.project(this.camera);
+        if (projVec.z < -1 || projVec.z > 1) continue;
+        const sx = (projVec.x * 0.5 + 0.5) * rect.width;
+        const sy = (-projVec.y * 0.5 + 0.5) * rect.height;
+        const hitR = Math.max(22, Math.min(62, 26 * entry.scale));
+        const dSq = (localX - sx) * (localX - sx) + (localY - sy) * (localY - sy);
+        if (dSq <= hitR * hitR && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = entry;
+        }
+      }
+      return best;
+    };
+
+    if (opts?.onHoverChange) {
+      const onPtrMove = (e: PointerEvent): void => {
+        if (e.target === canvas) {
+          setHoveredUnit(pickPauseUnit(e.clientX, e.clientY));
+        } else if (hoveredUnitId !== null) {
+          setHoveredUnit(null);
+        }
+      };
+      const onPtrLeave = (): void => setHoveredUnit(null);
+      window.addEventListener('pointermove', onPtrMove);
+      canvas.addEventListener('pointerleave', onPtrLeave);
+      this.cleanupListeners.push(() => {
+        window.removeEventListener('pointermove', onPtrMove);
+        canvas.removeEventListener('pointerleave', onPtrLeave);
       });
     }
 
@@ -339,14 +466,14 @@ export class KingPortraitRenderer {
       last = now;
       elapsed += dt;
 
-      // Subtle living camera drift framing the King & horde cleanly left-of-center on desktop
-      // so the right-side Pause Runestone never blocks the Sovereign or their army!
+      // Wider elevated living camera drift framing the King, upfront specials & surrounding population
+      // cleanly left-of-center on desktop so the right-side Pause Runestone never blocks the army!
       const isWide = (canvas.clientWidth || window.innerWidth) >= 920;
-      const offsetX = isWide ? 1.85 : 0.0;
-      const camSwayX = Math.sin(elapsed * 0.34) * 0.42;
-      const camSwayY = Math.sin(elapsed * 0.48) * 0.14;
-      this.camera.position.set(offsetX + 0.55 + camSwayX, 3.15 + camSwayY, isWide ? 8.35 : 9.4);
-      this.camera.lookAt(offsetX - 0.15, 1.38, -1.05);
+      const offsetX = isWide ? 2.4 : 0.0;
+      const camSwayX = Math.sin(elapsed * 0.32) * 0.45;
+      const camSwayY = Math.sin(elapsed * 0.46) * 0.14;
+      this.camera.position.set(offsetX + 0.55 + camSwayX, 4.15 + camSwayY, isWide ? 11.4 : 12.6);
+      this.camera.lookAt(offsetX - 0.35, 1.45, -1.95);
 
       // Animate King and every level horde unit
       for (let i = 0; i < animatedUnits.length; i++) {
@@ -368,8 +495,12 @@ export class KingPortraitRenderer {
         }
       }
 
-      // Pulse royal dais ring & elemental braziers
+      // Pulse royal dais ring, hover ring & elemental braziers
       daisRing.rotation.z = elapsed * 0.25;
+      if (hoverRing.visible) {
+        hoverRing.rotation.z = -elapsed * 1.8;
+        hoverRingMat.opacity = 0.56 + Math.sin(elapsed * 5.2) * 0.22;
+      }
       heroGlow.intensity = 5.6 + Math.sin(elapsed * 4.8) * 1.25;
       for (let i = 0; i < brazierFlames.length; i++) {
         const bf = brazierFlames[i];
@@ -490,6 +621,8 @@ export class KingPortraitRenderer {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const fn of this.cleanupListeners) fn();
+    this.cleanupListeners.length = 0;
     this.detachContextRecovery();
     window.removeEventListener('resize', this.onResizeHandler);
     if (this.rafId !== null) {
