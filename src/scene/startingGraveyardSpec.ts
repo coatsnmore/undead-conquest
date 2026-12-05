@@ -56,6 +56,7 @@ export const GRAVEYARD_BIOME_LANDMARKS: Record<string, GraveyardBiomeLandmarkSpe
   fire: { id: 'flaming_sarcophagus', label: 'Flaming Sarcophagus', accentHex: 0xff6b24 },
   temple: { id: 'wizard_tower', label: 'Arcane Wizard Tower', accentHex: 0xc77dff },
   cave: { id: 'skeleton_remains', label: 'Ancient Skeleton Remains', accentHex: 0xd9d2c5 },
+  plains: { id: 'savanna_bone_mound', label: 'Sun-Bleached Savanna Bone Mound', accentHex: 0xe6be78 },
   mountain: { id: 'granite_cairn_crypt', label: 'Granite Cairn Crypt', accentHex: 0x9ec8f0 },
   lightning: { id: 'storm_spire_tomb', label: 'Storm-Struck Spire Tomb', accentHex: 0x8af0ff },
   neutral: { id: 'village_mausoleum', label: 'Weathered Village Mausoleum', accentHex: 0xd4be98 },

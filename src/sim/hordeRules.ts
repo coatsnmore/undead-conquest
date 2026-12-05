@@ -138,7 +138,13 @@ export function computeBossKillGoldReward(kind: UnitKind): number {
   if (kind === 'dragon_fire' || kind === 'dragon_ice' || kind === 'dragon_lightning') {
     return 55;
   }
-  if (kind === 'two_headed_ogre' || kind === 'hill_giant_king') {
+  if (kind === 'abyssal_demon') {
+    return 150;
+  }
+  if (kind === 'earth_elemental') {
+    return 95;
+  }
+  if (kind === 'two_headed_ogre' || kind === 'hill_giant_king' || kind === 'lion_king') {
     return 75;
   }
   return BOSS_KILL_MIN_GOLD;
@@ -495,6 +501,27 @@ export function getBossDialogue(kind: UnitKind, bossName: string, playerName?: s
         colorHex: 0xd8be8c,
         colorCss: '#e2cba0',
       };
+    case 'lion_king':
+      return {
+        role: 'Lion King · Sovereign of the Dust Plains',
+        quote: `"Hear my roar across the dust bowl, ${hero}! On two legs I pronounce your doom — on four I hunt your bones! Pride, tear them apart!"`,
+        colorHex: 0xe6a639,
+        colorCss: '#ffd166',
+      };
+    case 'abyssal_demon':
+      return {
+        role: 'Abyssal Arch-Demon · Lord of the Rift',
+        quote: `"Foolish ${hero}! You dared break the arcane seal! My imps and hellhounds will feast upon your marrow!"`,
+        colorHex: 0xff2846,
+        colorCss: '#ff4757',
+      };
+    case 'earth_elemental':
+      return {
+        role: 'Ancient Earth Colossus',
+        quote: `"THE BEDROCK WAKES, ${hero}! STONE, THUNDER, AND MAGMA SHALL SHATTER YOUR BONES!"`,
+        colorHex: 0xd9a452,
+        colorCss: '#d9a452',
+      };
     default:
       return {
         role: 'Town Champion',
@@ -648,6 +675,34 @@ export const HILL_GIANT_CLUB_CONE = {
   cooldownSec: 4.5,
   allyCooldownSec: 5.2,
 } as const;
+
+export const LION_KING_TUNING = {
+  roarBetrayDurationSec: 7.5,
+  roarBetrayRatio: 0.35,
+  roarMinTurned: 2,
+  roarRadius: 18.0,
+  pounceMinRange: 5.5,
+  pounceMaxRange: 20.0,
+  pouncePeakAlt: 3.4,
+  pounceRetreatDist: 7.8,
+  summonPrideCount: 3,
+  maxPrideLions: 9,
+  specialCooldownSec: 4.4,
+  prowlSpeedMult: 1.24,
+} as const;
+
+export function computeLionKingPosture(
+  isTalkingOrRoaring: boolean,
+  isRunning: boolean
+): { stance: 'bipedal' | 'quadruped'; torsoPitchRad: number } {
+  if (isTalkingOrRoaring) {
+    return { stance: 'bipedal', torsoPitchRad: 0 };
+  }
+  if (isRunning) {
+    return { stance: 'quadruped', torsoPitchRad: 0.78 };
+  }
+  return { stance: 'bipedal', torsoPitchRad: 0.1 };
+}
 
 export function isTargetInClubCone(
   originX: number,
@@ -1036,6 +1091,8 @@ export const BOSS_UNIT_KINDS: ReadonlySet<UnitKind> = new Set([
   'goblin_king',
   'two_headed_ogre',
   'hill_giant_king',
+  'lion_king',
+  'abyssal_demon',
   'arcane_archmage',
   'rival_necromancer',
   'dragon_fire',
@@ -1216,6 +1273,22 @@ export const BOSS_CROWN_SPECS: Readonly<
     bandHeight: 0.22,
     spireCount: 5,
     maxSpireHeight: 0.56,
+  },
+  lion_king: {
+    tier: 'sovereign',
+    crownScale: 1.48,
+    bandWidth: 0.54,
+    bandHeight: 0.18,
+    spireCount: 5,
+    maxSpireHeight: 0.48,
+  },
+  abyssal_demon: {
+    tier: 'sovereign',
+    crownScale: 1.56,
+    bandWidth: 0.58,
+    bandHeight: 0.2,
+    spireCount: 5,
+    maxSpireHeight: 0.6,
   },
   rival_necromancer: {
     tier: 'coronet',

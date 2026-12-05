@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { buildUnitRig, PALETTE } from '../art/voxelBuilder';
+import { attachRuneTattoosToRig, buildUnitRig, PALETTE } from '../art/voxelBuilder';
 import { attachWebGLContextRecovery, disposeAuxiliaryRenderer } from '../scene/webglLifecycle';
-import type { UnitKind, UnitVisualRig } from '../types';
+import type { RuneId, UnitKind, UnitVisualRig } from '../types';
 import {
   CHARACTER_GRAVEYARD_SCENERY_SPEC,
   CHARACTER_SHOWCASE_CAMERA_BOX,
@@ -19,6 +19,7 @@ export interface CharacterShowcaseOptions {
   hordeEntries?: ShowcaseRosterEntry[];
   onHoverChange?: (tooltip: HordeHoverTooltipData | null) => void;
   interactive?: boolean;
+  runes?: readonly RuneId[];
 }
 
 interface AnimatedUnitEntry {
@@ -456,6 +457,7 @@ export class CharacterShowcaseRenderer {
     };
 
     const heroRig = buildUnitRig('necromancer', 1.26, 'player');
+    attachRuneTattoosToRig(heroRig, options?.runes);
     heroRig.root.position.set(0, 0, 1.1);
     this.scene.add(heroRig.root);
     const heroAnimated: AnimatedUnitEntry = {

@@ -1,6 +1,8 @@
 import './style.css';
 import {
+  buildAbyssalDemonRewards,
   buildDragonChoiceRewards,
+  buildEndlessMilestoneRewards,
   buildKingSlayRewards,
   buildNodeRewards,
   buildShopItems,
@@ -34,6 +36,7 @@ import {
 import { telemetry } from './core/telemetry';
 import { ROYAL_GOLD_ACCRUAL } from './sim/hordeRules';
 import { ArenaScene } from './scene/arenaScene';
+import { ARCANE_DEMON_PORTAL_TUNING } from './sim/biomeVariants';
 import { sound } from './sim/audio';
 import { GameEngine } from './sim/engine';
 import type {
@@ -320,6 +323,42 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
       });
     }
   },
+  onEndlessMilestoneBoon: (floor, bossName, theme) => {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    engine.paused = true;
+    const rewards = buildEndlessMilestoneRewards(campaignState, floor);
+    const pseudoNode: CampaignNode = {
+      id: `endless_area_${floor}`,
+      tier: Math.min(4, floor),
+      lane: 0,
+      name: `Endless Area ${floor} Cleared`,
+      type: 'graveyard',
+      townTheme: theme,
+      nextIds: [],
+      cleared: true,
+      bossName,
+    };
+    overlays.showRewards(pseudoNode, rewards, false, false);
+  },
+  onAbyssalDemonSlain: (demonName) => {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    engine.paused = true;
+    const rewards = buildAbyssalDemonRewards(campaignState);
+    const pseudoNode: CampaignNode = {
+      id: 'abyssal_demon_reward',
+      tier: 3,
+      lane: 1,
+      name: `${demonName} Vanquished`,
+      type: 'shrine',
+      townTheme: 'temple',
+      nextIds: [],
+      cleared: true,
+      bossName: demonName,
+    };
+    overlays.showRewards(pseudoNode, rewards, false, false);
+  },
   onNodeVictory: (node) => handleNodeVictory(node),
   onDefeat: (reason, deathReplay) => {
     inputManager.resetAll();
@@ -389,6 +428,30 @@ const overlays = new OverlayManager(overlayRoot, {
       overlays.showTalentTree(slot, 'world', undefined, true);
     };
     ensureSlotNamedThen(store.activeSlot, startNow);
+  },
+  onStartExpedition: (difficulty: Difficulty) => {
+    const startExpNow = (): void => {
+      inputManager.resetAll();
+      sound.unlockAndStartMusic();
+      sound.setMusicMood('title');
+      const slot = getActiveSlot(store);
+      campaignState = createInitialCampaignState(
+        'expedition',
+        difficulty,
+        slot.talents,
+        slot.slotIndex,
+        slot.characterName
+      );
+      saveCampaignSnapshot(store, campaignState);
+      telemetry.startRun({
+        mode: 'expedition',
+        difficulty,
+        saveSlot: slot.slotIndex,
+        talents: slot.talents,
+      });
+      overlays.showTalentTree(slot, 'world', undefined, true);
+    };
+    ensureSlotNamedThen(store.activeSlot, startExpNow);
   },
   onResumeSavedRun: () => {
     inputManager.resetAll();
@@ -575,6 +638,28 @@ const overlays = new OverlayManager(overlayRoot, {
     inputManager.resetAll();
     option.apply(campaignState);
     telemetry.log('reward_pick', { id: option.id, title: option.title, isKingReward });
+    if (option.id.startsWith('abyssal_')) {
+      if (option.id === 'abyssal_soul_forge') {
+        awardTalentPoints(getActiveSlot(store), ARCANE_DEMON_PORTAL_TUNING.soulForgeTalentPoints);
+        saveStore(store);
+      }
+      if (option.id === 'abyssal_riftlord_legion') {
+        engine.spawnAbyssalRewardGolem();
+      }
+      engine.applyLiveCampaignStatsToPlayer();
+      overlays.hide();
+      engine.paused = false;
+      hud.showBanner('🔥 RARE ABYSSAL REWARD CLAIMED — YOU MAY NOW PROCEED!', 4500);
+      return;
+    }
+    if (campaignState.mode === 'skirmish') {
+      engine.applyLiveCampaignStatsToPlayer();
+      overlays.hide();
+      engine.paused = false;
+      const nextFloor = (campaignState.endlessFloor ?? 1) + 1;
+      hud.showBanner(`🌀 BOON CLAIMED — WALK INTO THE NECROTIC PORTAL TO ENTER AREA ${nextFloor}!`, 4500);
+      return;
+    }
     campaignState.startingSkeletons = Math.min(
       campaignState.skeletonCap,
       Math.max(campaignState.startingSkeletons, Math.ceil(campaignState.skeletonCap * 0.65))

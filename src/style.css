@@ -555,11 +555,13 @@ body.pseudo-fullscreen #app {
   z-index: 1;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 12px 0 14px;
+  gap: 10px;
+  margin: 12px 0 16px;
+  align-items: end;
 }
 
 .save-slot-card {
+  position: relative;
   cursor: pointer;
   padding: 10px 12px;
   background: rgba(18, 15, 22, 0.9);
@@ -567,28 +569,89 @@ body.pseudo-fullscreen #app {
   color: var(--text-bone);
   text-align: left;
   font-family: 'Trebuchet MS', sans-serif;
-  transition: all 0.14s ease;
+  transition: all 0.16s ease;
+}
+
+.save-slot-card.save-slot-gravestone {
+  border-radius: 44px 44px 5px 5px;
+  padding: 13px 10px 16px;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 18%, rgba(128, 134, 146, 0.22) 0%, transparent 62%),
+    linear-gradient(180deg, #3c4048 0%, #2a2d34 42%, #1d1f25 82%, #16181c 100%);
+  border: 2px solid #595e68;
+  border-bottom: 4px solid #2b3828;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -8px 12px rgba(0, 0, 0, 0.62),
+    0 6px 14px rgba(0, 0, 0, 0.65);
+  overflow: visible;
+}
+
+.save-slot-card.save-slot-gravestone::before {
+  content: '';
+  position: absolute;
+  inset: 5px 6px 10px;
+  border-radius: 38px 38px 3px 3px;
+  border: 1px solid rgba(205, 212, 224, 0.16);
+  pointer-events: none;
+}
+
+.gravestone-slot-crest {
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: rgba(214, 218, 226, 0.62);
+  margin-bottom: 4px;
+  text-shadow: 0 1px 2px #000;
+}
+
+.gravestone-slot-plinth {
+  position: absolute;
+  left: -5px;
+  right: -5px;
+  bottom: -6px;
+  height: 7px;
+  border-radius: 3px 3px 2px 2px;
+  background: linear-gradient(180deg, #3a4538 0%, #26292e 55%, #15171a 100%);
+  border: 1px solid #4d554c;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
 }
 
 .save-slot-card:hover {
   border-color: var(--border-gold);
+  transform: translateY(-2px);
 }
 
 .save-slot-card.selected {
   border-color: #ffd166;
-  background: linear-gradient(180deg, rgba(52, 40, 22, 0.75) 0%, rgba(20, 15, 14, 0.95) 100%);
-  box-shadow: 0 0 14px rgba(255, 209, 102, 0.32);
+  background:
+    radial-gradient(ellipse at 50% 20%, rgba(255, 209, 102, 0.22) 0%, transparent 64%),
+    linear-gradient(180deg, #4b4334 0%, #302a22 45%, #1d1a16 86%, #161412 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 234, 168, 0.25),
+    inset 0 -8px 12px rgba(0, 0, 0, 0.68),
+    0 0 18px rgba(255, 209, 102, 0.36);
+}
+
+.save-slot-card.selected .gravestone-slot-crest {
+  color: #ffd166;
+  text-shadow: 0 0 8px rgba(255, 209, 102, 0.65);
 }
 
 .save-slot-head {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
   font-size: 12px;
   margin-bottom: 4px;
 }
 
 .save-slot-meta {
-  font-size: 11px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -2036,6 +2099,100 @@ body.pseudo-fullscreen #app {
   to {
     box-shadow: 0 0 24px rgba(255, 209, 102, 0.78);
   }
+}
+
+/* Etched Body Runes (HUD & Character Screen) + Contextual Channel/Portal Prompt */
+.hud-rune-strip {
+  position: absolute;
+  left: 18px;
+  bottom: 162px;
+  z-index: 12;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  pointer-events: auto;
+  border-color: rgba(255, 209, 102, 0.55);
+}
+
+.hud-rune-label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: #d8be8c;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.hud-rune-badge {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid #ffd166;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.12), rgba(14, 15, 20, 0.92));
+  font-size: 15px;
+  font-weight: 800;
+  text-shadow: 0 0 8px currentColor;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+.hud-interact-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 176px;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f3ead8;
+  border-color: rgba(120, 224, 143, 0.72);
+  background: rgba(14, 18, 22, 0.88);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.char-rune-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.char-rune-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  background: rgba(16, 18, 24, 0.72);
+}
+
+.char-rune-glyph {
+  font-size: 20px;
+  font-weight: 800;
+  width: 24px;
+  text-align: center;
+  text-shadow: 0 0 10px currentColor;
+}
+
+.char-rune-info {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #cbbda6;
+}
+
+.char-rune-empty {
+  font-size: 11px;
+  color: #9e9484;
+  line-height: 1.45;
+  font-style: italic;
 }
 
 /* Boss Intro & Ascension Cutscene Dialogue Bar */
@@ -4478,13 +4635,14 @@ body.touch-ui-active .controls-hint {
 
 .save-slot-wrap .save-slot-card {
   width: 100%;
-  padding-right: 28px;
+  padding-right: 10px;
 }
 
 .save-slot-rename-btn {
   position: absolute;
-  right: 5px;
-  bottom: 5px;
+  right: 4px;
+  bottom: 4px;
+  z-index: 2;
   width: 22px;
   height: 22px;
   border-radius: 4px;

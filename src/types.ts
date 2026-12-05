@@ -10,6 +10,14 @@ export type UnitKind =
   | 'skeleton_brute'
   | 'skeleton_mage'
   | 'skeleton_ghost'
+  | 'spirit_neutral'
+  | 'spirit_fire'
+  | 'spirit_ice'
+  | 'spirit_lightning'
+  | 'spirit_forest'
+  | 'spirit_cave'
+  | 'spirit_arcane'
+  | 'spirit_mountain'
   | 'ally_bat'
   | 'ally_spider'
   | 'apprentice_fire'
@@ -62,6 +70,48 @@ export type UnitKind =
   | 'gryphon'
   | 'gargoyle'
   | 'goblin_king'
+  | 'bison'
+  | 'zebra'
+  | 'elephant'
+  | 'monkey'
+  | 'plains_shaman'
+  | 'lion'
+  | 'lion_king'
+  // 30 Thematic Biome Enemy Variants (3 per TownTheme)
+  | 'town_halberdier'
+  | 'plague_alchemist'
+  | 'hound_master'
+  | 'mountain_ram'
+  | 'stone_slinger'
+  | 'rune_dwarf'
+  | 'cave_troll'
+  | 'spore_shaman'
+  | 'tunnel_stalker'
+  | 'hyena_raider'
+  | 'rhino_charger'
+  | 'vulture_swooper'
+  | 'briar_ent'
+  | 'thorn_sprite'
+  | 'dire_boar'
+  | 'arcane_sentinel'
+  | 'spell_weaver'
+  | 'void_acolyte'
+  | 'magma_hound'
+  | 'cinder_archer'
+  | 'obsidian_knight'
+  | 'frost_wisp'
+  | 'glacial_golem'
+  | 'winter_wolf'
+  | 'storm_valkyrie'
+  | 'volt_hound'
+  | 'tesla_acolyte'
+  | 'imperial_paladin'
+  | 'astral_mage'
+  | 'aegis_warden'
+  // Rare Giant Earth Elemental + Arcane Portal Arch-Demon & Hellish Beasts
+  | 'earth_elemental'
+  | 'abyssal_demon'
+  | 'hell_hound'
   | 'chicken'
   | 'cleric'
   | 'mage'
@@ -100,6 +150,29 @@ export function isSkeletonKind(kind: UnitKind): kind is SkeletonKind | 'skeleton
   );
 }
 
+export type SpiritKind =
+  | 'spirit_neutral'
+  | 'spirit_fire'
+  | 'spirit_ice'
+  | 'spirit_lightning'
+  | 'spirit_forest'
+  | 'spirit_cave'
+  | 'spirit_arcane'
+  | 'spirit_mountain';
+
+export function isSpiritKind(kind: UnitKind): kind is SpiritKind {
+  return (
+    kind === 'spirit_neutral' ||
+    kind === 'spirit_fire' ||
+    kind === 'spirit_ice' ||
+    kind === 'spirit_lightning' ||
+    kind === 'spirit_forest' ||
+    kind === 'spirit_cave' ||
+    kind === 'spirit_arcane' ||
+    kind === 'spirit_mountain'
+  );
+}
+
 export function isFlyingKind(kind: UnitKind): boolean {
   return (
     kind === 'bat' ||
@@ -108,7 +181,11 @@ export function isFlyingKind(kind: UnitKind): boolean {
     kind === 'lightning_eagle' ||
     kind === 'fire_elemental' ||
     kind === 'gryphon' ||
-    kind === 'gargoyle'
+    kind === 'gargoyle' ||
+    kind === 'vulture_swooper' ||
+    kind === 'thorn_sprite' ||
+    kind === 'frost_wisp' ||
+    kind === 'storm_valkyrie'
   );
 }
 
@@ -117,7 +194,7 @@ export function isFlyingKind(kind: UnitKind): boolean {
  * but they are bound to the burial ground and can NEVER be recruited into the persistent roster.
  */
 export function isRecruitableUnitKind(kind: UnitKind): boolean {
-  return kind !== 'skeleton_ghost';
+  return kind !== 'skeleton_ghost' && !isSpiritKind(kind);
 }
 
 export type DragonElement = 'fire' | 'ice' | 'lightning';
@@ -131,6 +208,7 @@ export type TownTheme =
   | 'lightning'
   | 'temple'
   | 'forest'
+  | 'plains'
   | 'omni';
 
 export type SpecialEventId =
@@ -1167,6 +1245,536 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     threatPriority: 3.0,
     scale: 1.18,
   },
+  spirit_neutral: {
+    maxHp: 145,
+    speed: 4.9,
+    radius: 0.52,
+    damage: 24,
+    attackRange: 8.6,
+    attackCooldown: 1.2,
+    armor: 3,
+    threatPriority: 2.4,
+    scale: 1.06,
+  },
+  spirit_fire: {
+    maxHp: 135,
+    speed: 5.2,
+    radius: 0.52,
+    damage: 32,
+    attackRange: 9.2,
+    attackCooldown: 1.15,
+    armor: 2,
+    threatPriority: 2.6,
+    scale: 1.12,
+  },
+  spirit_ice: {
+    maxHp: 165,
+    speed: 4.5,
+    radius: 0.54,
+    damage: 25,
+    attackRange: 9.4,
+    attackCooldown: 1.25,
+    armor: 4,
+    threatPriority: 2.5,
+    scale: 1.12,
+  },
+  spirit_lightning: {
+    maxHp: 130,
+    speed: 6.1,
+    radius: 0.5,
+    damage: 28,
+    attackRange: 9.6,
+    attackCooldown: 1.0,
+    armor: 2,
+    threatPriority: 2.7,
+    scale: 1.08,
+  },
+  spirit_forest: {
+    maxHp: 150,
+    speed: 5.0,
+    radius: 0.52,
+    damage: 24,
+    attackRange: 9.0,
+    attackCooldown: 1.18,
+    armor: 3,
+    threatPriority: 2.5,
+    scale: 1.1,
+  },
+  spirit_cave: {
+    maxHp: 175,
+    speed: 4.7,
+    radius: 0.56,
+    damage: 27,
+    attackRange: 7.4,
+    attackCooldown: 1.3,
+    armor: 5,
+    threatPriority: 2.6,
+    scale: 1.14,
+  },
+  spirit_arcane: {
+    maxHp: 140,
+    speed: 5.1,
+    radius: 0.52,
+    damage: 29,
+    attackRange: 10.2,
+    attackCooldown: 1.12,
+    armor: 3,
+    threatPriority: 2.8,
+    scale: 1.12,
+  },
+  spirit_mountain: {
+    maxHp: 245,
+    speed: 4.3,
+    radius: 0.64,
+    damage: 31,
+    attackRange: 6.8,
+    attackCooldown: 1.38,
+    armor: 8,
+    threatPriority: 3.1,
+    scale: 1.24,
+  },
+  bison: {
+    maxHp: 215,
+    speed: 3.65,
+    radius: 0.92,
+    damage: 26,
+    attackRange: 1.75,
+    attackCooldown: 1.35,
+    armor: 6,
+    threatPriority: 3.1,
+    scale: 1.52,
+  },
+  zebra: {
+    maxHp: 88,
+    speed: 4.85,
+    radius: 0.62,
+    damage: 14,
+    attackRange: 1.5,
+    attackCooldown: 1.05,
+    armor: 2,
+    threatPriority: 2.2,
+    scale: 1.15,
+  },
+  elephant: {
+    maxHp: 580,
+    speed: 2.2,
+    radius: 1.42,
+    damage: 44,
+    attackRange: 2.6,
+    attackCooldown: 1.75,
+    armor: 10,
+    threatPriority: 4.1,
+    scale: 2.38,
+  },
+  monkey: {
+    maxHp: 72,
+    speed: 4.65,
+    radius: 0.48,
+    damage: 13,
+    attackRange: 8.6,
+    attackCooldown: 1.35,
+    armor: 1,
+    threatPriority: 2.6,
+    scale: 0.92,
+  },
+  plains_shaman: {
+    maxHp: 138,
+    speed: 2.95,
+    radius: 0.56,
+    damage: 18,
+    attackRange: 10.2,
+    attackCooldown: 1.65,
+    armor: 3,
+    threatPriority: 4.0,
+    scale: 1.14,
+  },
+  lion: {
+    maxHp: 195,
+    speed: 5.15,
+    radius: 0.72,
+    damage: 25,
+    attackRange: 1.8,
+    attackCooldown: 1.05,
+    armor: 4,
+    threatPriority: 3.4,
+    scale: 1.32,
+  },
+  lion_king: {
+    maxHp: 2680,
+    speed: 5.65,
+    radius: 1.24,
+    damage: 54,
+    attackRange: 2.65,
+    attackCooldown: 1.15,
+    armor: 11,
+    threatPriority: 4.8,
+    scale: 2.48,
+  },
+  // --- 30 Thematic Biome Enemy Variants ---
+  town_halberdier: {
+    maxHp: 170,
+    speed: 3.05,
+    radius: 0.56,
+    damage: 21,
+    attackRange: 2.25,
+    attackCooldown: 1.15,
+    armor: 6,
+    threatPriority: 2.4,
+    scale: 1.15,
+  },
+  plague_alchemist: {
+    maxHp: 105,
+    speed: 3.1,
+    radius: 0.48,
+    damage: 17,
+    attackRange: 9.8,
+    attackCooldown: 1.75,
+    armor: 2,
+    threatPriority: 3.3,
+    scale: 1.02,
+  },
+  hound_master: {
+    maxHp: 112,
+    speed: 4.75,
+    radius: 0.48,
+    damage: 16,
+    attackRange: 1.25,
+    attackCooldown: 0.85,
+    armor: 2,
+    threatPriority: 2.0,
+    scale: 1.04,
+  },
+  mountain_ram: {
+    maxHp: 220,
+    speed: 4.35,
+    radius: 0.62,
+    damage: 25,
+    attackRange: 1.5,
+    attackCooldown: 1.12,
+    armor: 6,
+    threatPriority: 2.5,
+    scale: 1.32,
+  },
+  stone_slinger: {
+    maxHp: 115,
+    speed: 3.15,
+    radius: 0.48,
+    damage: 19,
+    attackRange: 10.2,
+    attackCooldown: 1.65,
+    armor: 3,
+    threatPriority: 2.9,
+    scale: 1.05,
+  },
+  rune_dwarf: {
+    maxHp: 255,
+    speed: 2.85,
+    radius: 0.58,
+    damage: 24,
+    attackRange: 1.6,
+    attackCooldown: 1.12,
+    armor: 10,
+    threatPriority: 2.7,
+    scale: 1.16,
+  },
+  cave_troll: {
+    maxHp: 390,
+    speed: 2.65,
+    radius: 0.82,
+    damage: 34,
+    attackRange: 2.1,
+    attackCooldown: 1.48,
+    armor: 7,
+    threatPriority: 3.2,
+    scale: 1.76,
+  },
+  spore_shaman: {
+    maxHp: 125,
+    speed: 2.95,
+    radius: 0.48,
+    damage: 18,
+    attackRange: 10.0,
+    attackCooldown: 1.85,
+    armor: 2,
+    threatPriority: 3.7,
+    scale: 1.06,
+  },
+  tunnel_stalker: {
+    maxHp: 108,
+    speed: 4.6,
+    radius: 0.46,
+    damage: 17,
+    attackRange: 1.25,
+    attackCooldown: 0.86,
+    armor: 2,
+    threatPriority: 2.1,
+    scale: 1.04,
+  },
+  hyena_raider: {
+    maxHp: 102,
+    speed: 4.95,
+    radius: 0.46,
+    damage: 16,
+    attackRange: 1.25,
+    attackCooldown: 0.82,
+    armor: 1,
+    threatPriority: 2.1,
+    scale: 1.02,
+  },
+  rhino_charger: {
+    maxHp: 360,
+    speed: 3.85,
+    radius: 0.84,
+    damage: 32,
+    attackRange: 1.85,
+    attackCooldown: 1.32,
+    armor: 10,
+    threatPriority: 3.1,
+    scale: 1.78,
+  },
+  vulture_swooper: {
+    maxHp: 118,
+    speed: 4.45,
+    radius: 0.52,
+    damage: 18,
+    attackRange: 1.7,
+    attackCooldown: 1.05,
+    armor: 2,
+    threatPriority: 2.5,
+    scale: 1.18,
+  },
+  briar_ent: {
+    maxHp: 420,
+    speed: 2.45,
+    radius: 0.86,
+    damage: 34,
+    attackRange: 2.15,
+    attackCooldown: 1.5,
+    armor: 8,
+    threatPriority: 3.3,
+    scale: 1.88,
+  },
+  thorn_sprite: {
+    maxHp: 96,
+    speed: 4.15,
+    radius: 0.44,
+    damage: 16,
+    attackRange: 9.4,
+    attackCooldown: 1.45,
+    armor: 1,
+    threatPriority: 2.8,
+    scale: 0.96,
+  },
+  dire_boar: {
+    maxHp: 175,
+    speed: 4.25,
+    radius: 0.58,
+    damage: 22,
+    attackRange: 1.4,
+    attackCooldown: 1.05,
+    armor: 4,
+    threatPriority: 2.3,
+    scale: 1.24,
+  },
+  arcane_sentinel: {
+    maxHp: 330,
+    speed: 2.75,
+    radius: 0.78,
+    damage: 29,
+    attackRange: 2.0,
+    attackCooldown: 1.35,
+    armor: 9,
+    threatPriority: 3.1,
+    scale: 1.66,
+  },
+  spell_weaver: {
+    maxHp: 120,
+    speed: 3.05,
+    radius: 0.48,
+    damage: 23,
+    attackRange: 11.4,
+    attackCooldown: 1.65,
+    armor: 2,
+    threatPriority: 3.6,
+    scale: 1.08,
+  },
+  void_acolyte: {
+    maxHp: 112,
+    speed: 3.1,
+    radius: 0.46,
+    damage: 20,
+    attackRange: 10.6,
+    attackCooldown: 1.72,
+    armor: 2,
+    threatPriority: 3.4,
+    scale: 1.04,
+  },
+  magma_hound: {
+    maxHp: 138,
+    speed: 4.85,
+    radius: 0.5,
+    damage: 21,
+    attackRange: 1.35,
+    attackCooldown: 0.88,
+    armor: 3,
+    threatPriority: 2.4,
+    scale: 1.12,
+  },
+  cinder_archer: {
+    maxHp: 108,
+    speed: 3.15,
+    radius: 0.46,
+    damage: 20,
+    attackRange: 10.8,
+    attackCooldown: 1.55,
+    armor: 2,
+    threatPriority: 3.0,
+    scale: 1.04,
+  },
+  obsidian_knight: {
+    maxHp: 285,
+    speed: 2.95,
+    radius: 0.62,
+    damage: 28,
+    attackRange: 1.85,
+    attackCooldown: 1.18,
+    armor: 11,
+    threatPriority: 2.9,
+    scale: 1.32,
+  },
+  frost_wisp: {
+    maxHp: 105,
+    speed: 4.05,
+    radius: 0.46,
+    damage: 19,
+    attackRange: 9.8,
+    attackCooldown: 1.52,
+    armor: 2,
+    threatPriority: 3.0,
+    scale: 1.04,
+  },
+  glacial_golem: {
+    maxHp: 410,
+    speed: 2.4,
+    radius: 0.86,
+    damage: 34,
+    attackRange: 2.15,
+    attackCooldown: 1.52,
+    armor: 10,
+    threatPriority: 3.3,
+    scale: 1.84,
+  },
+  winter_wolf: {
+    maxHp: 140,
+    speed: 4.75,
+    radius: 0.5,
+    damage: 19,
+    attackRange: 1.35,
+    attackCooldown: 0.9,
+    armor: 3,
+    threatPriority: 2.3,
+    scale: 1.12,
+  },
+  storm_valkyrie: {
+    maxHp: 215,
+    speed: 4.35,
+    radius: 0.58,
+    damage: 25,
+    attackRange: 9.6,
+    attackCooldown: 1.48,
+    armor: 5,
+    threatPriority: 3.4,
+    scale: 1.34,
+  },
+  volt_hound: {
+    maxHp: 132,
+    speed: 5.15,
+    radius: 0.48,
+    damage: 20,
+    attackRange: 1.35,
+    attackCooldown: 0.84,
+    armor: 3,
+    threatPriority: 2.5,
+    scale: 1.1,
+  },
+  tesla_acolyte: {
+    maxHp: 122,
+    speed: 3.05,
+    radius: 0.48,
+    damage: 23,
+    attackRange: 10.8,
+    attackCooldown: 1.65,
+    armor: 3,
+    threatPriority: 3.5,
+    scale: 1.08,
+  },
+  imperial_paladin: {
+    maxHp: 320,
+    speed: 3.15,
+    radius: 0.64,
+    damage: 32,
+    attackRange: 2.0,
+    attackCooldown: 1.12,
+    armor: 12,
+    threatPriority: 3.3,
+    scale: 1.38,
+  },
+  astral_mage: {
+    maxHp: 155,
+    speed: 3.1,
+    radius: 0.5,
+    damage: 28,
+    attackRange: 11.8,
+    attackCooldown: 1.62,
+    armor: 4,
+    threatPriority: 3.9,
+    scale: 1.14,
+  },
+  aegis_warden: {
+    maxHp: 350,
+    speed: 2.8,
+    radius: 0.66,
+    damage: 28,
+    attackRange: 2.2,
+    attackCooldown: 1.24,
+    armor: 13,
+    threatPriority: 3.2,
+    scale: 1.36,
+  },
+  // --- Rare Giant Earth Elemental & Arcane Portal Arch-Demon + Hellish Beasts ---
+  earth_elemental: {
+    maxHp: 1950,
+    speed: 2.25,
+    radius: 1.32,
+    damage: 46,
+    attackRange: 2.8,
+    attackCooldown: 1.55,
+    armor: 13,
+    threatPriority: 4.3,
+    scale: 2.65,
+  },
+  abyssal_demon: {
+    maxHp: 3150,
+    speed: 3.65,
+    radius: 1.35,
+    damage: 60,
+    attackRange: 3.1,
+    attackCooldown: 1.18,
+    armor: 12,
+    threatPriority: 4.8,
+    scale: 2.68,
+  },
+  hell_hound: {
+    maxHp: 185,
+    speed: 5.05,
+    radius: 0.54,
+    damage: 24,
+    attackRange: 1.45,
+    attackCooldown: 0.86,
+    armor: 4,
+    threatPriority: 2.7,
+    scale: 1.24,
+  },
 };
 
 export interface UnitVisualRig {
@@ -1181,6 +1789,7 @@ export interface UnitVisualRig {
   mountHead?: THREE.Object3D;
   riderGroup?: THREE.Object3D;
   orbitRing?: THREE.Object3D;
+  runeTattooGroup?: THREE.Group;
   hpBarBg?: THREE.Mesh;
   hpBarFill?: THREE.Mesh;
   hitFlashMeshes: THREE.Mesh[];
@@ -1268,6 +1877,17 @@ export interface Unit {
   allyZombieKingName?: string;
   apprenticeElement?: DragonElement;
   apprenticeName?: string;
+  isEmpoweredSpirit?: boolean;
+  /** Lion King: bipedal upright roar/speech hold timer (seconds). */
+  lionRoarPoseTimer?: number;
+  /** Lion King: post-pounce back-off sprint timer (seconds). */
+  lionRetreatTimer?: number;
+  /** Lion King: retreat/prowl heading angle (radians). */
+  lionRetreatAngle?: number;
+  /** Rare Giant Earth Elemental: remaining ground-rise emergence timer (seconds). */
+  earthRiseTimer?: number;
+  /** Optional Arcane Portal Arch-Demon flag for bonus kill spoils. */
+  isArcanePortalDemon?: boolean;
   rig: UnitVisualRig;
 }
 
@@ -1305,6 +1925,7 @@ export interface CampaignNode {
   specialEventDragonElement?: DragonElement;
   nextIds: string[];
   cleared: boolean;
+  hasTreasureChest?: boolean;
   modifier?: string;
   bossName: string;
 }
@@ -1392,6 +2013,20 @@ export type TalentId =
 
 export type TalentRanks = Record<TalentId, number>;
 
+export type GameMode = 'campaign' | 'expedition' | 'skirmish';
+
+export type RuneId =
+  | 'rune_cinder'
+  | 'rune_permafrost'
+  | 'rune_tempest'
+  | 'rune_aegis'
+  | 'rune_phase'
+  | 'rune_ossuary'
+  | 'rune_blood'
+  | 'rune_seekers'
+  | 'rune_monolith'
+  | 'rune_taproot';
+
 export interface RunScoreEntry {
   id: string;
   dateIso: string;
@@ -1402,10 +2037,12 @@ export interface RunScoreEntry {
   totalKills: number;
   runTimeSeconds: number;
   score: number;
+  endlessFloor?: number;
 }
 
 export interface CampaignState {
-  mode: 'campaign' | 'skirmish';
+  /** 'campaign' = Conquest (classic circular arenas), 'expedition' = Campaign (3rd-person procedural dungeons), 'skirmish' = Endless */
+  mode: GameMode;
   difficulty: Difficulty;
   saveSlot: number;
   /** Custom player character name displayed across all dialogue, chronicles, and the Character Screen. */
@@ -1462,6 +2099,14 @@ export interface CampaignState {
   shopPurchasesByLocation?: Record<string, string[]>;
   /** Tracks how many times the Donkey Supply Cart has rerolled all 5 shops at each town key. */
   shopRerollCountByLocation?: Record<string, number>;
+  /** Per-run Body-Etched Rune Tattoos found in rare Treasure Chests (each grants +1 free Skill Tree rank!). */
+  runes?: RuneId[];
+  /** Enforces strictly max 1 Treasure Chest per King's Domain / Region. */
+  chestSpawnedInRegion?: boolean;
+  /** Current area/floor number in Endless Mode (increments each time you walk through the Teleport Portal!). */
+  endlessFloor?: number;
+  /** Tracks last Endless floor where a Treasure Chest spawned (enforces max 1 chest per 3-4 areas). */
+  lastEndlessChestFloor?: number;
 }
 
 export interface RewardOption {

@@ -7,6 +7,7 @@ const THEME_FLOOR_COLORS: Record<TownTheme, { bg: string; grid: string; rim: str
   neutral: { bg: '#181512', grid: 'rgba(196, 174, 134, 0.1)', rim: '#8a6d3b' },
   mountain: { bg: '#141a21', grid: 'rgba(158, 200, 240, 0.11)', rim: '#6a8fab' },
   cave: { bg: '#141210', grid: 'rgba(184, 148, 92, 0.11)', rim: '#8c6d3f' },
+  plains: { bg: '#211910', grid: 'rgba(232, 184, 96, 0.12)', rim: '#c48d3f' },
   forest: { bg: '#101a13', grid: 'rgba(120, 224, 143, 0.1)', rim: '#4fa866' },
   temple: { bg: '#181122', grid: 'rgba(199, 125, 255, 0.12)', rim: '#a55eea' },
   fire: { bg: '#1f120f', grid: 'rgba(255, 107, 36, 0.13)', rim: '#e0632c' },

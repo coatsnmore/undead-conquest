@@ -1,4 +1,5 @@
 import type { UnitKind } from '../types';
+import { getBiomeVariantSpec } from './biomeVariants';
 
 /**
  * Soul Resource & Horde Upkeep Economy:
@@ -118,6 +119,8 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'goblin_king' ||
     kind === 'two_headed_ogre' ||
     kind === 'hill_giant_king' ||
+    kind === 'lion_king' ||
+    kind === 'abyssal_demon' ||
     kind === 'arcane_archmage' ||
     kind === 'dragon_fire' ||
     kind === 'dragon_ice' ||
@@ -139,6 +142,8 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'ogre' ||
     kind === 'orc' ||
     kind === 'hydra' ||
+    kind === 'elephant' ||
+    kind === 'earth_elemental' ||
     kind === 'rival_necromancer'
   ) {
     return 'miniboss';
@@ -155,9 +160,17 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'spider' ||
     kind === 'troll' ||
     kind === 'gryphon' ||
-    kind === 'gargoyle'
+    kind === 'gargoyle' ||
+    kind === 'bison' ||
+    kind === 'lion' ||
+    kind === 'plains_shaman' ||
+    kind === 'hell_hound'
   ) {
     return 'elite';
+  }
+  const variant = getBiomeVariantSpec(kind);
+  if (variant) {
+    return variant.tierWeight;
   }
   return 'basic';
 }
@@ -192,6 +205,9 @@ export function getEnemySoulDropSpec(kind: UnitKind, isBoss = false): EnemySoulD
   }
   if (kind === 'goblin_king' || kind === 'ogre' || kind === 'two_headed_ogre' || kind === 'goblin') {
     return { tier, value, shape, primaryHex: kind === 'two_headed_ogre' ? 0xff7c38 : tier === 'boss' ? 0xffd147 : 0x76b843, secondaryHex: 0xffd166, cssColor: kind === 'two_headed_ogre' ? '#ff9457' : tier === 'boss' ? '#ffd166' : '#8fd458', scale };
+  }
+  if (kind === 'lion_king' || kind === 'lion' || kind === 'bison' || kind === 'elephant' || kind === 'plains_shaman' || kind === 'zebra' || kind === 'monkey') {
+    return { tier, value, shape, primaryHex: kind === 'lion_king' ? 0xffc83d : 0xd99b43, secondaryHex: 0xffe494, cssColor: kind === 'lion_king' ? '#ffd166' : '#e6b86a', scale };
   }
   if (kind === 'hill_giant_king' || kind === 'gryphon') {
     return { tier, value, shape, primaryHex: kind === 'hill_giant_king' ? 0xd8be8c : 0xd69e46, secondaryHex: 0xf7e7c4, cssColor: kind === 'hill_giant_king' ? '#e2cba0' : '#f0c06d', scale };

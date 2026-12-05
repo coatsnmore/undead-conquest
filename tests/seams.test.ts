@@ -18,7 +18,9 @@ import {
   markSharedThreeResource,
 } from '../src/scene/webglLifecycle';
 import {
+  buildAbyssalDemonRewards,
   buildDragonChoiceRewards,
+  buildEndlessMilestoneRewards,
   buildKingSlayRewards,
   buildNodeRewards,
   buildShopItems,
@@ -31,6 +33,32 @@ import {
   rerollShop,
   SHOP_REROLL_COST,
 } from '../src/campaign/mapGen';
+import {
+  computeThirdPersonCameraPose,
+  createDefaultThirdPersonState,
+  projectInputRelativeToYaw,
+  resolveMiddleMouseAction,
+  THIRD_PERSON_CAM_CONFIG,
+} from '../src/sim/cameraRig';
+import {
+  DUNGEON_LAYOUT_TUNING,
+  generateProceduralDungeon,
+} from '../src/sim/levelMap';
+import {
+  getEffectiveTalentRanks,
+  pickRegionChestNodeId,
+  pickUnownedRune,
+  RUNE_DEFS,
+  RUNE_ORDER,
+  shouldSpawnEndlessChest,
+} from '../src/sim/runes';
+import {
+  computeSarcophagusSoulCosts,
+  getSpiritSpecForTheme,
+  SARCOPHAGUS_TUNING,
+  SPIRIT_SPECS,
+  stepSarcophagusChannel,
+} from '../src/sim/spirits';
 import {
   buildUniqueTownSceneSvg,
   getTownArtMetadata,
@@ -45,6 +73,7 @@ import {
   createDefaultSaveStore,
   DEFAULT_CHARACTER_NAME,
   getActiveSlot,
+  grantRuneToCampaignState,
   loadSaveStore,
   needsSaveSlotNaming,
   renameSaveSlot,
@@ -63,6 +92,19 @@ import {
   getShopMarketCrowdPlan,
   resolveShopTownContext,
 } from '../src/scene/shopSceneLayout';
+import {
+  ABYSSAL_DEMON_MOVES,
+  ALL_BIOME_VARIANT_SPECS,
+  ARCANE_DEMON_PORTAL_TUNING,
+  BIOME_ENEMY_VARIANTS,
+  canProceedPastAbyssalDemon,
+  computeEarthElementalRise,
+  EARTH_ELEMENTAL_MOVES,
+  EARTH_ELEMENTAL_TUNING,
+  getBiomeVariantSpec,
+  shouldSpawnArcaneDemonPortal,
+  shouldSpawnRareEarthElemental,
+} from '../src/sim/biomeVariants';
 import {
   BOSS_MUSIC_TRACKS,
   CAVE_ECHO_PROFILE,
@@ -119,6 +161,7 @@ import {
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeKingRoyalKnightSummon,
+  computeLionKingPosture,
   computePlayerHordeScaling,
   computeSkirmishScaling,
   computeTownTeleportPhase,
@@ -141,6 +184,7 @@ import {
   isLumberingUndeadKind,
   isTargetInClubCone,
   isTargetInDragonBreathCone,
+  LION_KING_TUNING,
   mapDefeatedKingToAllyKind,
   mapKingElementToAllyZombieKind,
   pickOverheadCloudStrikeTargets,
@@ -159,6 +203,7 @@ import {
   TELEPORT_TRAIL_CONFIG,
 } from '../src/sim/vfx';
 import {
+  DUST_BOWL_TORNADO_TUNING,
   FLAME_TORNADO_TUNING,
   getHazardWarningIconSpec,
   getThemeHazardNames,
@@ -226,6 +271,7 @@ import {
   computeThemedWaveExtras,
   isCaveGoblinTheme,
   isForestAnimalOnlyTheme,
+  isPlainsSavannaTheme,
   rollRandomSkirmishLevel,
   SKIRMISH_RANDOM_THEMES,
 } from '../src/sim/waves';
@@ -1557,7 +1603,7 @@ describe('Cross-Module Seam Contracts', () => {
     assert.ok(Math.abs(gait.wanderAngleRad) > 0);
 
     // Seam 24: Endless Skirmish randomizes the level every run (all 9 biomes, no back-to-back repeats)
-    assert.equal(SKIRMISH_RANDOM_THEMES.length, 9);
+    assert.equal(SKIRMISH_RANDOM_THEMES.length, 10);
     const seenThemes = new Set<string>();
     let prevTheme: (typeof SKIRMISH_RANDOM_THEMES)[number] | null = null;
     for (let i = 0; i < 27; i++) {
@@ -2052,7 +2098,7 @@ describe('Cross-Module Seam Contracts', () => {
     const camEmpire = computeShowcaseCameraFraming(empireKinds);
     assert.ok(
       camStart.defaultCam.distance < camMid.defaultCam.distance &&
-        camMid.defaultCam.distance < camEmpire.defaultCam.distance,
+      camMid.defaultCam.distance < camEmpire.defaultCam.distance,
       'Character screen camera must progressively zoom out as more character types & Lieutenants join the horde'
     );
     assert.ok(camEmpire.defaultCam.distance <= CHARACTER_SHOWCASE_CAMERA_BOX.maxDistance);
@@ -2062,14 +2108,14 @@ describe('Cross-Module Seam Contracts', () => {
     const titleEmpire = computeTitleMenuHordePlan(empireState);
     assert.ok(
       titleEmpire.placements.some((p) => p.kind === 'ally_dragon_fire') &&
-        titleEmpire.placements.some((p) => p.kind === 'ally_hill_giant_king') &&
-        titleEmpire.placements.some((p) => p.kind === 'golem_blood') &&
-        titleEmpire.placements.some((p) => p.kind === 'apprentice_lightning'),
+      titleEmpire.placements.some((p) => p.kind === 'ally_hill_giant_king') &&
+      titleEmpire.placements.some((p) => p.kind === 'golem_blood') &&
+      titleEmpire.placements.some((p) => p.kind === 'apprentice_lightning'),
       'Main Menu 3D diorama must showcase all recruited Lieutenants'
     );
     assert.ok(
       titleStart.titleFrustum < titleMid.titleFrustum &&
-        titleMid.titleFrustum < titleEmpire.titleFrustum,
+      titleMid.titleFrustum < titleEmpire.titleFrustum,
       'Main Menu camera must progressively zoom out as more character types accumulate'
     );
 
@@ -2182,8 +2228,8 @@ describe('Cross-Module Seam Contracts', () => {
     assert.ok(roster.hero.tooltip.spells.length >= 6, 'Necromancer hover tooltip must list active Grimoire spells + utility spells');
     assert.ok(
       roster.hero.tooltip.backstory &&
-        roster.hero.tooltip.backstory.includes('Malakor') &&
-        roster.hero.tooltip.backstory.includes(roster.hero.tooltip.environmentLabel),
+      roster.hero.tooltip.backstory.includes('Malakor') &&
+      roster.hero.tooltip.backstory.includes(roster.hero.tooltip.environmentLabel),
       'Necromancer aura backstory must weave in both custom character name and environment'
     );
 
@@ -2203,8 +2249,8 @@ describe('Cross-Module Seam Contracts', () => {
       if (entry.tooltip.isUndeadBoss || entry.tooltip.hasAura) {
         assert.ok(
           entry.tooltip.backstory &&
-            entry.tooltip.backstory.includes(entry.tooltip.name) &&
-            entry.tooltip.backstory.includes(entry.tooltip.environmentLabel),
+          entry.tooltip.backstory.includes(entry.tooltip.name) &&
+          entry.tooltip.backstory.includes(entry.tooltip.environmentLabel),
           `Undead boss / aura bearer ${entry.tooltip.name} (${entry.kind}) must have a backstory referencing both name and environment`
         );
       } else {
@@ -2219,9 +2265,9 @@ describe('Cross-Module Seam Contracts', () => {
     const htmlSample = renderHordeTooltipHtml(ogreEntry!.tooltip);
     assert.ok(
       htmlSample.includes('Grog &amp; Magog') &&
-        htmlSample.includes('Spells &amp; Abilities') &&
-        htmlSample.includes('Special Traits') &&
-        htmlSample.includes('Undead Boss Chronicle'),
+      htmlSample.includes('Spells &amp; Abilities') &&
+      htmlSample.includes('Special Traits') &&
+      htmlSample.includes('Undead Boss Chronicle'),
       'Rendered tooltip HTML must display name, spells, traits, and undead boss chronicle'
     );
     const basicProfile = resolveHordeUnitProfile('skeleton');
@@ -2323,15 +2369,15 @@ describe('Cross-Module Seam Contracts', () => {
     const testFenceZ = Math.min(-7.2, Math.min(...formSeedA.map((p) => p.z)) - 2.6);
     assert.ok(
       CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.insideFence &&
-        CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > 0 &&
-        CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > testFenceZ &&
-        Math.abs(CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.x) >= 4.0,
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > 0 &&
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > testFenceZ &&
+      Math.abs(CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.x) >= 4.0,
       'Large foreground graveyard tree must sit inside the graveyard fence on the foreground side'
     );
     assert.ok(
       CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.hasOpenCoffin &&
-        CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.hasShovel &&
-        CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.z > 0,
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.hasShovel &&
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.z > 0,
       'Dug-up grave with open coffin and shovel must appear in the graveyard foreground'
     );
 
@@ -2347,9 +2393,9 @@ describe('Cross-Module Seam Contracts', () => {
     const ruinStyles = new Set(ruins.map((r) => r.style));
     assert.ok(
       ruinStyles.has('mausoleum') &&
-        ruinStyles.has('broken_arch') &&
-        ruinStyles.has('crumbled_wall') &&
-        ruinStyles.has('bone_obelisk'),
+      ruinStyles.has('broken_arch') &&
+      ruinStyles.has('crumbled_wall') &&
+      ruinStyles.has('bone_obelisk'),
       'Perimeter graveyard ruins must include mausoleums, broken arches, crumbled walls & bone obelisks around the circumference'
     );
 
@@ -2412,10 +2458,306 @@ describe('Cross-Module Seam Contracts', () => {
     const pauseHtml = renderPauseEnemyTooltipHtml(kingHover);
     assert.ok(
       pauseHtml.includes('King Ignar the Scorched') &&
-        pauseHtml.includes('Armor') &&
-        pauseHtml.includes('DMG') &&
-        pauseHtml.includes('<svg'),
+      pauseHtml.includes('Armor') &&
+      pauseHtml.includes('DMG') &&
+      pauseHtml.includes('<svg'),
       'Pause hover tooltip HTML must render name, SVG portrait, HP/MP, Armor, DMG, resistances & traits'
     );
+
+    // Phase 1 Seam: Rare Treasure Chests (max 1 per King's Domain), Per-Run Body-Etched Rune Tattoos (+1 Free Skill Tree rank),
+    // and Soul-Channeled Graveyard Sarcophagi raising Environment-Themed Biome Ghost Spirits
+    assert.equal(RUNE_ORDER.length, 10);
+    for (const tiers of [3, 5, 7] as const) {
+      const kMap = generateKingdomMap('fire', 'King Test', 2, tiers);
+      const chestNodes = kMap.filter((n) => n.hasTreasureChest);
+      assert.ok(chestNodes.length <= 1, `King's Domain (${tiers}-tier) must have AT MOST 1 Treasure Chest, got ${chestNodes.length}`);
+      assert.ok(pickRegionChestNodeId(kMap, 7) !== null);
+    }
+    assert.equal(shouldSpawnEndlessChest(1, 0), true);
+    assert.equal(shouldSpawnEndlessChest(2, 1), false, 'Endless chests must enforce 3-4 floor cooldown');
+    assert.equal(shouldSpawnEndlessChest(4, 1), true);
+
+    const runeState = createInitialCampaignState('campaign', 'standard');
+    const prevFireRank = runeState.talents.talent_fire;
+    const prevSpellPower = runeState.spellPower;
+    assert.equal(grantRuneToCampaignState(runeState, 'rune_cinder'), true);
+    assert.equal(grantRuneToCampaignState(runeState, 'rune_cinder'), false, 'Duplicate rune must not double-grant');
+    assert.equal(runeState.talents.talent_fire, prevFireRank + 1, 'Etched Rune must grant +1 free Skill Tree rank');
+    assert.ok(runeState.spellPower > prevSpellPower);
+    const effTalents = getEffectiveTalentRanks(createInitialCampaignState('campaign', 'standard').talents, ['rune_cinder', 'rune_aegis']);
+    assert.equal(effTalents.talent_fire, 1);
+    assert.equal(effTalents.talent_shield, 1);
+    assert.ok(pickUnownedRune(['rune_cinder'], 0) !== 'rune_cinder');
+    assert.ok(RUNE_DEFS.rune_cinder.glyph.length >= 1);
+
+    // Biome Sarcophagus stand-in-circle 1.2s Soul channel & High-Soul Overcharge
+    assert.equal(Object.keys(SPIRIT_SPECS).length, 10);
+    assert.equal(getSpiritSpecForTheme('fire').kind, 'spirit_fire');
+    assert.equal(getSpiritSpecForTheme('ice').kind, 'spirit_ice');
+    assert.equal(getSpiritSpecForTheme('lightning').kind, 'spirit_lightning');
+    assert.equal(getSpiritSpecForTheme('cave').kind, 'spirit_cave');
+    assert.equal(getSpiritSpecForTheme('mountain').kind, 'spirit_mountain');
+    assert.ok(computeSarcophagusSoulCosts(2).baseCost < computeSarcophagusSoulCosts(0).baseCost, 'Spirit Taproot must discount Sarcophagus Soul cost');
+
+    const lowSouls = stepSarcophagusChannel({ inCircle: true, currentProgress: 0, currentSouls: 2, spiritRootsRank: 0, dt: 0.5, alreadyOpened: false });
+    assert.equal(lowSouls.insufficientSouls, true);
+    assert.equal(lowSouls.triggered, false);
+
+    const stdMid = stepSarcophagusChannel({ inCircle: true, currentProgress: 0, currentSouls: 8, spiritRootsRank: 0, dt: 0.6, alreadyOpened: false });
+    assert.equal(stdMid.triggered, false);
+    assert.ok(stdMid.progress >= 0.45 && stdMid.progress < 1);
+
+    const stdDone = stepSarcophagusChannel({ inCircle: true, currentProgress: stdMid.progress, currentSouls: 8, spiritRootsRank: 0, dt: 0.7, alreadyOpened: false });
+    assert.equal(stdDone.triggered, true);
+    assert.equal(stdDone.overcharged, false);
+    assert.equal(stdDone.spiritCount, SARCOPHAGUS_TUNING.baseSpiritCount);
+    assert.equal(stdDone.soulCostSpent, SARCOPHAGUS_TUNING.baseSoulCost);
+
+    const overDone = stepSarcophagusChannel({ inCircle: true, currentProgress: 0.9, currentSouls: 15, spiritRootsRank: 0, dt: 0.3, alreadyOpened: false });
+    assert.equal(overDone.triggered, true);
+    assert.equal(overDone.overcharged, true);
+    assert.equal(overDone.spiritCount, SARCOPHAGUS_TUNING.overchargeSpiritCount);
+    assert.equal(overDone.soulCostSpent, SARCOPHAGUS_TUNING.overchargeSoulCost);
+
+    // Phase 2 Seam: Endless Milestone 1-of-3 Boons & Floor Tracking
+    const endState = createInitialCampaignState('skirmish', 'standard');
+    assert.equal(endState.endlessFloor, 1);
+    const endBoons = buildEndlessMilestoneRewards(endState, 1);
+    assert.equal(endBoons.length, 3, 'Endless Milestone Boss must grant 1-of-3 boons before walking into portal');
+    endBoons[1].apply(endState);
+    assert.ok(endState.skeletonCap >= 25);
+
+    // Phase 3 Seam: Campaign 3rd-Person Perspective Camera, WoW Zoom-Pitch Curve, MMB Tap vs Hold-Drag & Yaw-Relative Movement
+    assert.equal(resolveMiddleMouseAction(3), 'bone_shield', 'Quick MMB click (<6px) must trigger Bone Shield');
+    assert.equal(resolveMiddleMouseAction(THIRD_PERSON_CAM_CONFIG.orbitDragThresholdPx), 'orbit', 'MMB hold-drag (>=6px) must orbit camera');
+    const tpState = createDefaultThirdPersonState();
+    const closePose = computeThirdPersonCameraPose(0, 0, { ...tpState, distance: THIRD_PERSON_CAM_CONFIG.minDistance });
+    const farPose = computeThirdPersonCameraPose(0, 0, { ...tpState, distance: THIRD_PERSON_CAM_CONFIG.maxDistance });
+    assert.ok(closePose.effectivePitch < farPose.effectivePitch, 'WoW zoom-pitch curve must lower pitch when zoomed in');
+    const fwdAt0 = projectInputRelativeToYaw(0, -1, 0);
+    assert.ok(Math.abs(fwdAt0.x) < 1e-6 && fwdAt0.z < -0.99, 'Pressing W at yaw=0 must move straight along -Z');
+    const fwdAtIso = projectInputRelativeToYaw(0, -1, Math.PI * 0.25);
+    assert.ok(fwdAtIso.x < -0.6 && fwdAtIso.z < -0.6, 'Pressing W at default PI/4 yaw must align with classic isometric north');
+
+    // Phase 4 Seam: Campaign Procedural Spine-and-Branch Dungeon, Wide Corridors, Zero-Dud Branches, Hybrid Locked Boss Door & Flow Pathing
+    const expState = createInitialCampaignState('expedition', 'standard');
+    assert.equal(expState.mode, 'expedition');
+    const dungeon = generateProceduralDungeon({ seed: 11, hasTreasureChest: true, difficulty: 'standard' });
+    assert.equal(dungeon.canReachBossRoom(), true, 'Procedural dungeon must connect Start Graveyard to Boss Room');
+    assert.ok(DUNGEON_LAYOUT_TUNING.spineCorridorHalfWidth * 2 >= 12, 'Spine corridors must be >=12m wide for giant Dragons & Hill Giant Kings');
+    assert.ok(DUNGEON_LAYOUT_TUNING.branchCorridorHalfWidth * 2 >= 12, 'Branch corridors must be >=12m wide');
+    const branches = dungeon.rooms.filter((r) => r.isBranch);
+    assert.ok(branches.length >= 2, 'Procedural dungeon must include offshoot branches');
+    assert.ok(branches.some((b) => b.kind === 'branch_chest'), 'Chest-enabled dungeon must place the Treasure Chest inside an offshoot branch');
+    assert.ok(
+      branches.every((b) => b.kind !== 'start_graveyard' && b.kind !== 'boss_room'),
+      'Every branch must terminate in a meaningful tactical reward (zero-dud branches)'
+    );
+    // Locked Boss Door blocks crossing north until unlocked!
+    const bossRoom = dungeon.getBossRoom();
+    assert.equal(dungeon.isPointWalkable(bossRoom.x, bossRoom.z, 0, false), false, 'Locked Boss Door must block Boss Room entry');
+    const clampedDoor = dungeon.clampToWalkable(0, bossRoom.z, 0.5);
+    assert.ok(clampedDoor.z >= dungeon.bossDoor.z + 1.0, 'Clamping must stop player in front of Locked Boss Door');
+    dungeon.breakBossDoorSeal();
+    dungeon.breakBossDoorSeal();
+    assert.equal(dungeon.bossDoor.unlocked, false);
+    assert.equal(dungeon.breakBossDoorSeal(), true, 'Breaking Seal 3/3 must unlock the Boss Door');
+    assert.equal(dungeon.isPointWalkable(bossRoom.x, bossRoom.z, 0, false), true, 'Unlocked Boss Door must allow Boss Room entry');
+    // Flow-field guidance returns unit vector across rooms
+    const flowVec = dungeon.getFlowDirection(0, 0, bossRoom.x, bossRoom.z);
+    assert.ok(Math.abs(Math.hypot(flowVec.dx, flowVec.dz) - 1) < 1e-5 && flowVec.dz < 0);
+  });
+
+  it('Seam 26: Dust Bowl Plains savanna biome, Lion King bipedal/quadruped posture & Main Menu gravestone save slots', () => {
+    assert.equal(isPlainsSavannaTheme('plains'), true);
+    assert.equal(isPlainsSavannaTheme('forest'), false);
+
+    // Plains waves populate herd animals (bison, zebra, elephant, monkey, plains_shaman, lion)
+    const wave2 = computeThemedWaveExtras({
+      theme: 'plains',
+      tier: 2,
+      waveIndex: 2,
+      realmLevel: 2,
+      difficulty: 'standard',
+    });
+    assert.ok(wave2.bison >= 2 && wave2.zebras >= 3 && wave2.elephants >= 1);
+    assert.ok(wave2.monkeys >= 2 && wave2.plainsShamans >= 1 && wave2.lions >= 2);
+
+    // Colossal Dust Bowl Tornado hazard is larger than Flame Tornado and pulls/slows units
+    assert.ok(DUST_BOWL_TORNADO_TUNING.hitRadius > FLAME_TORNADO_TUNING.hitRadius);
+    assert.ok(DUST_BOWL_TORNADO_TUNING.pullRadius > DUST_BOWL_TORNADO_TUNING.hitRadius);
+    assert.ok(DUST_BOWL_TORNADO_TUNING.pullStrength > 0);
+    assert.ok(THEME_HAZARD_CATALOG.plains.some((h) => h.toLowerCase().includes('dust bowl')));
+    assert.equal(getGraveyardBiomeLandmark('plains').id, 'savanna_bone_mound');
+
+    // Lion King posture switches cleanly: bipedal upright when talking/roaring, quadruped crouched when running!
+    const talkingPosture = computeLionKingPosture(true, false);
+    assert.equal(talkingPosture.stance, 'bipedal');
+    assert.equal(talkingPosture.torsoPitchRad, 0);
+    const roaringWhileMoving = computeLionKingPosture(true, true);
+    assert.equal(roaringWhileMoving.stance, 'bipedal');
+    const runningPosture = computeLionKingPosture(false, true);
+    assert.equal(runningPosture.stance, 'quadruped');
+    assert.ok(runningPosture.torsoPitchRad >= 0.7);
+
+    // Lion King tuning, speed, dialogue, bounty, soul & profile
+    assert.ok(UNIT_STATS.lion_king.speed >= 5.5, 'Lion King must be a very fast boss');
+    assert.ok(LION_KING_TUNING.roarBetrayDurationSec >= 5 && LION_KING_TUNING.summonPrideCount >= 2);
+    assert.ok(LION_KING_TUNING.pounceRetreatDist >= 6);
+    assert.ok(computeBossKillGoldReward('lion_king') >= 50);
+    assert.ok(getBossDialogue('lion_king', 'King Mufar', 'Malakor').quote.toLowerCase().includes('four'));
+    assert.equal(resolveBossSoulSpec('lion_king', 'plains').explosionKind, 'warlord');
+    assert.equal(resolveEnemyCombatProfile('lion_king').roleTag, 'Savanna Sovereign');
+    assert.equal(getSpiritSpecForTheme('plains').name, 'Dust Gale Wraith');
+    assert.equal(getSpiritSpecForTheme('plains').biomeLabel, 'Savanna Bone Mound');
+
+    // Region maps generate Plains Savanna towns with Lion King bosses & guaranteed Savanna reward
+    const mapNormal = generateKingdomMap('fire', 'King Ignar', 1, 5);
+    const plainsNode = mapNormal.find((n) => n.townTheme === 'plains');
+    assert.ok(plainsNode, 'Standard region map must include a Dust Bowl Plains node');
+    const state = createInitialCampaignState('standard');
+    const rewards = buildNodeRewards(plainsNode!, state);
+    assert.ok(rewards.some((r) => r.id === 'plains_lion_sovereign_boon'));
+
+    // Main Menu save slots render as arched carved gravestones
+    const overlaysSrc = fs.readFileSync('src/ui/overlays.ts', 'utf8');
+    const styleSrc = fs.readFileSync('src/style.css', 'utf8');
+    assert.ok(overlaysSrc.includes('save-slot-gravestone'), 'Save slot buttons must use gravestone class');
+    assert.ok(overlaysSrc.includes('gravestone-slot-crest'), 'Save slot gravestones must render crest engraving');
+    assert.ok(styleSrc.includes('.save-slot-card.save-slot-gravestone'), 'CSS must style arched gravestone save slots');
+  });
+
+  it('Seam 27: 30 thematic biome enemy variants (3/biome), rare Giant Earth Elemental & optional Arcane Abyssal Portal Arch-Demon', () => {
+    const allThemes = Object.keys(BIOME_ENEMY_VARIANTS) as Array<keyof typeof BIOME_ENEMY_VARIANTS>;
+    assert.equal(allThemes.length, 10, 'All 10 TownThemes must define thematic enemy variants');
+    assert.equal(ALL_BIOME_VARIANT_SPECS.length, 30, 'Exactly 30 unique biome enemy variants (3 per biome)');
+
+    const seenKinds = new Set<string>();
+    for (const theme of allThemes) {
+      const trio = BIOME_ENEMY_VARIANTS[theme];
+      assert.equal(trio.length, 3, `Biome ${theme} must have exactly 3 thematic variants`);
+      const extras = computeThemedWaveExtras({
+        theme,
+        tier: 2,
+        waveIndex: 2,
+        realmLevel: 2,
+        difficulty: 'standard',
+      });
+      assert.equal(extras.biomeVariants.length, 3);
+      for (const spec of trio) {
+        assert.equal(seenKinds.has(spec.kind), false, `Duplicate variant kind ${spec.kind}`);
+        seenKinds.add(spec.kind);
+        assert.ok(UNIT_STATS[spec.kind].maxHp > 0, `${spec.kind} must have valid UNIT_STATS`);
+        assert.equal(getBiomeVariantSpec(spec.kind)?.theme, theme);
+        assert.ok(resolveEnemyCombatProfile(spec.kind).roleTag.length > 0);
+        assert.ok(extras.biomeVariants.some((v) => v.kind === spec.kind && v.count >= 1));
+      }
+    }
+
+    // Forest invariant: squirrels MUST still be the strict majority even with 3 new Forest variants!
+    const forestExtras = computeThemedWaveExtras({
+      theme: 'forest',
+      tier: 2,
+      waveIndex: 2,
+      realmLevel: 2,
+      difficulty: 'standard',
+    });
+    const forestVariantCount = forestExtras.biomeVariants.reduce((s, v) => s + v.count, 0);
+    const otherForest =
+      forestExtras.wolves +
+      forestExtras.spiders +
+      forestExtras.snakes +
+      forestExtras.lumberjacks +
+      forestExtras.bearKings +
+      forestExtras.raccoonKings +
+      forestExtras.orcs +
+      forestExtras.trolls +
+      forestVariantCount;
+    assert.ok(forestExtras.squirrels > otherForest, 'Forest squirrels must remain strict majority (>50%)');
+
+    // Rare Giant Earth Elemental: rarity gating, underground-to-surface rise curve, 4 elemental moves & stun/knockback
+    assert.equal(
+      shouldSpawnRareEarthElemental({
+        tier: 0,
+        waveIndex: 1,
+        isEndless: false,
+        alreadyActiveCount: 0,
+        alreadySpawnedThisBattle: false,
+        roll: 0.01,
+      }),
+      false,
+      'Earth Elemental must not spawn on Wave 1'
+    );
+    assert.equal(
+      shouldSpawnRareEarthElemental({
+        tier: 2,
+        waveIndex: 2,
+        isEndless: false,
+        alreadyActiveCount: 0,
+        alreadySpawnedThisBattle: false,
+        roll: 0.05,
+      }),
+      true
+    );
+    assert.equal(
+      shouldSpawnRareEarthElemental({
+        tier: 2,
+        waveIndex: 2,
+        isEndless: false,
+        alreadyActiveCount: 0,
+        alreadySpawnedThisBattle: false,
+        roll: 0.5,
+      }),
+      false,
+      'Earth Elemental must stay genuinely rare'
+    );
+    const riseStart = computeEarthElementalRise(0);
+    const riseEnd = computeEarthElementalRise(1);
+    assert.ok(riseStart.y <= -3.5 && riseStart.emerging === true);
+    assert.equal(riseEnd.y, 0);
+    assert.equal(riseEnd.emerging, false);
+    assert.equal(EARTH_ELEMENTAL_MOVES.length, 4);
+    assert.ok(EARTH_ELEMENTAL_TUNING.earthquakeKnockbackDist >= 4 && EARTH_ELEMENTAL_TUNING.earthquakeStunSec >= 1.2);
+    assert.ok(UNIT_STATS.earth_elemental.maxHp >= 1500 && UNIT_STATS.earth_elemental.scale >= 2.5);
+    assert.equal(resolveEnemyCombatProfile('earth_elemental').roleTag, 'Rare Colossus');
+
+    // Optional Arcane Abyssal Portal & Arch-Demon Boss: rare temple-only portal, must defeat demon to proceed & powerful 1-of-3 rewards!
+    assert.ok(ARCANE_DEMON_PORTAL_TUNING.portalSpawnChance > 0 && ARCANE_DEMON_PORTAL_TUNING.portalSpawnChance <= 0.35);
+    assert.equal(shouldSpawnArcaneDemonPortal('temple', 0.1), true);
+    assert.equal(shouldSpawnArcaneDemonPortal('temple', 0.6), false, 'Arcane Portal must be rare');
+    assert.equal(shouldSpawnArcaneDemonPortal('fire', 0.01), false);
+    assert.equal(shouldSpawnArcaneDemonPortal('forest', 0.01), false);
+    assert.equal(canProceedPastAbyssalDemon(true), false, 'Player must defeat summoned Arch-Demon before proceeding');
+    assert.equal(canProceedPastAbyssalDemon(false), true);
+    assert.ok(
+      Math.hypot(ARCANE_DEMON_PORTAL_TUNING.portalOffsetX, ARCANE_DEMON_PORTAL_TUNING.portalOffsetZ) >= 10,
+      'Optional Arcane Portal must spawn clear of (0,0) so player never triggers it by accident'
+    );
+    assert.ok(
+      ARCANE_DEMON_PORTAL_TUNING.openingImps >= 5 &&
+      ARCANE_DEMON_PORTAL_TUNING.openingHellHounds >= 3 &&
+      ARCANE_DEMON_PORTAL_TUNING.killGoldReward >= 250
+    );
+    assert.equal(ABYSSAL_DEMON_MOVES.length, 3);
+    assert.ok(UNIT_STATS.abyssal_demon.maxHp >= 2800 && UNIT_STATS.hell_hound.speed >= 4.8);
+    assert.equal(resolveBossSoulSpec('abyssal_demon', 'temple').explosionKind, 'fire');
+    assert.equal(resolveEnemyCombatProfile('abyssal_demon').roleTag, 'Abyssal Portal Boss');
+    assert.ok(getBossDialogue('abyssal_demon', 'Malgrath', 'Malakor').quote.toLowerCase().includes('arcane seal'));
+
+    // Powerful 1-of-3 Abyssal Demon Reward Picker
+    const abyssState = createInitialCampaignState('standard');
+    const abyssRewards = buildAbyssalDemonRewards(abyssState);
+    assert.equal(abyssRewards.length, 3);
+    const capBefore = abyssState.skeletonCap;
+    const golemsBefore = abyssState.golems.length;
+    abyssRewards.find((r) => r.id === 'abyssal_riftlord_legion')!.apply(abyssState);
+    assert.equal(abyssState.skeletonCap, capBefore + 10);
+    assert.equal(abyssState.golems.length, golemsBefore + 1);
+    const hpBefore = abyssState.maxHpBonus;
+    abyssRewards.find((r) => r.id === 'abyssal_soul_forge')!.apply(abyssState);
+    assert.equal(abyssState.maxHpBonus, hpBefore + 60);
+    const spBefore = abyssState.spellPower;
+    abyssRewards.find((r) => r.id === 'abyssal_hellfire_crown')!.apply(abyssState);
+    assert.ok(abyssState.spellPower >= spBefore + 0.25);
   });
 });

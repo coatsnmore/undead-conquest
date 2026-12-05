@@ -1,7 +1,9 @@
+import { RUNE_DEFS } from '../sim/runes';
 import {
   UNIT_STATS,
   type CampaignState,
   type Difficulty,
+  type RuneId,
   type RunScoreEntry,
   type TalentId,
   type TalentRanks,
@@ -483,6 +485,7 @@ export function recordRunCompletion(
     totalKills: state.totalKills,
     runTimeSeconds: Math.round(state.runTimeSeconds),
     score,
+    endlessFloor: state.mode === 'skirmish' ? (state.endlessFloor ?? 1) : undefined,
   });
   slot.highScores.sort((a, b) => b.score - a.score);
   slot.highScores = slot.highScores.slice(0, 10);
@@ -537,6 +540,69 @@ export function applyTalentsToCampaignState(state: CampaignState, talents: Talen
       infusion: 'Grand Conjuration',
     });
   }
+}
+
+/**
+ * Etches a discovered per-run Rune Tattoo onto the player's CampaignState,
+ * granting +1 FREE rank in its associated Skill Tree branch (without spending Talent Points!)
+ * and immediately applying that rank's stat benefits to the active run!
+ */
+export function grantRuneToCampaignState(state: CampaignState, runeId: RuneId): boolean {
+  if (!state.runes) state.runes = [];
+  if (state.runes.includes(runeId)) return false;
+  const def = RUNE_DEFS[runeId];
+  if (!def) return false;
+  state.runes.push(runeId);
+
+  if (!state.talents) state.talents = createEmptyTalents();
+  const maxRank = def.talentId === 'talent_spirit_roots' ? 2 : 3;
+  const prevRank = state.talents[def.talentId] ?? 0;
+  const nextRank = Math.min(maxRank, prevRank + 1);
+  state.talents[def.talentId] = nextRank;
+
+  if (nextRank > prevRank) {
+    switch (def.talentId) {
+      case 'talent_fire':
+        state.spellPower += 0.1;
+        state.critChance = Math.min(0.65, state.critChance + 0.1);
+        break;
+      case 'talent_ice':
+        state.cooldownMult = Math.max(0.55, state.cooldownMult - 0.1);
+        break;
+      case 'talent_lightning':
+        state.spellPower += 0.06;
+        state.maxManaBonus += 15;
+        state.manaRegenBonus += 2;
+        break;
+      case 'talent_shield':
+        state.armorBonus += 2;
+        state.shieldHpBonus += 35;
+        break;
+      case 'talent_dash':
+        state.moveSpeedMult += 0.1;
+        break;
+      case 'talent_homing':
+        state.critChance = Math.min(0.65, state.critChance + 0.1);
+        state.homingLevel = Math.max(state.homingLevel, nextRank >= 2 ? 2 : 1);
+        break;
+      case 'talent_regen':
+        state.maxHpBonus += 16;
+        state.hpRegen += 1.5;
+        break;
+      case 'talent_conjure':
+        state.maxLieutenantsBonus += 1;
+        state.skeletonCap += 5;
+        state.startingSkeletons = Math.min(state.skeletonCap, state.startingSkeletons + 3);
+        break;
+      case 'talent_command':
+        state.skeletonCap += 3;
+        break;
+      case 'talent_spirit_roots':
+      case 'talent_missile':
+        break;
+    }
+  }
+  return true;
 }
 
 export function getDifficultyMeta(difficulty: Difficulty): {

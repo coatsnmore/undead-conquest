@@ -375,6 +375,7 @@ export function resolveUniqueTownArtId(
     neutral: 'oakhaven_village',
     mountain: 'ironpeak_hold',
     cave: 'granite_hollow',
+    plains: 'wheatfield_parish',
     forest: 'blackwood_clearing',
     temple: 'hexspire_temple',
     fire: 'scorchwall_keep',

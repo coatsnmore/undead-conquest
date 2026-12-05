@@ -112,6 +112,28 @@ export const HAZARD_TUNING = {
     mortarDelay: 1.75,
     mortarDamage: 24,
   },
+  plains: {
+    cooldownMin: 11.5,
+    cooldownRange: 4.0,
+    gustRadius: 4.4,
+    gustDelay: 1.65,
+    gustDamage: 22,
+  },
+} as const;
+
+export const DUST_BOWL_TORNADO_TUNING = {
+  initialDelaySec: 4.5,
+  cooldownMin: 9.0,
+  cooldownRange: 3.5,
+  maxActive: 2,
+  speed: 3.15,
+  hitRadius: 4.6,
+  pullRadius: 7.4,
+  pullStrength: 4.4,
+  lifeSec: 16.5,
+  tickIntervalSec: 0.45,
+  baseDamage: 14,
+  slowDurationSec: 2.2,
 } as const;
 
 export const FLAME_TORNADO_TUNING = {
@@ -132,6 +154,7 @@ export const THEME_HAZARD_CATALOG: Record<ArenaTheme, readonly string[]> = {
   neutral: ['Town Siege Mortar Volley'],
   mountain: ['Alpine Rockslide Boulders'],
   cave: ['Falling Cave Roof Rocks', 'Ceiling-Dropping Cave Spiders'],
+  plains: ['Colossal Dust Bowl Tornadoes', 'Blinding Savanna Gale Pull'],
   forest: ['Wild Dire Forest Bear', 'Entangling Briar Thorns'],
   fire: ['Travelling Flame Tornadoes', 'Infernal Meteors', 'Volcanic Lava Geysers', 'Flowing Magma River'],
   ice: ['Multi-Wave Colossal Blizzards', 'Cracking Ice Floor Fissures', 'Falling Icicle Shatters', 'Frozen River'],
@@ -275,6 +298,22 @@ interface FlameTornado {
   phase: number;
 }
 
+interface DustBowlTornado {
+  x: number;
+  z: number;
+  heading: number;
+  turnRate: number;
+  speed: number;
+  hitRadius: number;
+  pullRadius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damage: number;
+  mesh: THREE.Group;
+  phase: number;
+}
+
 interface PendingBlizzardWave {
   delaySec: number;
   angle: number;
@@ -306,11 +345,13 @@ export class HazardSystem {
   private readonly arcaneSpirals: ArcaneSpiral[] = [];
   private readonly burningPatches: BurningPatch[] = [];
   private readonly flameTornadoes: FlameTornado[] = [];
+  private readonly dustBowlTornadoes: DustBowlTornado[] = [];
 
   private activeTheme: ArenaTheme = 'default';
   private hazardTimer: number = HAZARD_TUNING.initialDelaySec;
   private secondaryHazardTimer: number = HAZARD_TUNING.secondaryInitialDelaySec;
   private flameTornadoTimer: number = FLAME_TORNADO_TUNING.initialDelaySec;
+  private dustBowlTimer: number = DUST_BOWL_TORNADO_TUNING.initialDelaySec;
   private cloudBoltTimer: number = HAZARD_TUNING.lightning.cloudBoltInitialDelay;
   private bearSpawnsDone = 0;
   private hazardCycleIdx = 0;
@@ -377,6 +418,7 @@ export class HazardSystem {
     this.hazardTimer = HAZARD_TUNING.initialDelaySec;
     this.secondaryHazardTimer = HAZARD_TUNING.secondaryInitialDelaySec;
     this.flameTornadoTimer = FLAME_TORNADO_TUNING.initialDelaySec;
+    this.dustBowlTimer = DUST_BOWL_TORNADO_TUNING.initialDelaySec;
     this.cloudBoltTimer = HAZARD_TUNING.lightning.cloudBoltInitialDelay;
     this.bearSpawnsDone = 0;
     this.hazardCycleIdx = 0;
@@ -401,6 +443,9 @@ export class HazardSystem {
 
     for (const ft of this.flameTornadoes) this.arena.scene.remove(ft.mesh);
     this.flameTornadoes.length = 0;
+
+    for (const db of this.dustBowlTornadoes) this.arena.scene.remove(db.mesh);
+    this.dustBowlTornadoes.length = 0;
   }
 
   public spawnTelegraphAoE(
@@ -672,6 +717,19 @@ export class HazardSystem {
         this.spawnFlameTornado(Math.round(FLAME_TORNADO_TUNING.baseDamage * hazardScale));
         if (this.flameTornadoes.length === 1) {
           this.host.onBanner('🌪 A FLAME TORNADO SWIRLS SLOWLY ACROSS THE STAGE!');
+        }
+      }
+    }
+
+    // Plains / Savanna levels: Colossal Dust Bowl Tornadoes roar across the flatland pulling & slowing units!
+    if (theme === 'plains') {
+      this.dustBowlTimer -= dt;
+      if (this.dustBowlTimer <= 0 && this.dustBowlTornadoes.length < DUST_BOWL_TORNADO_TUNING.maxActive) {
+        this.dustBowlTimer =
+          DUST_BOWL_TORNADO_TUNING.cooldownMin + Math.random() * DUST_BOWL_TORNADO_TUNING.cooldownRange;
+        this.spawnDustBowlTornado(Math.round(DUST_BOWL_TORNADO_TUNING.baseDamage * hazardScale));
+        if (this.dustBowlTornadoes.length === 1) {
+          this.host.onBanner('🌪 A COLOSSAL DUST BOWL TORNADO TEARS ACROSS THE PLAINS!');
         }
       }
     }
@@ -1034,6 +1092,7 @@ export class HazardSystem {
     this.updateArcaneSpirals(dt);
     this.updateBurningPatches(dt);
     this.updateFlameTornadoes(dt);
+    this.updateDustBowlTornadoes(dt);
     this.updateHarmfulTerrainChannels(dt);
   }
 
@@ -1669,6 +1728,180 @@ export class HazardSystem {
       if (ft.life <= 0) {
         this.arena.scene.remove(ft.mesh);
         this.flameTornadoes.splice(i, 1);
+      }
+    }
+  }
+
+  /**
+   * Spawns a colossal 3D Dust Bowl Tornado across the Plains savanna:
+   * huge widening multi-tier brown/ochre dust funnel + orbiting debris chunks + wind-pull suction vortex!
+   */
+  private spawnDustBowlTornado(damage: number): void {
+    const spawnAngle = Math.random() * Math.PI * 2;
+    const spawnR = 13 + Math.random() * 14;
+    const x = Math.cos(spawnAngle) * spawnR;
+    const z = Math.sin(spawnAngle) * spawnR;
+
+    const group = new THREE.Group();
+    group.position.set(x, 0.08, z);
+
+    // Huge swirling ground dust-vortex warning ring
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(
+        DUST_BOWL_TORNADO_TUNING.hitRadius * 0.55,
+        DUST_BOWL_TORNADO_TUNING.hitRadius,
+        32
+      ),
+      new THREE.MeshBasicMaterial({
+        color: 0xc9964c,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    group.add(outerRing);
+
+    const eyeRing = new THREE.Mesh(
+      new THREE.RingGeometry(
+        DUST_BOWL_TORNADO_TUNING.hitRadius * 0.15,
+        DUST_BOWL_TORNADO_TUNING.hitRadius * 0.52,
+        24
+      ),
+      new THREE.MeshBasicMaterial({
+        color: 0x6b4722,
+        transparent: true,
+        opacity: 0.48,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    eyeRing.rotation.x = -Math.PI / 2;
+    eyeRing.position.y = 0.02;
+    group.add(eyeRing);
+
+    // 8 towering widening funnel tiers (y = 0.6 .. 10.6m) for an unmistakable colossal Dust Bowl tornado!
+    const dustColors = [0x6e4b26, 0x855c30, 0x9c6e3b, 0xb5854b, 0xc7985a, 0xd4aa6c, 0xb88b4e, 0x99703c];
+    for (let t = 0; t < 8; t++) {
+      const w = 1.65 + t * 0.78;
+      const h = 1.25;
+      const tier = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, w),
+        new THREE.MeshBasicMaterial({
+          color: dustColors[t],
+          transparent: true,
+          opacity: 0.72 - t * 0.045,
+          depthWrite: false,
+        })
+      );
+      tier.position.set(
+        Math.cos(t * 0.95) * (0.28 + t * 0.14),
+        0.72 + t * 1.28,
+        Math.sin(t * 0.95) * (0.28 + t * 0.14)
+      );
+      tier.rotation.y = t * 0.55;
+      group.add(tier);
+    }
+
+    // Swirling savanna debris & tumbleweed chunks whipped around the colossal dust column
+    for (let d = 0; d < 6; d++) {
+      const da = (d / 6) * Math.PI * 2;
+      const dr = 2.1 + (d % 3) * 1.15;
+      const chunk = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.35, 0.45),
+        new THREE.MeshBasicMaterial({ color: d % 2 === 0 ? 0x5c3e1e : 0xd9b36c })
+      );
+      chunk.position.set(Math.cos(da) * dr, 1.4 + d * 1.25, Math.sin(da) * dr);
+      group.add(chunk);
+    }
+
+    this.arena.scene.add(group);
+    this.dustBowlTornadoes.push({
+      x,
+      z,
+      heading: spawnAngle + Math.PI * 0.75 + (Math.random() - 0.5) * 0.7,
+      turnRate: (Math.random() < 0.5 ? 1 : -1) * (0.24 + Math.random() * 0.22),
+      speed: DUST_BOWL_TORNADO_TUNING.speed,
+      hitRadius: DUST_BOWL_TORNADO_TUNING.hitRadius,
+      pullRadius: DUST_BOWL_TORNADO_TUNING.pullRadius,
+      life: DUST_BOWL_TORNADO_TUNING.lifeSec,
+      maxLife: DUST_BOWL_TORNADO_TUNING.lifeSec,
+      tickTimer: 0.28,
+      damage,
+      mesh: group,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private updateDustBowlTornadoes(dt: number): void {
+    const boundR = this.arena.arenaRadius - 4.4;
+    for (let i = this.dustBowlTornadoes.length - 1; i >= 0; i--) {
+      const db = this.dustBowlTornadoes[i];
+      db.life -= dt;
+      db.phase += dt * 6.8;
+      db.heading += db.turnRate * dt;
+      db.x += Math.cos(db.heading) * db.speed * dt;
+      db.z += Math.sin(db.heading) * db.speed * dt;
+
+      const dist = Math.hypot(db.x, db.z);
+      if (dist > boundR) {
+        db.x = (db.x / dist) * boundR;
+        db.z = (db.z / dist) * boundR;
+        db.heading = Math.atan2(-db.z, -db.x) + (Math.random() - 0.5) * 0.75;
+      }
+
+      db.mesh.position.set(db.x, 0.08, db.z);
+      db.mesh.rotation.y = db.phase;
+      const sway = 0.94 + Math.sin(db.phase * 1.25) * 0.1;
+      db.mesh.scale.set(sway, 1 + Math.sin(db.phase * 0.9) * 0.07, sway);
+
+      if (Math.random() < 0.6) {
+        const sparkA = db.phase * 1.9;
+        const rad = 1.6 + Math.random() * 2.4;
+        this.vfx.spawnBurstParticles(
+          db.x + Math.cos(sparkA) * rad,
+          0.9 + Math.random() * 5.2,
+          db.z + Math.sin(sparkA) * rad,
+          Math.random() > 0.45 ? 0xc9964c : 0x7d572c,
+          1,
+          4.2
+        );
+      }
+
+      // Gentle continuous suction wind pull inside the wider Dust Bowl gale radius
+      const pullHits = this.host.queryRadius(db.x, db.z, db.pullRadius + 1.0);
+      for (const u of pullHits) {
+        if (u.dead || u.kind === 'lion_king') continue;
+        const dx = db.x - u.x;
+        const dz = db.z - u.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.7 && d <= db.pullRadius + u.radius) {
+          const pullScale = (1 - d / (db.pullRadius + u.radius + 0.5)) * (u.isBoss ? 0.35 : 1.0);
+          const pullStep = DUST_BOWL_TORNADO_TUNING.pullStrength * pullScale * dt;
+          u.x += (dx / d) * pullStep;
+          u.z += (dz / d) * pullStep;
+        }
+      }
+
+      db.tickTimer -= dt;
+      if (db.tickTimer <= 0) {
+        db.tickTimer = DUST_BOWL_TORNADO_TUNING.tickIntervalSec;
+        const hits = this.host.queryRadius(db.x, db.z, db.hitRadius + 1.2);
+        for (const u of hits) {
+          if (u.dead) continue;
+          if (Math.hypot(u.x - db.x, u.z - db.z) <= db.hitRadius + u.radius) {
+            if (u.kind === 'lion_king') continue; // Lion King thrives inside his own Dust Bowl!
+            u.slowTimer = Math.max(u.slowTimer, DUST_BOWL_TORNADO_TUNING.slowDurationSec);
+            const dmg = u.kind === 'necromancer' ? Math.max(5, Math.round(db.damage * 0.72)) : db.damage;
+            this.host.damageUnit(u, dmg, '#e6b86a', 'Dust Bowl Tornado');
+          }
+        }
+      }
+
+      if (db.life <= 0) {
+        this.arena.scene.remove(db.mesh);
+        this.dustBowlTornadoes.splice(i, 1);
       }
     }
   }

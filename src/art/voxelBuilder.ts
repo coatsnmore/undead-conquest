@@ -1,9 +1,19 @@
 import * as THREE from 'three';
 import { pickOuterStructureKind } from '../scene/ambientWorldSpec';
 import { markSharedThreeResource } from '../scene/webglLifecycle';
+import { getBiomeVariantSpec } from '../sim/biomeVariants';
 import { BOSS_CROWN_SPECS, type BossCrownSpec } from '../sim/hordeRules';
+import { RUNE_DEFS } from '../sim/runes';
 import type { EnemySoulDropSpec } from '../sim/soulEconomy';
-import type { Faction, UnitKind, UnitVisualRig } from '../types';
+import { getSpiritSpecByKind, getSpiritSpecForTheme, SARCOPHAGUS_TUNING } from '../sim/spirits';
+import {
+  isSpiritKind,
+  type Faction,
+  type RuneId,
+  type TownTheme,
+  type UnitKind,
+  type UnitVisualRig,
+} from '../types';
 
 /**
  * Diablo II-inspired muted dark-fantasy hex palette.
@@ -2581,6 +2591,554 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       body.add(rightWing);
       break;
     }
+
+    case 'spirit_neutral':
+    case 'spirit_fire':
+    case 'spirit_ice':
+    case 'spirit_lightning':
+    case 'spirit_forest':
+    case 'spirit_cave':
+    case 'spirit_arcane':
+    case 'spirit_mountain': {
+      // Translucent floating Biome Ghost Spirit raised from Graveyard Sarcophagi!
+      const spec = getSpiritSpecByKind(kind);
+      const ghostMat = new THREE.MeshStandardMaterial({
+        color: spec.primaryHex,
+        emissive: spec.glowHex,
+        emissiveIntensity: 0.78,
+        transparent: true,
+        opacity: 0.68,
+        roughness: 0.35,
+        metalness: 0.1,
+        flatShading: true,
+        depthWrite: false,
+      });
+      const wispMat = new THREE.MeshBasicMaterial({
+        color: spec.glowHex,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      });
+
+      // Ethereal hovering spectral cloak & tattered ghost tail (no solid legs!)
+      const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.68, 0.32), ghostMat);
+      shroud.position.set(0, 0.94, 0);
+      body.add(shroud);
+      hitCollector.meshes.push(shroud);
+      hitCollector.colors.push(spec.primaryHex);
+
+      const lowerTail = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.56, 6), ghostMat);
+      lowerTail.rotation.x = Math.PI;
+      lowerTail.position.set(0, 0.38, -0.04);
+      body.add(lowerTail);
+
+      // Hooded translucent phantom head + blazing spectral eyes
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.36), ghostMat);
+      hood.position.set(0, 1.48, 0.02);
+      body.add(hood);
+      hitCollector.meshes.push(hood);
+      hitCollector.colors.push(spec.primaryHex);
+
+      addBox(body, 0.07, 0.06, 0.06, -0.09, 1.5, 0.2, 0xffffff, undefined, spec.glowHex, 3.0);
+      addBox(body, 0.07, 0.06, 0.06, 0.09, 1.5, 0.2, 0xffffff, undefined, spec.glowHex, 3.0);
+
+      // Floating ghostly clawed arms & elemental core
+      const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), ghostMat);
+      leftArm.position.set(-0.34, 1.0, 0.12);
+      leftArm.rotation.x = -0.5;
+      body.add(leftArm);
+
+      weaponPivot.position.set(0.34, 1.02, 0.12);
+      const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), ghostMat);
+      rightArm.position.set(0, -0.04, 0.14);
+      rightArm.rotation.x = -0.6;
+      weaponPivot.add(rightArm);
+
+      const spiritOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), wispMat);
+      spiritOrb.position.set(0, 0.08, 0.34);
+      weaponPivot.add(spiritOrb);
+
+      // Biome-specific crown/halo silhouette so each environment's Spirit looks unmistakable!
+      orbitRing = new THREE.Group();
+      orbitRing.position.set(0, 1.12, 0);
+      const orbCount = spec.powerTier === 'vanguard' ? 4 : 3;
+      for (let oi = 0; oi < orbCount; oi++) {
+        const oa = (oi / orbCount) * Math.PI * 2;
+        const mote = new THREE.Mesh(
+          kind === 'spirit_mountain'
+            ? new THREE.BoxGeometry(0.16, 0.16, 0.16)
+            : new THREE.OctahedronGeometry(0.1, 0),
+          wispMat
+        );
+        mote.position.set(Math.cos(oa) * 0.52, (oi % 2) * 0.16, Math.sin(oa) * 0.52);
+        orbitRing.add(mote);
+      }
+      body.add(orbitRing);
+      break;
+    }
+
+    case 'bison': {
+      // Massive Savanna Bison — hulking shaggy dark-brown shoulder hump, curved horns & sturdy hooves
+      const furMain = 0x4f3522;
+      const furHump = 0x332014;
+      const hornIvory = 0xd9cfb8;
+
+      addBox(leftLeg, 0.18, 0.44, 0.18, -0.26, 0.22, 0.34, 0x261a12, hitCollector);
+      addBox(leftLeg, 0.18, 0.44, 0.18, 0.26, 0.22, -0.34, 0x261a12, hitCollector);
+      addBox(rightLeg, 0.18, 0.44, 0.18, 0.26, 0.22, 0.34, 0x261a12, hitCollector);
+      addBox(rightLeg, 0.18, 0.44, 0.18, -0.26, 0.22, -0.34, 0x261a12, hitCollector);
+
+      // Barrel torso + massive raised shaggy shoulder hump
+      addBox(body, 0.72, 0.56, 1.06, 0, 0.68, -0.02, furMain, hitCollector);
+      addBox(body, 0.84, 0.62, 0.56, 0, 0.84, 0.24, furHump, hitCollector);
+      addBox(body, 0.12, 0.28, 0.12, 0, 0.62, -0.58, furHump, hitCollector);
+
+      // Heavy lowered horned head
+      weaponPivot.position.set(0, 0.72, 0.54);
+      addBox(weaponPivot, 0.52, 0.44, 0.42, 0, 0.0, 0.12, furHump, hitCollector);
+      addBox(weaponPivot, 0.34, 0.24, 0.18, 0, -0.22, 0.18, 0x24160d, hitCollector); // beard
+      // Curved ivory horns
+      addBox(weaponPivot, 0.22, 0.09, 0.09, -0.34, 0.16, 0.1, hornIvory, hitCollector);
+      addBox(weaponPivot, 0.09, 0.22, 0.09, -0.44, 0.26, 0.14, hornIvory, hitCollector);
+      addBox(weaponPivot, 0.22, 0.09, 0.09, 0.34, 0.16, 0.1, hornIvory, hitCollector);
+      addBox(weaponPivot, 0.09, 0.22, 0.09, 0.44, 0.26, 0.14, hornIvory, hitCollector);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, -0.16, 0.06, 0.34, 0xffb838, undefined, 0xff9f24, 2.0);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, 0.16, 0.06, 0.34, 0xffb838, undefined, 0xff9f24, 2.0);
+      break;
+    }
+
+    case 'zebra': {
+      // Swift Savanna Zebra — crisp black-and-white striped coat, upright striped mane & nimble legs
+      const coatWhite = 0xebe7de;
+      const stripeBlack = 0x1b1a1f;
+
+      addBox(leftLeg, 0.12, 0.48, 0.12, -0.17, 0.24, 0.32, coatWhite, hitCollector);
+      addBox(leftLeg, 0.12, 0.12, 0.12, -0.17, 0.06, 0.32, stripeBlack, hitCollector);
+      addBox(leftLeg, 0.12, 0.48, 0.12, 0.17, 0.24, -0.32, coatWhite, hitCollector);
+      addBox(leftLeg, 0.12, 0.12, 0.12, 0.17, 0.06, -0.32, stripeBlack, hitCollector);
+      addBox(rightLeg, 0.12, 0.48, 0.12, 0.17, 0.24, 0.32, coatWhite, hitCollector);
+      addBox(rightLeg, 0.12, 0.12, 0.12, 0.17, 0.06, 0.32, stripeBlack, hitCollector);
+      addBox(rightLeg, 0.12, 0.48, 0.12, -0.17, 0.24, -0.32, coatWhite, hitCollector);
+      addBox(rightLeg, 0.12, 0.12, 0.12, -0.17, 0.06, -0.32, stripeBlack, hitCollector);
+
+      // Striped barrel torso
+      addBox(body, 0.44, 0.4, 0.94, 0, 0.64, 0, coatWhite, hitCollector);
+      for (const sz of [-0.3, -0.1, 0.1, 0.3]) {
+        addBox(body, 0.47, 0.32, 0.09, 0, 0.66, sz, stripeBlack, hitCollector);
+      }
+      addBox(body, 0.09, 0.32, 0.09, 0, 0.56, -0.52, stripeBlack, hitCollector);
+
+      // Neck, upright striped mane & snout
+      weaponPivot.position.set(0, 0.82, 0.42);
+      addBox(weaponPivot, 0.22, 0.42, 0.24, 0, 0.16, 0.06, coatWhite, hitCollector);
+      addBox(weaponPivot, 0.24, 0.08, 0.25, 0, 0.2, 0.06, stripeBlack, hitCollector);
+      addBox(weaponPivot, 0.1, 0.38, 0.1, 0, 0.24, -0.06, stripeBlack, hitCollector); // mane
+      addBox(weaponPivot, 0.24, 0.22, 0.42, 0, 0.38, 0.22, coatWhite, hitCollector);
+      addBox(weaponPivot, 0.18, 0.14, 0.14, 0, 0.34, 0.44, stripeBlack, hitCollector); // muzzle
+      addBox(weaponPivot, 0.06, 0.14, 0.06, -0.08, 0.54, 0.12, coatWhite, hitCollector);
+      addBox(weaponPivot, 0.06, 0.14, 0.06, 0.08, 0.54, 0.12, coatWhite, hitCollector);
+      break;
+    }
+
+    case 'elephant': {
+      // Colossal Savanna Elephant — broad pillar legs, huge flapping ears, long trunk & curved ivory tusks
+      const hideMain = 0x737882;
+      const hideShade = 0x575c66;
+      const tuskIvory = 0xf2ead6;
+
+      addBox(leftLeg, 0.28, 0.62, 0.28, -0.34, 0.31, 0.4, hideShade, hitCollector);
+      addBox(leftLeg, 0.28, 0.62, 0.28, 0.34, 0.31, -0.4, hideShade, hitCollector);
+      addBox(rightLeg, 0.28, 0.62, 0.28, 0.34, 0.31, 0.4, hideShade, hitCollector);
+      addBox(rightLeg, 0.28, 0.62, 0.28, -0.34, 0.31, -0.4, hideShade, hitCollector);
+
+      // Massive domed body
+      addBox(body, 0.96, 0.78, 1.32, 0, 0.94, 0, hideMain, hitCollector);
+      addBox(body, 0.84, 0.26, 1.06, 0, 1.36, 0.04, hideShade, hitCollector);
+      addBox(body, 0.1, 0.42, 0.1, 0, 0.76, -0.72, hideShade, hitCollector);
+
+      // Head, giant flat-shaded savanna ears, articulated trunk & ivory tusks
+      weaponPivot.position.set(0, 1.08, 0.66);
+      addBox(weaponPivot, 0.66, 0.62, 0.56, 0, 0.08, 0.16, hideMain, hitCollector);
+      // Huge wide African-style ears
+      addBox(weaponPivot, 0.44, 0.64, 0.1, -0.5, 0.12, 0.06, hideShade, hitCollector);
+      addBox(weaponPivot, 0.44, 0.64, 0.1, 0.5, 0.12, 0.06, hideShade, hitCollector);
+      // Long curved trunk
+      addBox(weaponPivot, 0.22, 0.56, 0.22, 0, -0.24, 0.44, hideMain, hitCollector);
+      addBox(weaponPivot, 0.18, 0.36, 0.22, 0, -0.58, 0.52, hideShade, hitCollector);
+      // Curved ivory tusks
+      addBox(weaponPivot, 0.1, 0.12, 0.54, -0.22, -0.12, 0.58, tuskIvory, hitCollector);
+      addBox(weaponPivot, 0.09, 0.22, 0.1, -0.22, -0.02, 0.84, tuskIvory, hitCollector);
+      addBox(weaponPivot, 0.1, 0.12, 0.54, 0.22, -0.12, 0.58, tuskIvory, hitCollector);
+      addBox(weaponPivot, 0.09, 0.22, 0.1, 0.22, -0.02, 0.84, tuskIvory, hitCollector);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, -0.22, 0.14, 0.44, 0x1a181c, hitCollector);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, 0.22, 0.14, 0.44, 0x1a181c, hitCollector);
+      break;
+    }
+
+    case 'monkey': {
+      // Agile Savanna Monkey — russet fur, curled prehensile tail & throwing stone in right paw
+      const fur = 0x7d4c2a;
+      const tan = 0xd6b084;
+
+      addBox(leftLeg, 0.12, 0.34, 0.12, -0.12, 0.17, 0, fur, hitCollector);
+      addBox(rightLeg, 0.12, 0.34, 0.12, 0.12, 0.17, 0, fur, hitCollector);
+      addBox(body, 0.34, 0.42, 0.26, 0, 0.52, 0, fur, hitCollector);
+      addBox(body, 0.24, 0.32, 0.08, 0, 0.5, 0.12, tan, hitCollector);
+      // Curled prehensile tail
+      addBox(body, 0.08, 0.08, 0.36, 0, 0.42, -0.26, fur, hitCollector);
+      addBox(body, 0.08, 0.32, 0.08, 0, 0.58, -0.42, fur, hitCollector);
+      addBox(body, 0.08, 0.08, 0.16, 0, 0.74, -0.34, fur, hitCollector);
+      // Head, round ears & tan muzzle
+      addBox(body, 0.3, 0.28, 0.28, 0, 0.88, 0.04, fur, hitCollector);
+      addBox(body, 0.22, 0.18, 0.1, 0, 0.85, 0.18, tan, hitCollector);
+      addBox(body, 0.1, 0.12, 0.06, -0.18, 0.9, 0.04, tan, hitCollector);
+      addBox(body, 0.1, 0.12, 0.06, 0.18, 0.9, 0.04, tan, hitCollector);
+      addBox(body, 0.05, 0.05, 0.05, -0.07, 0.91, 0.22, 0x1a1412, hitCollector);
+      addBox(body, 0.05, 0.05, 0.05, 0.07, 0.91, 0.22, 0x1a1412, hitCollector);
+      // Left arm + right throwing arm clutching a savanna stone
+      addBox(body, 0.11, 0.36, 0.11, -0.24, 0.54, 0.06, fur, hitCollector);
+      weaponPivot.position.set(0.24, 0.66, 0.06);
+      addBox(weaponPivot, 0.11, 0.36, 0.11, 0, -0.12, 0.08, fur, hitCollector);
+      addBox(weaponPivot, 0.16, 0.16, 0.16, 0, -0.26, 0.18, 0x9e8c72, hitCollector);
+      break;
+    }
+
+    case 'plains_shaman': {
+      // Savanna Plains Shaman — ochre tribal hide robes, horned bone mask headdress & glowing dust totem staff
+      const robe = 0x8c4e23;
+      const robeTrim = 0xe8b64c;
+      const skin = 0x6b4228;
+
+      addBox(leftLeg, 0.16, 0.42, 0.16, -0.12, 0.21, 0, 0x452815, hitCollector);
+      addBox(rightLeg, 0.16, 0.42, 0.16, 0.12, 0.21, 0, 0x452815, hitCollector);
+      addBox(body, 0.48, 0.66, 0.34, 0, 0.72, 0, robe, hitCollector);
+      addBox(body, 0.52, 0.12, 0.38, 0, 0.46, 0, robeTrim, hitCollector);
+      addBox(body, 0.58, 0.2, 0.36, 0, 1.0, 0, 0xd4a448, hitCollector); // lion-pelt mantle
+
+      // Head + ceremonial horned bone mask
+      addBox(body, 0.34, 0.34, 0.34, 0, 1.26, 0, skin, hitCollector);
+      addBox(body, 0.36, 0.36, 0.1, 0, 1.28, 0.16, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.24, 0.08, -0.18, 1.5, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.08, 0.24, 0.08, 0.18, 1.5, 0.12, PALETTE.boneDark, hitCollector);
+      addBox(body, 0.07, 0.05, 0.06, -0.09, 1.29, 0.22, 0xffd166, undefined, 0xffb830, 2.4);
+      addBox(body, 0.07, 0.05, 0.06, 0.09, 1.29, 0.22, 0xffd166, undefined, 0xffb830, 2.4);
+
+      addBox(body, 0.14, 0.44, 0.14, -0.32, 0.76, 0.06, skin, hitCollector);
+      weaponPivot.position.set(0.34, 0.84, 0.08);
+      addBox(weaponPivot, 0.14, 0.42, 0.14, 0, -0.12, 0.06, skin, hitCollector);
+      // Glowing savanna dust totem staff
+      addBox(weaponPivot, 0.08, 1.55, 0.08, 0.06, 0.18, 0.16, 0x52361e, hitCollector);
+      addBox(weaponPivot, 0.34, 0.08, 0.08, 0.06, 0.86, 0.16, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.22, 0.24, 0.22, 0.06, 1.04, 0.16, 0xffc84a, undefined, 0xffa824, 2.6);
+      break;
+    }
+
+    case 'lion': {
+      // Pride Hunter Lion — swift tawny-gold quadruped with shaggy mane, tufted tail & glowing predator eyes
+      const coat = 0xd99b38;
+      const mane = 0x8c4c18;
+      const belly = 0xf0ca78;
+
+      addBox(leftLeg, 0.15, 0.4, 0.16, -0.2, 0.2, 0.3, coat, hitCollector);
+      addBox(leftLeg, 0.15, 0.4, 0.16, 0.2, 0.2, -0.3, coat, hitCollector);
+      addBox(rightLeg, 0.15, 0.4, 0.16, 0.2, 0.2, 0.3, coat, hitCollector);
+      addBox(rightLeg, 0.15, 0.4, 0.16, -0.2, 0.2, -0.3, coat, hitCollector);
+
+      addBox(body, 0.48, 0.4, 0.94, 0, 0.56, 0, coat, hitCollector);
+      addBox(body, 0.38, 0.14, 0.72, 0, 0.38, 0, belly, hitCollector);
+      addBox(body, 0.58, 0.46, 0.42, 0, 0.66, 0.3, mane, hitCollector); // mane ruff
+      // Tail + dark tuft
+      addBox(body, 0.09, 0.09, 0.56, 0, 0.58, -0.64, coat, hitCollector);
+      addBox(body, 0.15, 0.15, 0.18, 0, 0.6, -0.94, mane, hitCollector);
+
+      weaponPivot.position.set(0, 0.72, 0.48);
+      addBox(weaponPivot, 0.38, 0.34, 0.34, 0, 0.04, 0.1, coat, hitCollector);
+      addBox(weaponPivot, 0.22, 0.16, 0.22, 0, -0.04, 0.28, belly, hitCollector);
+      addBox(weaponPivot, 0.1, 0.1, 0.08, -0.14, 0.22, 0.08, coat, hitCollector);
+      addBox(weaponPivot, 0.1, 0.1, 0.08, 0.14, 0.22, 0.08, coat, hitCollector);
+      addBox(weaponPivot, 0.07, 0.05, 0.05, -0.1, 0.08, 0.28, 0xffdf4d, undefined, 0xffa61a, 2.5);
+      addBox(weaponPivot, 0.07, 0.05, 0.05, 0.1, 0.08, 0.28, 0xffdf4d, undefined, 0xffa61a, 2.5);
+      break;
+    }
+
+    case 'lion_king': {
+      // LION KING BOSS — Stands regal & bipedal when talking/roaring (body.rotation.x = 0),
+      // drops forward onto all four muscular paws to sprint & pounce like a beast (body.rotation.x = 0.78)!
+      const goldFur = 0xe8a838;
+      const chestCream = 0xf5d487;
+      const royalMane = 0x7a3810;
+      const darkMane = 0x522108;
+
+      // Strong digitigrade hind legs
+      addBox(leftLeg, 0.24, 0.56, 0.24, -0.22, 0.28, -0.04, goldFur, hitCollector);
+      addBox(leftLeg, 0.26, 0.14, 0.32, -0.22, 0.07, 0.04, chestCream, hitCollector);
+      addBox(rightLeg, 0.24, 0.56, 0.24, 0.22, 0.28, -0.04, goldFur, hitCollector);
+      addBox(rightLeg, 0.26, 0.14, 0.32, 0.22, 0.07, 0.04, chestCream, hitCollector);
+
+      // Pivoting upper torso (pivots smoothly around hip height for bipedal <-> quadruped stance!)
+      addBox(body, 0.66, 0.82, 0.44, 0, 0.94, 0, goldFur, hitCollector);
+      addBox(body, 0.46, 0.64, 0.14, 0, 0.92, 0.2, chestCream, hitCollector);
+      // Crimson-and-gold royal war-sash
+      addBox(body, 0.7, 0.16, 0.48, 0, 0.62, 0, 0x9c1c1c, hitCollector);
+      addBox(body, 0.2, 0.2, 0.5, 0, 0.62, 0, PALETTE.kingGold, hitCollector);
+
+      // Colossal layered royal mane framing head & shoulders
+      addBox(body, 0.94, 0.72, 0.64, 0, 1.44, 0.02, royalMane, hitCollector);
+      addBox(body, 1.04, 0.46, 0.52, 0, 1.38, -0.06, darkMane, hitCollector);
+
+      // Regal lion head, snout, fangs & blazing sovereign golden eyes
+      addBox(body, 0.48, 0.44, 0.46, 0, 1.5, 0.18, goldFur, hitCollector);
+      addBox(body, 0.32, 0.22, 0.26, 0, 1.4, 0.42, chestCream, hitCollector);
+      addBox(body, 0.14, 0.09, 0.08, 0, 1.45, 0.56, 0x261510, hitCollector); // nose
+      addBox(body, 0.12, 0.12, 0.08, -0.19, 1.74, 0.14, goldFur, hitCollector);
+      addBox(body, 0.12, 0.12, 0.08, 0.19, 1.74, 0.14, goldFur, hitCollector);
+      addBox(body, 0.08, 0.06, 0.06, -0.13, 1.55, 0.42, 0xffe866, undefined, 0xffaa00, 3.0);
+      addBox(body, 0.08, 0.06, 0.06, 0.13, 1.55, 0.42, 0xffe866, undefined, 0xffaa00, 3.0);
+
+      // Sovereign Savanna Crown nestled atop the royal mane
+      addBox(body, 0.52, 0.14, 0.46, 0, 1.82, 0.14, PALETTE.kingGold, hitCollector, 0xffb824, 0.45);
+      addBox(body, 0.1, 0.18, 0.1, -0.18, 1.94, 0.3, PALETTE.kingGold, hitCollector, 0xffc83d, 0.6);
+      addBox(body, 0.12, 0.24, 0.12, 0, 1.97, 0.32, PALETTE.kingGold, hitCollector, 0xffd659, 0.75);
+      addBox(body, 0.1, 0.18, 0.1, 0.18, 1.94, 0.3, PALETTE.kingGold, hitCollector, 0xffc83d, 0.6);
+
+      // Long swishing lion tail with dark royal tuft
+      addBox(body, 0.11, 0.11, 0.68, 0, 0.66, -0.5, goldFur, hitCollector);
+      addBox(body, 0.2, 0.2, 0.24, 0, 0.7, -0.88, darkMane, hitCollector);
+
+      // Powerful front forelegs/arms (act as arms when standing bipedal, front paws when crouched quadruped!)
+      const leftArm = addBox(body, 0.22, 0.66, 0.22, -0.44, 0.94, 0.18, goldFur, hitCollector);
+      leftArm.rotation.x = -0.35;
+      addBox(body, 0.24, 0.14, 0.28, -0.44, 0.62, 0.34, chestCream, hitCollector);
+
+      weaponPivot.position.set(0.44, 1.18, 0.12);
+      addBox(weaponPivot, 0.22, 0.66, 0.22, 0, -0.26, 0.12, goldFur, hitCollector);
+      addBox(weaponPivot, 0.24, 0.14, 0.28, 0, -0.56, 0.24, chestCream, hitCollector);
+      // Gleaming golden claws on right paw
+      addBox(weaponPivot, 0.05, 0.08, 0.16, -0.07, -0.58, 0.4, 0xfff0b3, hitCollector);
+      addBox(weaponPivot, 0.05, 0.08, 0.18, 0, -0.58, 0.42, 0xfff0b3, hitCollector);
+      addBox(weaponPivot, 0.05, 0.08, 0.16, 0.07, -0.58, 0.4, 0xfff0b3, hitCollector);
+      break;
+    }
+
+    case 'earth_elemental': {
+      // RARE GIANT EARTH ELEMENTAL — Colossal jagged stone-and-moss titan with glowing amber-emerald rune seams
+      // and orbiting rock shards (`orbitRing`)!
+      const rockMain = 0x5c5348;
+      const rockDark = 0x3b352e;
+      const moss = 0x456b32;
+      const runeAmber = 0xffb838;
+
+      addBox(leftLeg, 0.34, 0.62, 0.34, -0.28, 0.31, 0, rockDark, hitCollector);
+      addBox(rightLeg, 0.34, 0.62, 0.34, 0.28, 0.31, 0, rockDark, hitCollector);
+
+      // Massive craggy boulder torso with moss patches & blazing core fissure
+      addBox(body, 1.05, 0.96, 0.72, 0, 1.04, 0, rockMain, hitCollector);
+      addBox(body, 0.46, 0.44, 0.76, 0, 1.08, 0.02, runeAmber, undefined, 0xff9424, 2.4);
+      addBox(body, 0.42, 0.32, 0.44, -0.62, 1.48, 0, rockDark, hitCollector); // left boulder shoulder
+      addBox(body, 0.42, 0.32, 0.44, 0.62, 1.48, 0, rockDark, hitCollector); // right boulder shoulder
+      addBox(body, 0.38, 0.14, 0.38, -0.62, 1.66, 0, moss, hitCollector);
+      addBox(body, 0.38, 0.14, 0.38, 0.62, 1.66, 0, moss, hitCollector);
+
+      // Jagged monolith head & blazing amber eyes
+      addBox(body, 0.56, 0.52, 0.5, 0, 1.72, 0.06, rockMain, hitCollector);
+      addBox(body, 0.28, 0.26, 0.26, 0, 2.04, 0.02, rockDark, hitCollector);
+      addBox(body, 0.11, 0.08, 0.06, -0.14, 1.76, 0.32, 0xffe478, undefined, runeAmber, 2.8);
+      addBox(body, 0.11, 0.08, 0.06, 0.14, 1.76, 0.32, 0xffe478, undefined, runeAmber, 2.8);
+
+      // Colossal stone-boulder fists
+      addBox(body, 0.34, 0.88, 0.34, -0.74, 0.96, 0.12, rockMain, hitCollector);
+      addBox(body, 0.42, 0.36, 0.42, -0.76, 0.48, 0.16, rockDark, hitCollector);
+      weaponPivot.position.set(0.74, 1.32, 0.1);
+      addBox(weaponPivot, 0.34, 0.88, 0.34, 0, -0.34, 0.06, rockMain, hitCollector);
+      addBox(weaponPivot, 0.44, 0.38, 0.44, 0, -0.8, 0.1, rockDark, hitCollector);
+
+      // Orbiting floating boulders & crackling mineral shards
+      orbitRing = new THREE.Group();
+      orbitRing.position.set(0, 1.25, 0);
+      for (let oi = 0; oi < 5; oi++) {
+        const oa = (oi / 5) * Math.PI * 2;
+        addBox(
+          orbitRing,
+          0.22,
+          0.2,
+          0.22,
+          Math.cos(oa) * 1.15,
+          (oi % 2) * 0.24 - 0.12,
+          Math.sin(oa) * 1.15,
+          oi % 2 === 0 ? rockMain : runeAmber,
+          undefined,
+          oi % 2 === 0 ? undefined : 0xff8c24,
+          oi % 2 === 0 ? 0 : 1.6
+        );
+      }
+      body.add(orbitRing);
+      break;
+    }
+
+    case 'abyssal_demon': {
+      // ARCANE PORTAL ARCH-DEMON BOSS — Colossal obsidian-crimson dread lord with sweeping bat wings,
+      // curved ram/demon horns, molten magma core & blazing serrated Hellblade!
+      const skinDark = 0x261116;
+      const skinCrimson = 0x7a1622;
+      const magma = 0xff3b24;
+
+      addBox(leftLeg, 0.28, 0.62, 0.28, -0.24, 0.31, 0, skinDark, hitCollector);
+      addBox(rightLeg, 0.28, 0.62, 0.28, 0.24, 0.31, 0, skinDark, hitCollector);
+
+      // Armored obsidian-crimson torso with glowing abyssal furnace core
+      addBox(body, 0.86, 0.94, 0.56, 0, 1.06, 0, skinCrimson, hitCollector);
+      addBox(body, 0.96, 0.24, 0.62, 0, 1.46, 0, skinDark, hitCollector);
+      addBox(body, 0.34, 0.38, 0.6, 0, 1.12, 0.02, magma, undefined, 0xff2846, 2.8);
+
+      // Horned skull-visage head & blazing hellfire eyes
+      addBox(body, 0.48, 0.48, 0.46, 0, 1.78, 0.06, skinCrimson, hitCollector);
+      addBox(body, 0.12, 0.42, 0.12, -0.32, 2.02, 0.02, 0x1a0c10, hitCollector);
+      addBox(body, 0.12, 0.36, 0.12, -0.44, 2.26, 0.12, 0x1a0c10, hitCollector);
+      addBox(body, 0.12, 0.42, 0.12, 0.32, 2.02, 0.02, 0x1a0c10, hitCollector);
+      addBox(body, 0.12, 0.36, 0.12, 0.44, 2.26, 0.12, 0x1a0c10, hitCollector);
+      addBox(body, 0.1, 0.07, 0.06, -0.12, 1.82, 0.3, 0xffe478, undefined, 0xff2846, 3.2);
+      addBox(body, 0.1, 0.07, 0.06, 0.12, 1.82, 0.3, 0xffe478, undefined, 0xff2846, 3.2);
+
+      // Giant sweeping demonic bat wings!
+      leftWing = new THREE.Group();
+      leftWing.position.set(-0.42, 1.42, -0.24);
+      addBox(leftWing, 1.15, 0.12, 0.12, -0.58, 0.22, -0.1, skinDark, hitCollector);
+      addBox(leftWing, 1.1, 0.72, 0.07, -0.62, -0.12, -0.12, 0x4d121c, hitCollector);
+      body.add(leftWing);
+
+      rightWing = new THREE.Group();
+      rightWing.position.set(0.42, 1.42, -0.24);
+      addBox(rightWing, 1.15, 0.12, 0.12, 0.58, 0.22, -0.1, skinDark, hitCollector);
+      addBox(rightWing, 1.1, 0.72, 0.07, 0.62, -0.12, -0.12, 0x4d121c, hitCollector);
+      body.add(rightWing);
+
+      // Left clawed arm + right arm wielding colossal blazing Hellblade!
+      addBox(body, 0.24, 0.74, 0.24, -0.58, 1.02, 0.1, skinCrimson, hitCollector);
+      weaponPivot.position.set(0.58, 1.32, 0.1);
+      addBox(weaponPivot, 0.24, 0.72, 0.24, 0, -0.28, 0.06, skinCrimson, hitCollector);
+      // Blazing Abyssal Hellblade
+      addBox(weaponPivot, 0.12, 0.36, 0.12, 0, -0.52, 0.26, 0x1a0c10, hitCollector);
+      addBox(weaponPivot, 0.44, 0.12, 0.14, 0, -0.34, 0.28, PALETTE.kingGold, hitCollector);
+      addBox(weaponPivot, 0.22, 1.65, 0.08, 0, 0.52, 0.28, magma, undefined, 0xff2846, 2.4);
+      break;
+    }
+
+    case 'hell_hound': {
+      // Abyssal Hellhound — obsidian-crimson demonic beast with magma spine spikes & fiery jaws
+      const hide = 0x261216;
+      const flame = 0xff3b24;
+
+      addBox(leftLeg, 0.15, 0.38, 0.16, -0.19, 0.19, 0.28, hide, hitCollector);
+      addBox(leftLeg, 0.15, 0.38, 0.16, 0.19, 0.19, -0.28, hide, hitCollector);
+      addBox(rightLeg, 0.15, 0.38, 0.16, 0.19, 0.19, 0.28, hide, hitCollector);
+      addBox(rightLeg, 0.15, 0.38, 0.16, -0.19, 0.19, -0.28, hide, hitCollector);
+      addBox(body, 0.48, 0.4, 0.92, 0, 0.52, 0, hide, hitCollector);
+      addBox(body, 0.14, 0.16, 0.74, 0, 0.76, 0, flame, undefined, 0xff2846, 2.2);
+      addBox(body, 0.12, 0.12, 0.46, 0, 0.58, -0.62, flame, undefined, 0xff2846, 1.8);
+
+      weaponPivot.position.set(0, 0.68, 0.46);
+      addBox(weaponPivot, 0.36, 0.32, 0.36, 0, 0.04, 0.1, hide, hitCollector);
+      addBox(weaponPivot, 0.22, 0.18, 0.26, 0, -0.02, 0.32, 0x451218, hitCollector);
+      addBox(weaponPivot, 0.08, 0.2, 0.08, -0.15, 0.24, 0.04, 0x1a0a0d, hitCollector);
+      addBox(weaponPivot, 0.08, 0.2, 0.08, 0.15, 0.24, 0.04, 0x1a0a0d, hitCollector);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, -0.1, 0.09, 0.28, 0xffe478, undefined, flame, 2.8);
+      addBox(weaponPivot, 0.07, 0.06, 0.06, 0.1, 0.09, 0.28, 0xffe478, undefined, flame, 2.8);
+      break;
+    }
+
+    default: {
+      // Parameterized 3D Voxel Builder for all 30 Thematic Biome Enemy Variants!
+      const vSpec = getBiomeVariantSpec(kind);
+      if (vSpec) {
+        const p = vSpec.primaryHex;
+        const s = vSpec.secondaryHex;
+        const g = vSpec.glowHex;
+        if (vSpec.visualStyle === 'quadruped_beast') {
+          addBox(leftLeg, 0.15, 0.38, 0.16, -0.19, 0.19, 0.28, s, hitCollector);
+          addBox(leftLeg, 0.15, 0.38, 0.16, 0.19, 0.19, -0.28, s, hitCollector);
+          addBox(rightLeg, 0.15, 0.38, 0.16, 0.19, 0.19, 0.28, s, hitCollector);
+          addBox(rightLeg, 0.15, 0.38, 0.16, -0.19, 0.19, -0.28, s, hitCollector);
+          addBox(body, 0.48, 0.4, 0.92, 0, 0.54, 0, p, hitCollector);
+          addBox(body, 0.42, 0.22, 0.38, 0, 0.68, 0.22, s, hitCollector);
+          addBox(body, 0.12, 0.12, 0.44, 0, 0.56, -0.58, s, hitCollector);
+          weaponPivot.position.set(0, 0.68, 0.46);
+          addBox(weaponPivot, 0.36, 0.3, 0.34, 0, 0.04, 0.1, p, hitCollector);
+          addBox(weaponPivot, 0.2, 0.16, 0.24, 0, -0.02, 0.32, s, hitCollector);
+          addBox(weaponPivot, 0.08, 0.18, 0.08, -0.14, 0.22, 0.08, s, hitCollector);
+          addBox(weaponPivot, 0.08, 0.18, 0.08, 0.14, 0.22, 0.08, s, hitCollector);
+          addBox(weaponPivot, 0.06, 0.05, 0.05, -0.1, 0.08, 0.27, g, undefined, g, 2.4);
+          addBox(weaponPivot, 0.06, 0.05, 0.05, 0.1, 0.08, 0.27, g, undefined, g, 2.4);
+        } else if (vSpec.visualStyle === 'winged_flyer') {
+          addBox(body, 0.38, 0.46, 0.34, 0, 0.68, 0, p, hitCollector);
+          addBox(body, 0.3, 0.28, 0.3, 0, 1.04, 0.06, s, hitCollector);
+          addBox(body, 0.07, 0.06, 0.06, -0.08, 1.06, 0.22, g, undefined, g, 2.6);
+          addBox(body, 0.07, 0.06, 0.06, 0.08, 1.06, 0.22, g, undefined, g, 2.6);
+          leftWing = new THREE.Group();
+          leftWing.position.set(-0.22, 0.82, -0.04);
+          addBox(leftWing, 0.72, 0.08, 0.42, -0.36, 0, 0, s, hitCollector, g, 0.35);
+          body.add(leftWing);
+          rightWing = new THREE.Group();
+          rightWing.position.set(0.22, 0.82, -0.04);
+          addBox(rightWing, 0.72, 0.08, 0.42, 0.36, 0, 0, s, hitCollector, g, 0.35);
+          body.add(rightWing);
+          weaponPivot.position.set(0.26, 0.72, 0.12);
+          addBox(weaponPivot, 0.1, 0.62, 0.1, 0, 0.08, 0.12, g, undefined, g, 1.8);
+        } else if (vSpec.visualStyle === 'golem_colossus') {
+          addBox(leftLeg, 0.28, 0.56, 0.28, -0.24, 0.28, 0, p, hitCollector);
+          addBox(rightLeg, 0.28, 0.56, 0.28, 0.24, 0.28, 0, p, hitCollector);
+          addBox(body, 0.86, 0.84, 0.6, 0, 0.96, 0, p, hitCollector);
+          addBox(body, 0.96, 0.26, 0.52, 0, 1.32, 0, s, hitCollector);
+          addBox(body, 0.28, 0.28, 0.64, 0, 0.98, 0, g, undefined, g, 2.0);
+          addBox(body, 0.44, 0.42, 0.4, 0, 1.56, 0.04, p, hitCollector);
+          addBox(body, 0.09, 0.06, 0.06, -0.11, 1.6, 0.24, g, undefined, g, 2.6);
+          addBox(body, 0.09, 0.06, 0.06, 0.11, 1.6, 0.24, g, undefined, g, 2.6);
+          addBox(body, 0.26, 0.72, 0.26, -0.58, 0.88, 0.08, p, hitCollector);
+          weaponPivot.position.set(0.58, 1.18, 0.08);
+          addBox(weaponPivot, 0.26, 0.72, 0.26, 0, -0.28, 0.06, p, hitCollector);
+          addBox(weaponPivot, 0.32, 0.32, 0.32, 0, -0.62, 0.1, s, hitCollector);
+        } else if (vSpec.visualStyle === 'knight_heavy') {
+          addBox(leftLeg, 0.18, 0.46, 0.18, -0.14, 0.23, 0, p, hitCollector);
+          addBox(rightLeg, 0.18, 0.46, 0.18, 0.14, 0.23, 0, p, hitCollector);
+          addBox(body, 0.58, 0.68, 0.4, 0, 0.78, 0, p, hitCollector);
+          addBox(body, 0.66, 0.2, 0.44, 0, 1.06, 0, s, hitCollector);
+          addBox(body, 0.36, 0.36, 0.36, 0, 1.34, 0, p, hitCollector);
+          addBox(body, 0.38, 0.09, 0.38, 0, 1.54, 0, s, hitCollector);
+          addBox(body, 0.22, 0.06, 0.06, 0, 1.35, 0.19, g, undefined, g, 2.5);
+          // Shield on left arm
+          addBox(body, 0.12, 0.56, 0.44, -0.4, 0.78, 0.12, s, hitCollector);
+          weaponPivot.position.set(0.4, 0.94, 0.08);
+          addBox(weaponPivot, 0.16, 0.44, 0.16, 0, -0.14, 0.06, p, hitCollector);
+          addBox(weaponPivot, 0.14, 1.24, 0.08, 0, 0.44, 0.2, s, hitCollector, g, 0.65);
+        } else if (vSpec.visualStyle === 'humanoid_polearm') {
+          addBox(leftLeg, 0.16, 0.44, 0.16, -0.12, 0.22, 0, p, hitCollector);
+          addBox(rightLeg, 0.16, 0.44, 0.16, 0.12, 0.22, 0, p, hitCollector);
+          addBox(body, 0.5, 0.64, 0.34, 0, 0.74, 0, p, hitCollector);
+          addBox(body, 0.54, 0.22, 0.38, 0, 0.96, 0, s, hitCollector);
+          addBox(body, 0.34, 0.34, 0.34, 0, 1.26, 0, p, hitCollector);
+          addBox(body, 0.08, 0.06, 0.06, -0.09, 1.28, 0.18, g, undefined, g, 2.0);
+          addBox(body, 0.08, 0.06, 0.06, 0.09, 1.28, 0.18, g, undefined, g, 2.0);
+          addBox(body, 0.14, 0.42, 0.14, -0.34, 0.76, 0.06, p, hitCollector);
+          weaponPivot.position.set(0.36, 0.86, 0.08);
+          addBox(weaponPivot, 0.07, 1.78, 0.07, 0.04, 0.24, 0.16, PALETTE.woodDark, hitCollector);
+          addBox(weaponPivot, 0.3, 0.42, 0.08, 0.06, 1.02, 0.2, s, hitCollector, g, 0.45);
+        } else {
+          // humanoid_caster (robes, pointed hood/hat & glowing staff/bow)
+          addBox(leftLeg, 0.15, 0.4, 0.15, -0.11, 0.2, 0, p, hitCollector);
+          addBox(rightLeg, 0.15, 0.4, 0.15, 0.11, 0.2, 0, p, hitCollector);
+          addBox(body, 0.46, 0.68, 0.34, 0, 0.72, 0, p, hitCollector);
+          addBox(body, 0.52, 0.16, 0.38, 0, 1.02, 0, s, hitCollector);
+          addBox(body, 0.34, 0.34, 0.34, 0, 1.26, 0, p, hitCollector);
+          addBox(body, 0.24, 0.24, 0.24, 0, 1.52, -0.02, s, hitCollector);
+          addBox(body, 0.07, 0.05, 0.06, -0.08, 1.28, 0.18, g, undefined, g, 2.6);
+          addBox(body, 0.07, 0.05, 0.06, 0.08, 1.28, 0.18, g, undefined, g, 2.6);
+          addBox(body, 0.13, 0.42, 0.13, -0.32, 0.76, 0.06, p, hitCollector);
+          weaponPivot.position.set(0.34, 0.84, 0.08);
+          addBox(weaponPivot, 0.08, 1.48, 0.08, 0.04, 0.16, 0.14, PALETTE.woodDark, hitCollector);
+          addBox(weaponPivot, 0.22, 0.22, 0.22, 0.04, 0.96, 0.14, g, undefined, g, 2.6);
+        }
+      }
+      break;
+    }
   }
 
   root.scale.setScalar(scale);
@@ -2595,6 +3153,7 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
         kind === 'skeleton_brute' ||
         kind === 'skeleton_mage' ||
         kind === 'skeleton_ghost' ||
+        isSpiritKind(kind) ||
         kind === 'ally_bat' ||
         kind === 'ally_spider' ||
         kind === 'apprentice_fire' ||
@@ -2626,6 +3185,8 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     kind !== 'arcane_archmage' &&
     kind !== 'squirrel_king' &&
     kind !== 'goblin_king' &&
+    kind !== 'lion_king' &&
+    kind !== 'abyssal_demon' &&
     kind !== 'two_headed_ogre' &&
     kind !== 'hill_giant_king' &&
     kind !== 'king' &&
@@ -3344,4 +3905,313 @@ export function buildMinionFadingSoulMesh(colorHex = 0x7be8c4): {
   group.add(wispTail);
 
   return { group, materials: [bodyMat, headMat] };
+}
+
+/**
+ * Etches discovered per-run Body Rune Tattoos visibly onto the 3D Necromancer rig
+ * (chestplate ribcage, brow, pauldrons, and forearms) — callable live mid-battle or on the Character Screen!
+ */
+export function attachRuneTattoosToRig(
+  rig: UnitVisualRig,
+  runes?: readonly RuneId[]
+): void {
+  if (rig.runeTattooGroup) {
+    rig.body.remove(rig.runeTattooGroup);
+    rig.runeTattooGroup = undefined;
+  }
+  if (!runes || runes.length === 0) return;
+
+  const group = new THREE.Group();
+  const slotOffsets: Record<string, Array<[number, number, number, number, number, number]>> = {
+    chest: [
+      [0, 0.88, 0.215, 0.12, 0.24, 0.04],
+      [-0.13, 0.82, 0.21, 0.08, 0.18, 0.04],
+      [0.13, 0.82, 0.21, 0.08, 0.18, 0.04],
+    ],
+    brow: [
+      [0, 1.48, 0.23, 0.14, 0.06, 0.04],
+      [-0.14, 1.44, 0.22, 0.06, 0.1, 0.04],
+    ],
+    left_shoulder: [
+      [-0.36, 1.18, 0.12, 0.12, 0.14, 0.18],
+      [-0.38, 1.1, -0.06, 0.1, 0.12, 0.14],
+    ],
+    right_shoulder: [
+      [0.36, 1.18, 0.12, 0.12, 0.14, 0.18],
+      [0.38, 1.1, -0.06, 0.1, 0.12, 0.14],
+    ],
+    left_arm: [
+      [-0.35, 0.86, 0.1, 0.08, 0.2, 0.08],
+      [-0.35, 0.72, 0.14, 0.08, 0.14, 0.08],
+    ],
+    right_arm: [
+      [0.35, 0.86, 0.1, 0.08, 0.2, 0.08],
+      [0.35, 0.72, 0.14, 0.08, 0.14, 0.08],
+    ],
+  };
+  const slotCounts: Record<string, number> = {};
+
+  for (const runeId of runes) {
+    const def = RUNE_DEFS[runeId];
+    if (!def) continue;
+    const count = slotCounts[def.bodySlot] ?? 0;
+    slotCounts[def.bodySlot] = count + 1;
+    const list = slotOffsets[def.bodySlot] ?? slotOffsets.chest;
+    const [x, y, z, w, h, d] = list[count % list.length];
+    addBox(group, w, h, d, x, y, z, def.colorHex, undefined, def.colorHex, 2.7);
+  }
+
+  rig.body.add(group);
+  rig.runeTattooGroup = group;
+}
+
+/**
+ * Builds a gleaming 3D Treasure Chest (max 1 per King's Domain) with hinged lid & glowing golden beacon ring!
+ */
+export function buildTreasureChestMesh(): {
+  root: THREE.Group;
+  lidPivot: THREE.Group;
+  beaconRing: THREE.Mesh;
+  glowLight: THREE.PointLight;
+} {
+  const root = new THREE.Group();
+
+  // Heavy oak chest base & gilded gold trim bands
+  addBox(root, 1.35, 0.68, 0.88, 0, 0.34, 0, 0x4f321e);
+  addBox(root, 1.42, 0.12, 0.94, 0, 0.1, 0, PALETTE.kingGold);
+  addBox(root, 1.42, 0.12, 0.94, 0, 0.62, 0, PALETTE.kingGold);
+  addBox(root, 0.18, 0.24, 0.1, 0, 0.56, 0.46, 0xffe484, undefined, 0xffc83d, 2.2);
+
+  // Hinged vaulted chest lid (swings open on discovery!)
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.68, -0.44);
+  addBox(lidPivot, 1.38, 0.32, 0.9, 0, 0.16, 0.44, 0x5c3a22);
+  addBox(lidPivot, 1.18, 0.14, 0.72, 0, 0.36, 0.44, 0x4b2e1b);
+  addBox(lidPivot, 0.16, 0.44, 0.94, -0.46, 0.2, 0.44, PALETTE.kingGold);
+  addBox(lidPivot, 0.16, 0.44, 0.94, 0.46, 0.2, 0.44, PALETTE.kingGold);
+  root.add(lidPivot);
+
+  // Glowing golden rune circle under chest
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.15, 1.55, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.y = 0.06;
+  root.add(beaconRing);
+
+  const glowLight = new THREE.PointLight(0xffc83d, 14, 12, 1.6);
+  glowLight.position.set(0, 1.4, 0);
+  root.add(glowLight);
+
+  return { root, lidPivot, beaconRing, glowLight };
+}
+
+/**
+ * Builds a biome-themed interactive Graveyard Sarcophagus with a sliding carved stone lid
+ * and glowing stand-in-circle Soul channel ring!
+ */
+export function buildInteractiveSarcophagusMesh(theme: TownTheme): {
+  root: THREE.Group;
+  lidMesh: THREE.Group;
+  outerRing: THREE.Mesh;
+  progressDisc: THREE.Mesh;
+  spiritLight: THREE.PointLight;
+} {
+  const spec = getSpiritSpecForTheme(theme);
+  const root = new THREE.Group();
+
+  // Carved stone plinth & coffin body
+  addBox(root, 2.3, 0.26, 1.45, 0, 0.13, 0, 0x3b3d45);
+  addBox(root, 1.95, 0.62, 1.08, 0, 0.57, 0, 0x4f525c);
+  // Glowing spectral seam inside the sarcophagus
+  addBox(root, 1.72, 0.14, 0.86, 0, 0.86, 0, spec.glowHex, undefined, spec.glowHex, 2.4);
+
+  // Sliding heavy carved stone lid with glowing biome rune
+  const lidMesh = new THREE.Group();
+  lidMesh.position.set(0, 0.96, 0);
+  addBox(lidMesh, 2.08, 0.22, 1.18, 0, 0, 0, 0x5d616c);
+  addBox(lidMesh, 1.4, 0.12, 0.72, 0, 0.14, 0, 0x4a4e57);
+  addBox(lidMesh, 0.85, 0.06, 0.18, 0, 0.21, 0, spec.primaryHex, undefined, spec.glowHex, 2.2);
+  addBox(lidMesh, 0.18, 0.06, 0.54, 0, 0.21, 0, spec.primaryHex, undefined, spec.glowHex, 2.2);
+  root.add(lidMesh);
+
+  // Stand-in-circle channel perimeter ring
+  const outerRing = new THREE.Mesh(
+    new THREE.RingGeometry(SARCOPHAGUS_TUNING.channelRadius - 0.16, SARCOPHAGUS_TUNING.channelRadius, 36),
+    new THREE.MeshBasicMaterial({
+      color: spec.glowHex,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.055;
+  root.add(outerRing);
+
+  // Expanding progress disc that fills cleanly from 0 -> 1 over the 1.2s channel!
+  const progressDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(SARCOPHAGUS_TUNING.channelRadius - 0.14, 32),
+    new THREE.MeshBasicMaterial({
+      color: spec.primaryHex,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  progressDisc.rotation.x = -Math.PI / 2;
+  progressDisc.position.y = 0.05;
+  progressDisc.scale.set(0.01, 0.01, 1);
+  root.add(progressDisc);
+
+  const spiritLight = new THREE.PointLight(spec.glowHex, 12, 11, 1.6);
+  spiritLight.position.set(0, 1.5, 0);
+  root.add(spiritLight);
+
+  return { root, lidMesh, outerRing, progressDisc, spiritLight };
+}
+
+/**
+ * Builds a swirling 3D Necrotic Teleport Portal opened after slaying an Endless Milestone Boss.
+ * Walking into the portal warps your surviving horde straight into the next area's Starting Graveyard!
+ */
+export function buildEndlessPortalMesh(): {
+  root: THREE.Group;
+  vortexRing: THREE.Mesh;
+  innerDisc: THREE.Mesh;
+  beaconRing: THREE.Mesh;
+  portalLight: THREE.PointLight;
+} {
+  const root = new THREE.Group();
+
+  // Carved obsidian graveyard stone archway
+  addBox(root, 0.55, 3.6, 0.72, -1.65, 1.8, 0, 0x2c2b34);
+  addBox(root, 0.55, 3.6, 0.72, 1.65, 1.8, 0, 0x2c2b34);
+  addBox(root, 3.9, 0.58, 0.86, 0, 3.72, 0, 0x3b3846);
+  addBox(root, 0.42, 0.42, 0.42, 0, 4.18, 0.12, 0x62e688, undefined, 0x62e688, 2.4);
+
+  // Swirling emerald-violet vortex ring & translucent core
+  const vortexRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.38, 0.16, 8, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xa878ff,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+  vortexRing.position.set(0, 1.9, 0);
+  root.add(vortexRing);
+
+  const innerDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.26, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x56f0b0,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  innerDisc.position.set(0, 1.9, 0);
+  root.add(innerDisc);
+
+  // Pulsing ground walk-in ring
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.85, 2.35, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0x62e688,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.y = 0.07;
+  root.add(beaconRing);
+
+  const portalLight = new THREE.PointLight(0x78e08f, 22, 16, 1.5);
+  portalLight.position.set(0, 2.0, 0.5);
+  root.add(portalLight);
+
+  return { root, vortexRing, innerDisc, beaconRing, portalLight };
+}
+
+/**
+ * Builds the Optional Arcane Abyssal Demon Portal for Magic Temple environments:
+ * jagged obsidian-crimson horned rift archway with swirling hellfire vortex & danger ring!
+ * Touching it is 100% optional — stepping inside summons the Arch-Demon Boss & its hellish legion.
+ */
+export function buildArcaneDemonPortalMesh(): {
+  root: THREE.Group;
+  vortexRing: THREE.Mesh;
+  innerDisc: THREE.Mesh;
+  beaconRing: THREE.Mesh;
+  portalLight: THREE.PointLight;
+} {
+  const root = new THREE.Group();
+
+  // Jagged horned obsidian rift pillars
+  addBox(root, 0.68, 4.1, 0.78, -1.78, 2.05, 0, 0x1d121c);
+  addBox(root, 0.68, 4.1, 0.78, 1.78, 2.05, 0, 0x1d121c);
+  addBox(root, 4.2, 0.64, 0.9, 0, 4.18, 0, 0x2b1420);
+  // Horned demonic crest atop the archway
+  addBox(root, 0.24, 0.95, 0.24, -1.15, 4.72, 0, 0x5c111d);
+  addBox(root, 0.24, 0.95, 0.24, 1.15, 4.72, 0, 0x5c111d);
+  addBox(root, 0.56, 0.56, 0.46, 0, 4.65, 0.14, 0xff2846, undefined, 0xff2846, 2.6);
+
+  // Swirling crimson-violet hellfire vortex ring & core
+  const vortexRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.48, 0.18, 8, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xff2846,
+      transparent: true,
+      opacity: 0.92,
+    })
+  );
+  vortexRing.position.set(0, 2.05, 0);
+  root.add(vortexRing);
+
+  const innerDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.36, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xb81856,
+      transparent: true,
+      opacity: 0.64,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  innerDisc.position.set(0, 2.05, 0);
+  root.add(innerDisc);
+
+  // Ominous pulsing crimson-gold touch ring on the floor
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.15, 2.75, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b24,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.y = 0.08;
+  root.add(beaconRing);
+
+  const portalLight = new THREE.PointLight(0xff2846, 26, 18, 1.5);
+  portalLight.position.set(0, 2.1, 0.6);
+  root.add(portalLight);
+
+  return { root, vortexRing, innerDisc, beaconRing, portalLight };
 }

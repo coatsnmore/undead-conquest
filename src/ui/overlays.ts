@@ -81,6 +81,7 @@ import {
   type MusicThemeId,
 } from '../sim/audio';
 import { buildDeathNarrative, type DeathReplayData } from '../sim/deathReplay';
+import { RUNE_DEFS } from '../sim/runes';
 import { SPECIAL_EVENT_META } from '../sim/specialEvents';
 import { DeathReplayPlayer } from './deathReplayPlayer';
 import {
@@ -102,6 +103,7 @@ export type TalentReturnTarget = 'title' | 'world' | 'region' | 'battle' | 'paus
 
 export interface OverlayCallbacks {
   onStartCampaign: (difficulty: Difficulty) => void;
+  onStartExpedition?: (difficulty: Difficulty) => void;
   onResumeSavedRun: () => void;
   onStartSkirmish: () => void;
   onSelectSaveSlot: (slotIndex: number) => void;
@@ -340,7 +342,7 @@ export class OverlayManager {
         const curIdx = TALENT_TREE_ZONE_ORDER.indexOf(curNode.zone);
         const nextZone =
           TALENT_TREE_ZONE_ORDER[
-            (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
+          (curIdx + ev.bumperDelta + TALENT_TREE_ZONE_ORDER.length) % TALENT_TREE_ZONE_ORDER.length
           ];
         const anchor = pickZoneAnchorNode(nav.nodes, nextZone);
         nav.selectNode(anchor.key, true);
@@ -725,6 +727,28 @@ export class OverlayManager {
                 <div class="char-section-title" style="color:#78e08f">Undead Horde &amp; Spoils</div>
                 ${renderRows(summary.horde)}
               </div>
+
+              <div class="char-stat-group">
+                <div class="char-section-title" style="color:#ffd166">Etched Body Runes (${(state.runes ?? []).length})</div>
+                ${(state.runes ?? []).length > 0
+        ? `<div class="char-rune-list">${(state.runes ?? [])
+          .map((rId) => {
+            const def = RUNE_DEFS[rId];
+            if (!def) return '';
+            return `
+                          <div class="char-rune-pill" style="border-color:${def.cssColor}" title="${escapeHtml(def.summary)}">
+                            <span class="char-rune-glyph" style="color:${def.cssColor}">${def.glyph}</span>
+                            <div class="char-rune-info">
+                              <strong style="color:${def.cssColor}">${escapeHtml(def.name)}</strong>
+                              <span>Free Rank: ${escapeHtml(def.talentLabel)}</span>
+                            </div>
+                          </div>
+                        `;
+          })
+          .join('')}</div>`
+        : `<div class="char-rune-empty">Discover rare Treasure Chests (max 1 per King's Domain) to etch glowing Runes onto your body for free Skill Tree ranks.</div>`
+      }
+              </div>
             </div>
 
             <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
@@ -741,6 +765,7 @@ export class OverlayManager {
       this.characterShowcase = new CharacterShowcaseRenderer(canvasEl, summary.hordeShowcaseKinds, {
         heroEntry: roster.hero,
         hordeEntries: roster.horde,
+        runes: state.runes,
         onHoverChange: (tooltip: HordeHoverTooltipData | null) => {
           if (!tooltipEl) return;
           if (!tooltip) {
@@ -854,12 +879,14 @@ export class OverlayManager {
         const slotDisplay = s.named ? escapeHtml(s.label) : `Slot ${s.slotIndex + 1} · Unnamed`;
         return `
           <div class="save-slot-wrap ${isSel ? 'selected' : ''}">
-            <button class="save-slot-card ${isSel ? 'selected' : ''}" data-slot-idx="${s.slotIndex}">
+            <button class="save-slot-card save-slot-gravestone ${isSel ? 'selected' : ''}" data-slot-idx="${s.slotIndex}">
+              <div class="gravestone-slot-crest" aria-hidden="true">✦ ⚰ ✦</div>
               <div class="save-slot-head">
                 <strong class="elem-font ${slotFontClasses[s.slotIndex]}">${slotDisplay}</strong>
                 <span class="elem-font el-font-gold">⭐ ${s.talentPoints} (${sSpent}/${MAX_TOTAL_TALENT_POINTS})</span>
               </div>
               <div class="save-slot-meta">${runTag}</div>
+              <div class="gravestone-slot-plinth" aria-hidden="true"></div>
             </button>
             <button type="button" class="save-slot-rename-btn" data-rename-slot="${s.slotIndex}" title="Rename Save Slot ${s.slotIndex + 1}">✏</button>
           </div>
@@ -880,6 +907,7 @@ export class OverlayManager {
             ${slotCardsHtml}
           </div>
 
+          <div class="title-mode-label" style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#d6c59f;margin:4px 0 4px">⚔ Conquest · Classic Arena Siege</div>
           <div class="title-actions difficulty-row">
             <button class="gothic-btn diff-easy menu-item-btn elem-font el-font-forest" id="btn-start-easy">Easy</button>
             <button class="gothic-btn diff-normal menu-item-btn elem-font el-font-ice" id="btn-start-campaign">Normal</button>
@@ -888,17 +916,18 @@ export class OverlayManager {
 
           <div class="title-menu-stack">
             ${hasSavedRun
-        ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-resume-saved">Continue ${escapeHtml(activeSlot.label)} · Realm ${activeSlot.savedRun!.realmLevel}</button>`
+        ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-resume-saved">★ Continue ${escapeHtml(activeSlot.label)} · Realm ${activeSlot.savedRun!.realmLevel}</button>`
         : ''
       }
             <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-open-talents">
               Skill Tree [P] (${activeSlot.talentPoints > 0 ? `${activeSlot.talentPoints} Pt` : `${spent}/${MAX_TOTAL_TALENT_POINTS}`})
             </button>
             <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-open-character">Character [C] · ${escapeHtml(resolvePlayerCharacterName(activeSlot.characterName))}</button>
-            <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-start-skirmish">Endless Skirmish</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-start-skirmish">🌀 Endless · Portal Survival</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-open-music">Music</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-open-audio-settings">Audio Settings</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-title-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-start-expedition" title="Experimental 3rd-Person Procedural Dungeon Mode · MMB Hold-Drag Orbit · Locked Boss Doors · Rare Rune Chests & Biome Spirits">Campaign (Experimental)</button>
             <button class="gothic-btn danger-reset menu-item-btn elem-font el-font-blood" id="btn-delete-save">Delete Progression</button>
           </div>
           <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
@@ -933,6 +962,10 @@ export class OverlayManager {
     this.root.querySelector('#btn-start-hard')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onStartCampaign('hard');
+    });
+    this.root.querySelector('#btn-start-expedition')?.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onStartExpedition?.('standard');
     });
     const resumeBtn = this.root.querySelector('#btn-resume-saved');
     if (resumeBtn) {
@@ -1361,9 +1394,8 @@ export class OverlayManager {
       nodeMeta.set(node.key, { node, canBuy });
 
       const btn = document.createElement('button');
-      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${
-        unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
-      }`;
+      btn.className = `tree-node-btn ${node.isUltimate ? 'is-ultimate' : ''} zone-${node.zone} ${unlocked ? 'unlocked' : canBuy ? 'available' : 'locked'
+        }`;
       btn.style.left = `${node.x}px`;
       btn.style.top = `${node.y}px`;
       btn.style.setProperty('--node-accent', def.color);
@@ -1532,11 +1564,11 @@ export class OverlayManager {
             <div class="music-mood-pills">
               <span style="font-size:11px;color:#938a7a;text-transform:uppercase;letter-spacing:0.08em;margin-right:4px;">Tempo:</span>
               ${moods
-                .map(
-                  (m) =>
-                    `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
-                )
-                .join('')}
+        .map(
+          (m) =>
+            `<button class="talent-jump-btn music-mood-btn ${activeMood === m.id ? 'active' : ''}" data-music-mood="${m.id}">${m.label}</button>`
+        )
+        .join('')}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="talent-jump-btn" id="btn-music-room-settings">🎚 Volume Sliders</button>

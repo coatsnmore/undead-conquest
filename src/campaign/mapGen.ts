@@ -8,6 +8,7 @@ import {
   mapKingElementToAllyZombieKind,
   ROYAL_GOLD_ACCRUAL,
 } from '../sim/hordeRules';
+import { pickRegionChestNodeId } from '../sim/runes';
 import {
   ARCHMAGE_BOSS_NAMES,
   HILL_GIANT_KING_BOSS_NAMES,
@@ -30,6 +31,7 @@ import {
   type CampaignState,
   type Difficulty,
   type DragonElement,
+  type GameMode,
   type GolemVariant,
   type KingElement,
   type NodeType,
@@ -97,6 +99,12 @@ export const TOWN_THEME_META: Record<
     icon: '🕳',
     color: '#d9a441',
     rewardHint: 'Huge Gold Hoard (+250g)',
+  },
+  plains: {
+    label: 'Dust Bowl Plains',
+    icon: '🦁',
+    color: '#f2c86b',
+    rewardHint: 'Lion King Pride Boon · Speed & Horde',
   },
   fire: {
     label: 'Fire',
@@ -267,6 +275,7 @@ const THEME_TOWN_NAMES: Record<TownTheme, string[]> = {
   neutral: ['Millbrook Hamlet', 'Oakhaven Village', 'Stonebridge Crossing', 'Wheatfield Parish'],
   mountain: ['Ironpeak Hold', 'Cragwatch Village', 'Highstone Ridge', 'Granite Hollow'],
   cave: ['Grimfang Cavern', 'Gloomhollow Den', 'Skullcrag Grotto', 'Mossdeep Warren'],
+  plains: ['Dust Bowl Savanna', 'Lionrock Flats', 'Sunscorched Prairie', 'Redwind Grasslands'],
   forest: ['Blackwood Clearing', 'Thornhollow Grove', 'Elderpine Woods', 'Briarwatch Timber'],
   temple: ['Hexspire Temple', 'Sanctum of Glyphs', 'Obsidian Altar', 'Moonwell Temple'],
   fire: ['Ashenforge Town', 'Emberhearth', 'Scorchwall Keep', 'Cinder Market'],
@@ -467,7 +476,7 @@ export function generateKingdomMap(
   const firstTheme: TownTheme =
     realmLevel <= 2 ? 'neutral' : realmLevel % 2 === 1 ? 'forest' : 'mountain';
   const easyCenterTheme: TownTheme =
-    realmLevel % 3 === 0 ? 'cave' : realmLevel % 2 === 1 ? 'mountain' : 'forest';
+    realmLevel % 4 === 0 ? 'cave' : realmLevel % 4 === 1 ? 'plains' : realmLevel % 4 === 2 ? 'mountain' : 'forest';
   const hasRareDragonLair = shouldRealmHaveDragonLair(realmLevel, totalTiers);
 
   const tierSpecs: TierNodeSpec[][] =
@@ -500,6 +509,7 @@ export function generateKingdomMap(
             ],
             [
               { lane: 0, type: 'foundry', townTheme: primaryEl },
+              { lane: 1, type: 'graveyard', townTheme: 'plains' },
               { lane: 2, type: 'graveyard', townTheme: tertiaryEl },
             ],
             [
@@ -532,7 +542,7 @@ export function generateKingdomMap(
               hasRareDragonLair
                 ? { lane: 0, type: 'dragon_lair', townTheme: tertiaryEl, dragonElement: tertiaryEl }
                 : { lane: 0, type: 'treasury', townTheme: tertiaryEl },
-              { lane: 2, type: 'foundry', townTheme: primaryEl },
+              { lane: 2, type: 'foundry', townTheme: 'plains' },
             ],
             [{ lane: 1, type: 'castle', townTheme: kingElement }],
           ];
@@ -543,6 +553,7 @@ export function generateKingdomMap(
     neutral: 0,
     mountain: 0,
     cave: 0,
+    plains: 0,
     fire: 0,
     ice: 0,
     lightning: 0,
@@ -590,7 +601,12 @@ export function generateKingdomMap(
                 ['Goblin King Grishnak', 'Warchief Bogjaw', 'Goblin King Rottooth', 'Ironaxe Snarlfang'],
                 seed + tIdx
               )
-            : pick(BOSS_NAMES[spec.type], seed + bIdx);
+            : spec.townTheme === 'plains'
+              ? pick(
+                  ['King Mufar, Mane of the Dust Bowl', 'Sovereign Simbar, Plains Tyrant', 'High-Mane Kovu the Swift', 'Lion King Scarfang'],
+                  seed + tIdx
+                )
+              : pick(BOSS_NAMES[spec.type], seed + bIdx);
       }
 
       const evPick = pickSpecialEventForNode({
@@ -705,11 +721,18 @@ export function generateKingdomMap(
     }
   }
 
+  // Assign at most ONE hidden Treasure Chest per King's Domain / Region!
+  const chestNodeId = pickRegionChestNodeId(nodes, seed + realmLevel);
+  if (chestNodeId) {
+    const chestNode = nodes.find((n) => n.id === chestNodeId);
+    if (chestNode) chestNode.hasTreasureChest = true;
+  }
+
   return nodes;
 }
 
 export function createInitialCampaignState(
-  mode: 'campaign' | 'skirmish',
+  mode: GameMode,
   difficulty: Difficulty = 'standard',
   talents?: TalentRanks,
   saveSlot = 0,
@@ -783,6 +806,10 @@ export function createInitialCampaignState(
       totalDamageDealt: 0,
       runTimeSeconds: 0,
       conqueredRegions: [],
+      runes: [],
+      chestSpawnedInRegion: false,
+      endlessFloor: 1,
+      lastEndlessChestFloor: 0,
     };
     if (talents) applyTalentsToCampaignState(skState, talents);
     return skState;
@@ -795,7 +822,7 @@ export function createInitialCampaignState(
   const totalTiers: 3 | 5 | 7 = isEasy ? 3 : isHard ? 7 : 5;
 
   const state: CampaignState = {
-    mode: 'campaign',
+    mode,
     difficulty,
     saveSlot,
     playerName: heroName,
@@ -844,6 +871,8 @@ export function createInitialCampaignState(
     totalDamageDealt: 0,
     runTimeSeconds: 0,
     conqueredRegions: [],
+    runes: [],
+    chestSpawnedInRegion: false,
   };
   if (talents) applyTalentsToCampaignState(state, talents);
   return state;
@@ -857,6 +886,7 @@ export function enterRegion(state: CampaignState, region: RegionNode): void {
   state.activeKingName = region.kingName;
   state.currentNodeId = null;
   state.lastClearedTier = -1;
+  state.chestSpawnedInRegion = false;
   state.royalGold = ROYAL_GOLD_ACCRUAL[state.difficulty].regionStart;
 
   state.golems.forEach((g) => {
@@ -1245,6 +1275,21 @@ function makeThematicReward(node: CampaignNode, state: CampaignState): RewardOpt
           s.royalGold = Math.max(0, s.royalGold - 15);
           s.skeletonCap += 4;
           s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 3);
+        },
+      };
+    case 'plains':
+      return {
+        id: 'plains_lion_sovereign_boon',
+        icon: '🦁',
+        title: "Lion King's Pride Standard (+Horde & Vitality)",
+        description:
+          'Claim the Lion King’s golden mane banner: +6 Skeleton Cap (+4 starting skeletons), +15% Spell Power, and +25 Max HP.',
+        tag: '🦁 Dust Bowl Savanna Boon',
+        apply: (s) => {
+          s.skeletonCap += 6;
+          s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 4);
+          s.spellPower = +(s.spellPower + 0.15).toFixed(2);
+          s.maxHpBonus += 25;
         },
       };
     case 'neutral':
@@ -1714,6 +1759,78 @@ export function buildNodeRewards(node: CampaignNode, state: CampaignState): Rewa
   return options.slice(0, 3);
 }
 
+/**
+ * Builds a fast 1-of-3 Endless Milestone Boon offered upon slaying an Endless Boss
+ * right before walking through the Necrotic Teleport Portal to the next random area's graveyard!
+ */
+export function buildEndlessMilestoneRewards(
+  state: CampaignState,
+  floor: number
+): RewardOption[] {
+  const upgradeables = getUpgradeableSpells(state);
+  const spellPick = upgradeables[(floor - 1) % Math.max(1, upgradeables.length)];
+  const spellBoon: RewardOption = spellPick
+    ? makeSpellUpgradeOption(spellPick, state, `Endless Area ${floor} Boon`)
+    : {
+        id: `endless_arcane_surge_${floor}`,
+        icon: '✦',
+        title: 'Arcane Overcharge (+22% Spell Power & +20 Mana)',
+        description:
+          'Channel the slain boss’s essence into +22% Spell Power, +20 Max Mana, and +3 Mana/s regen.',
+        tag: `Endless Area ${floor} Boon`,
+        apply: (s) => {
+          s.spellPower += 0.22;
+          s.maxManaBonus += 20;
+          s.manaRegenBonus += 3;
+        },
+      };
+
+  const hordeBoon: RewardOption = {
+    id: `endless_horde_reinforce_${floor}`,
+    icon: '💀',
+    title: 'Legion Reinforcement (+5 Cap & Full Ally Heal)',
+    description:
+      'Expand your Skeleton Cap by +5 (+4 starting skeletons) and restore all surviving Lieutenants to 100% HP.',
+    tag: 'Endless Horde Boon',
+    apply: (s) => {
+      s.skeletonCap += 5;
+      s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 4);
+      s.golems.forEach((g) => {
+        g.hp = g.maxHp;
+      });
+      (s.dragons ?? []).forEach((d) => {
+        d.hp = d.maxHp;
+      });
+      (s.apprentices ?? []).forEach((a) => {
+        a.hp = a.maxHp;
+      });
+      (s.squirrelKings ?? []).forEach((sk) => {
+        sk.hp = sk.maxHp;
+      });
+      (s.zombieKings ?? []).forEach((zk) => {
+        zk.hp = zk.maxHp;
+      });
+    },
+  };
+
+  const vitalityBoon: RewardOption = {
+    id: `endless_undying_aegis_${floor}`,
+    icon: '🦴',
+    title: 'Undying Bastion (+35 Max HP, +55 Shield & +1 Armor)',
+    description:
+      'Fortifies your Necromancer for deeper Endless areas with +35 Max HP, +55 Bone Shield HP, +1 Armor, and +1.5 HP/s regen.',
+    tag: 'Endless Survival Boon',
+    apply: (s) => {
+      s.maxHpBonus += 35;
+      s.shieldHpBonus += 55;
+      s.armorBonus += 1;
+      s.hpRegen += 1.5;
+    },
+  };
+
+  return [spellBoon, hordeBoon, vitalityBoon];
+}
+
 export interface ShopItem {
   id: string;
   icon: string;
@@ -2002,4 +2119,73 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
       ? { ...item, disabledReason: 'Sold Out (1 per store per town)' }
       : item
   );
+}
+
+/**
+ * Powerful 1-of-3 Rare Reward Picker granted upon defeating the optional Arcane Portal Arch-Demon!
+ */
+export function buildAbyssalDemonRewards(state: CampaignState): RewardOption[] {
+  const upgradableSpell =
+    SPELL_ORDER.find((id) => (state.spellLevels[id] ?? 1) < 3) ?? 'firestorm';
+  const curLvl = state.spellLevels[upgradableSpell] ?? 1;
+  const spellDef = SPELL_DEFS[upgradableSpell];
+  const canTierUp = curLvl < 3;
+
+  return [
+    {
+      id: 'abyssal_hellfire_crown',
+      icon: '🔥',
+      title: canTierUp
+        ? `Abyssal Crown: ${spellDef.name} Tier ${ROMAN_TIER[Math.min(3, curLvl + 1)]} & +25% Spell Power`
+        : 'Abyssal Hellfire Crown (+45% Spell Power & +150g)',
+      description: canTierUp
+        ? `Wrench hellfire mastery from the Riftlord: upgrade ${spellDef.name} to Tier ${ROMAN_TIER[Math.min(3, curLvl + 1)]}, gain +25% Spell Power, and +10 Mana/s regen!`
+        : 'Channel the Riftlord’s raw cataclysmic fury: +45% Spell Power, +12 Mana/s regen, and +150 Stolen Gold!',
+      tag: '🔥 Rare Abyssal Reward · Arcane Power',
+      apply: (s) => {
+        if ((s.spellLevels[upgradableSpell] ?? 1) < 3) {
+          s.spellLevels[upgradableSpell] = Math.min(3, (s.spellLevels[upgradableSpell] ?? 1) + 1);
+          s.spellPower = +(s.spellPower + 0.25).toFixed(2);
+          s.manaRegenBonus += 10;
+        } else {
+          s.spellPower = +(s.spellPower + 0.45).toFixed(2);
+          s.manaRegenBonus += 12;
+          s.stolenGold += 150;
+        }
+      },
+    },
+    {
+      id: 'abyssal_riftlord_legion',
+      icon: '😈',
+      title: "Riftlord's Legion (+10 Skeleton Cap & Blood Golem)",
+      description:
+        'Bind the slain Arch-Demon’s hellforge into your army: +10 Max Skeleton Cap, +8 starting skeletons, and permanently forge a Blood Reaver Golem Lieutenant!',
+      tag: '😈 Rare Abyssal Reward · Horde Surge',
+      apply: (s) => {
+        s.skeletonCap += 10;
+        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 8);
+        s.golems.push({
+          id: `golem_abyss_${Date.now()}_${s.golems.length}`,
+          variant: 'blood',
+          name: 'Abyssal Blood Reaver',
+          hp: UNIT_STATS.golem_blood.maxHp,
+          maxHp: UNIT_STATS.golem_blood.maxHp,
+          infusion: 'Abyssal Hellforge',
+        });
+      },
+    },
+    {
+      id: 'abyssal_soul_forge',
+      icon: '👑',
+      title: 'Demonic Soul-Forge (+2 Talent Points, +60 HP & +5 Armor)',
+      description:
+        'Siphon the Arch-Demon’s immortal core: gain +2 persistent Skill Tree Talent Points, +60 Max HP, +5 Armor, and +2.0 HP/sec regeneration!',
+      tag: '👑 Rare Abyssal Reward · Sovereign Boon',
+      apply: (s) => {
+        s.maxHpBonus += 60;
+        s.armorBonus += 5;
+        s.hpRegen = +(s.hpRegen + 2.0).toFixed(1);
+      },
+    },
+  ];
 }

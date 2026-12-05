@@ -1,4 +1,5 @@
 import type { Difficulty, TownTheme } from '../types';
+import { BIOME_ENEMY_VARIANTS, type BiomeVariantKind } from './biomeVariants';
 
 export interface WaveCounts {
   militia: number;
@@ -36,6 +37,17 @@ export interface ThemedWaveExtras {
   yetis: number;
   gryphons: number;
   gargoyles: number;
+  bison: number;
+  zebras: number;
+  elephants: number;
+  monkeys: number;
+  plainsShamans: number;
+  lions: number;
+  biomeVariants: Array<{ kind: BiomeVariantKind; count: number }>;
+}
+
+export function isPlainsSavannaTheme(theme: TownTheme): boolean {
+  return theme === 'plains';
 }
 
 export function isForestAnimalOnlyTheme(theme: TownTheme): boolean {
@@ -207,7 +219,19 @@ export function computeThemedWaveExtras(params: {
       ? Math.max(2, orcs * 2 + (isHard ? 1 : 0))
       : 0;
 
-  const nonSquirrelForestCount = wolves + spiders + snakes + lumberjacks + bearKings + raccoonKings + orcs + trolls;
+  // Three thematic enemy variants unique to each biome (all 10 TownThemes = 30 variants!)
+  const variantSpecs = BIOME_ENEMY_VARIANTS[theme] ?? [];
+  const biomeVariants: Array<{ kind: BiomeVariantKind; count: number }> = variantSpecs.map((spec) => {
+    const base =
+      spec.tierWeight === 'basic'
+        ? 2 + Math.floor(waveIndex / 2) + (isHard ? 1 : 0)
+        : 1 + Math.floor((tier + waveIndex) / 3) + (isHard && waveIndex >= 3 ? 1 : 0);
+    return { kind: spec.kind, count: Math.max(1, base) };
+  });
+  const biomeVariantTotal = biomeVariants.reduce((sum, v) => sum + v.count, 0);
+
+  const nonSquirrelForestCount =
+    wolves + spiders + snakes + lumberjacks + bearKings + raccoonKings + orcs + trolls + biomeVariantTotal;
   const squirrels =
     theme === 'forest'
       ? Math.max(
@@ -299,6 +323,32 @@ export function computeThemedWaveExtras(params: {
       ? Math.max(2, 1 + Math.floor((tier + waveIndex) / 2) + (isHard ? 1 : 0))
       : 0;
 
+  // Plains / Dust Bowl Savanna roster: Bison herds, fast Zebras, towering Elephants, rock-throwing Monkeys, supporting Plains Shamans & Pride Lions!
+  const bison =
+    theme === 'plains'
+      ? Math.max(4, 4 + tier + waveIndex + (isHard ? 2 : isEasy ? -1 : 0))
+      : 0;
+  const zebras =
+    theme === 'plains'
+      ? Math.max(4, 4 + tier + Math.floor(waveIndex * 1.5) + (isHard ? 2 : 0))
+      : 0;
+  const elephants =
+    theme === 'plains' && (waveIndex >= 2 || tier >= 2)
+      ? Math.max(1, 1 + (waveIndex >= 3 || isHard ? 1 : 0))
+      : 0;
+  const monkeys =
+    theme === 'plains'
+      ? Math.max(3, 3 + Math.floor((tier + waveIndex) / 2) + (isHard ? 1 : 0))
+      : 0;
+  const plainsShamans =
+    theme === 'plains'
+      ? Math.max(1, 1 + (waveIndex >= 2 ? 1 : 0) + (isHard ? 1 : 0))
+      : 0;
+  const lions =
+    theme === 'plains'
+      ? Math.max(2, 2 + Math.floor(waveIndex / 2) + (isHard ? 1 : 0))
+      : 0;
+
   return {
     bats,
     flyingDemons,
@@ -325,6 +375,13 @@ export function computeThemedWaveExtras(params: {
     yetis,
     gryphons,
     gargoyles,
+    bison,
+    zebras,
+    elephants,
+    monkeys,
+    plainsShamans,
+    lions,
+    biomeVariants,
   };
 }
 
@@ -339,6 +396,7 @@ export const SKIRMISH_RANDOM_THEMES: readonly TownTheme[] = [
   'mountain',
   'cave',
   'forest',
+  'plains',
   'temple',
   'fire',
   'ice',
@@ -351,6 +409,7 @@ export const SKIRMISH_THEME_NAMES: Readonly<Record<TownTheme, readonly string[]>
   mountain: ['Granite Crag Pass', 'Frostpeak Quarry', 'Shattered Ridge'],
   cave: ['Echoing Goblin Cavern', 'Deephollow Grotto', 'Bonefang Cave'],
   forest: ['Whispering Canopy', 'Briarwood Ruins', 'Moonlit Thicket'],
+  plains: ['Dust Bowl Savanna', 'Sunscorched Prairie', 'Lionrock Flats'],
   temple: ['Grand Arcane Library', 'Obsidian Spellvault', 'Hexspire Sanctum'],
   fire: ['Obsidian Caldera', 'Magma Rift Valley', 'Cinderforge Crater'],
   ice: ['Glacial Frost Basin', 'Permafrost Gorge', 'Rimecrown Tundra'],

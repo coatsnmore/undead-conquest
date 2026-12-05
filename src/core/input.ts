@@ -1,6 +1,11 @@
 import type { ArenaScene } from '../scene/arenaScene';
 import { sound } from '../sim/audio';
 import {
+  projectInputRelativeToYaw,
+  resolveMiddleMouseAction,
+  THIRD_PERSON_CAM_CONFIG,
+} from '../sim/cameraRig';
+import {
   computePinchZoomFrustum,
   detectMobileDevice,
   resolveDirectSpellTrigger,
@@ -28,6 +33,9 @@ export interface InputSnapshot {
   zoomWheelDelta: number;
   zoomPinchTarget: number | null;
   zoomResetPressed: boolean;
+  orbitDeltaYaw: number;
+  orbitDeltaPitch: number;
+  orbitResetPressed: boolean;
   gamepadConnected: boolean;
   gamepadName: string;
   usingGamepad: boolean;
@@ -98,6 +106,16 @@ export class InputManager {
   private zoomWheelDelta = 0;
   private zoomPinchTarget: number | null = null;
   private zoomResetQueued = false;
+  private mmbDown = false;
+  private mmbStartX = 0;
+  private mmbStartY = 0;
+  private mmbLastX = 0;
+  private mmbLastY = 0;
+  private mmbDragged = false;
+  private lastMmbClickAt = 0;
+  private orbitDeltaYaw = 0;
+  private orbitDeltaPitch = 0;
+  private orbitResetQueued = false;
 
   // External menu & telemetry bookmark callbacks (Escape/Start=Pause, P=Skill Tree, M=Map, C=Character, F8=Bookmark)
   public onPauseToggle: (() => void) | null = null;
@@ -198,6 +216,11 @@ export class InputManager {
     this.zoomWheelDelta = 0;
     this.zoomPinchTarget = null;
     this.zoomResetQueued = false;
+    this.mmbDown = false;
+    this.mmbDragged = false;
+    this.orbitDeltaYaw = 0;
+    this.orbitDeltaPitch = 0;
+    this.orbitResetQueued = false;
   };
 
   public setTouchMove(sx: number, sy: number): void {
@@ -491,6 +514,18 @@ export class InputManager {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
+    if (this.mmbDown && this.scene.cameraMode === 'third_person') {
+      const totalDrag = Math.hypot(e.clientX - this.mmbStartX, e.clientY - this.mmbStartY);
+      if (resolveMiddleMouseAction(totalDrag) === 'orbit') {
+        this.mmbDragged = true;
+      }
+      if (this.mmbDragged) {
+        this.orbitDeltaYaw += (e.clientX - this.mmbLastX) * THIRD_PERSON_CAM_CONFIG.yawSensitivity;
+        this.orbitDeltaPitch += (e.clientY - this.mmbLastY) * THIRD_PERSON_CAM_CONFIG.pitchSensitivity;
+      }
+      this.mmbLastX = e.clientX;
+      this.mmbLastY = e.clientY;
+    }
     const moved = Math.hypot(e.clientX - this.mouseClientX, e.clientY - this.mouseClientY);
     this.mouseClientX = e.clientX;
     this.mouseClientY = e.clientY;
@@ -512,11 +547,18 @@ export class InputManager {
       this.mouseLeftDown = true;
       this.skipQueued = true;
     } else if (e.button === 1) {
-      // Middle Mouse Button -> Bone Shield!
       e.preventDefault();
-      this.shieldQueued = true;
+      if (this.scene.cameraMode === 'third_person') {
+        this.mmbDown = true;
+        this.mmbStartX = e.clientX;
+        this.mmbStartY = e.clientY;
+        this.mmbLastX = e.clientX;
+        this.mmbLastY = e.clientY;
+        this.mmbDragged = false;
+      } else {
+        this.shieldQueued = true;
+      }
     } else if (e.button === 2) {
-      // Right Click -> Teleport!
       e.preventDefault();
       this.teleportQueued = true;
     }
@@ -524,6 +566,20 @@ export class InputManager {
 
   private onMouseUp = (e: MouseEvent): void => {
     if (e.button === 0) this.mouseLeftDown = false;
+    if (e.button === 1 && this.mmbDown) {
+      this.mmbDown = false;
+      if (!this.mmbDragged) {
+        const now = performance.now();
+        if (now - this.lastMmbClickAt <= THIRD_PERSON_CAM_CONFIG.doubleClickResetMs) {
+          this.orbitResetQueued = true;
+          this.lastMmbClickAt = 0;
+        } else {
+          this.lastMmbClickAt = now;
+          this.shieldQueued = true;
+        }
+      }
+      this.mmbDragged = false;
+    }
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -548,6 +604,9 @@ export class InputManager {
   };
 
   private screenVecToIsoWorld(sx: number, sy: number): { x: number; z: number } {
+    if (this.scene.cameraMode === 'third_person') {
+      return projectInputRelativeToYaw(sx, sy, this.scene.getCameraYaw());
+    }
     return {
       x: (sx + sy) * SQRT2_INV,
       z: (sy - sx) * SQRT2_INV,
@@ -708,6 +767,9 @@ export class InputManager {
     const zoomWheelDelta = this.zoomWheelDelta;
     const zoomPinchTarget = this.zoomPinchTarget;
     const zoomResetPressed = this.zoomResetQueued;
+    const orbitDeltaYaw = this.orbitDeltaYaw;
+    const orbitDeltaPitch = this.orbitDeltaPitch;
+    const orbitResetPressed = this.orbitResetQueued;
 
     // Reset one-shots
     this.teleportQueued = false;
@@ -723,6 +785,9 @@ export class InputManager {
     this.zoomWheelDelta = 0;
     this.zoomPinchTarget = null;
     this.zoomResetQueued = false;
+    this.orbitDeltaYaw = 0;
+    this.orbitDeltaPitch = 0;
+    this.orbitResetQueued = false;
 
     const pad = this.scanGamepads();
     if (pad) {
@@ -856,6 +921,9 @@ export class InputManager {
       zoomWheelDelta,
       zoomPinchTarget,
       zoomResetPressed,
+      orbitDeltaYaw,
+      orbitDeltaPitch,
+      orbitResetPressed,
       gamepadConnected: this.gamepadConnected,
       gamepadName: this.gamepadName,
       usingGamepad: this.usingGamepad,

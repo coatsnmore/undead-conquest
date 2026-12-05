@@ -1,16 +1,21 @@
 import * as THREE from 'three';
 import {
+  attachRuneTattoosToRig,
+  buildArcaneDemonPortalMesh,
   buildBossSoulMesh,
   buildCorpseMesh,
+  buildEndlessPortalMesh,
   buildEnemySoulDropMesh,
+  buildInteractiveSarcophagusMesh,
   buildMagicMissileSkullMesh,
   buildMinionFadingSoulMesh,
+  buildTreasureChestMesh,
   buildUnitRig,
   PALETTE,
   type BossSoulVisual,
 } from '../art/voxelBuilder';
 import { InputManager } from '../core/input';
-import { resolvePlayerCharacterName } from '../core/progression';
+import { grantRuneToCampaignState, resolvePlayerCharacterName } from '../core/progression';
 import { telemetry } from '../core/telemetry';
 import type { ArenaScene, ArenaTheme } from '../scene/arenaScene';
 import { disposeObject3DResources } from '../scene/webglLifecycle';
@@ -22,6 +27,16 @@ import { computeStartingGraveyardLayout } from '../scene/startingGraveyardSpec';
 import { ShopScene3D } from '../scene/shopScene3d';
 import { resolveShopTownContext, type ShopTownThemeConfig } from '../scene/shopSceneLayout';
 import type { ShopItem } from '../campaign/mapGen';
+import {
+  ARCANE_DEMON_PORTAL_TUNING,
+  BIOME_ENEMY_VARIANTS,
+  canProceedPastAbyssalDemon,
+  computeEarthElementalRise,
+  EARTH_ELEMENTAL_TUNING,
+  getBiomeVariantSpec,
+  shouldSpawnArcaneDemonPortal,
+  shouldSpawnRareEarthElemental,
+} from './biomeVariants';
 import { sound } from './audio';
 import {
   canEndTownRound,
@@ -82,6 +97,7 @@ import {
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeKingRoyalKnightSummon,
+  computeLionKingPosture,
   computeOffscreenSpawnRadius,
   computePlayerHordeScaling,
   computeSkirmishScaling,
@@ -104,6 +120,7 @@ import {
   isTargetInClubCone,
   isTargetInDragonBreathCone,
   isValidCombatTarget,
+  LION_KING_TUNING,
   mapDefeatedKingToAllyKind,
   pickDragonIntroHordeVictimId,
   pickNextSkeletonKind,
@@ -159,14 +176,39 @@ import {
   computeThemedWaveExtras,
   isCaveGoblinTheme,
   isForestAnimalOnlyTheme,
+  isPlainsSavannaTheme,
   rollRandomSkirmishLevel,
   type SkirmishLevelConfig,
 } from './waves';
+import {
+  buildProceduralDungeonScene,
+  type DungeonVisualBundle,
+} from '../scene/dungeonBuilder';
+import {
+  DUNGEON_LAYOUT_TUNING,
+  generateProceduralDungeon,
+  type DungeonRect,
+  type ProceduralDungeonMap,
+} from './levelMap';
+import {
+  pickUnownedRune,
+  RUNE_DEFS,
+  shouldSpawnEndlessChest,
+  TREASURE_CHEST_BONUS_GOLD,
+} from './runes';
+import {
+  computeSarcophagusSoulCosts,
+  getSpiritSpecByKind,
+  getSpiritSpecForTheme,
+  SARCOPHAGUS_TUNING,
+  stepSarcophagusChannel,
+} from './spirits';
 import {
   getSpellDisplayDamage,
   getSpellTierSpec,
   isFlyingKind,
   isSkeletonKind,
+  isSpiritKind,
   SPELL_DEFS,
   SPELL_ORDER,
   UNIT_STATS,
@@ -194,6 +236,7 @@ import {
 import {
   classifyMinimapUnitDot,
   type MinimapDot,
+  type MinimapPoiMarker,
   type MinimapSnapshot,
 } from '../ui/minimap';
 
@@ -279,6 +322,8 @@ interface LingeringZone {
 export interface EngineCallbacks {
   onBanner: (text: string) => void;
   onKingSoulPickup?: (bossKind: UnitKind, soulLabel: string) => void;
+  onEndlessMilestoneBoon?: (floor: number, bossName: string, theme: TownTheme) => void;
+  onAbyssalDemonSlain?: (demonName: string) => void;
   onNodeVictory: (node: CampaignNode | null) => void;
   onDefeat: (reason: string, deathReplay?: DeathReplayData) => void;
 }
@@ -430,6 +475,42 @@ export class GameEngine {
   private skirmishLevel: SkirmishLevelConfig | null = null;
   private lastSkirmishTheme: TownTheme | null = null;
   private battleEnded = false;
+  private activeChest: {
+    x: number;
+    z: number;
+    opened: boolean;
+    openAnim: number;
+    visual: ReturnType<typeof buildTreasureChestMesh>;
+  } | null = null;
+  private activeSarcophagi: Array<{
+    x: number;
+    z: number;
+    theme: TownTheme;
+    opened: boolean;
+    channelProgress: number;
+    lidSlide: number;
+    visual: ReturnType<typeof buildInteractiveSarcophagusMesh>;
+  }> = [];
+  private endlessPortal: {
+    x: number;
+    z: number;
+    triggered: boolean;
+    visual: ReturnType<typeof buildEndlessPortalMesh>;
+  } | null = null;
+  private arcaneDemonPortal: {
+    x: number;
+    z: number;
+    triggered: boolean;
+    visual: ReturnType<typeof buildArcaneDemonPortalMesh>;
+  } | null = null;
+  private arcaneDemonBossUnit: Unit | null = null;
+  private earthElementalSpawnedThisBattle = false;
+  private endlessBreatherTimer = 0;
+  private interactPromptText: string | null = null;
+  private activeDungeon: ProceduralDungeonMap | null = null;
+  private dungeonVisual: DungeonVisualBundle | null = null;
+  private recallAnchorX = 0;
+  private recallAnchorZ = 0;
 
   // Royal Gold ambush, 100% Royal Retinue event, special events, Omniking multi-stage + random-stage Rival, talent ultimates & dynamic audio mood
   private bountyHunterSpawned = false;
@@ -1011,6 +1092,7 @@ export class GameEngine {
       theme = state.activeKingElement;
     }
     this.arena.setEnvironmentTheme(theme, isCastle, node?.specialEvent);
+    this.arena.setCameraMode(state.mode === 'expedition' ? 'third_person' : 'iso');
     this.hazards.reset(theme);
     this.bountyHunterSpawned = false;
     this.royalRetinueCountdown = 0;
@@ -1041,12 +1123,78 @@ export class GameEngine {
     sound.setMusicTheme(theme === 'default' ? 'default' : theme);
     sound.setMusicMood('battle');
 
-    // Spawn Necromancer (with Talent Tree HP, speed, and armor bonuses!)
+    // Spawn Necromancer (with Talent Tree HP, speed, and armor bonuses + etched Body Rune Tattoos!)
     this.player = this.spawnUnit('necromancer', 'player', 0, 0);
+    attachRuneTattoosToRig(this.player.rig, state.runes);
     this.player.maxHp = Math.max(80, UNIT_STATS.necromancer.maxHp + state.maxHpBonus);
     this.player.hp = this.player.maxHp;
     this.player.speed = UNIT_STATS.necromancer.speed * (state.moveSpeedMult ?? 1);
     this.player.armor = UNIT_STATS.necromancer.armor + (state.armorBonus ?? 0);
+
+    // Spawn interactive Biome Graveyard Sarcophagus in EVERY level's graveyard (all 3 modes)!
+    const activeTownTheme: TownTheme = theme === 'default' ? 'neutral' : theme;
+    this.spawnInteractiveSarcophagus(-4.4, -5.6, activeTownTheme);
+
+    // Optional Arcane Abyssal Demon Portal in Arcane (`temple`) environments!
+    if (shouldSpawnArcaneDemonPortal(activeTownTheme) && state.mode !== 'expedition') {
+      this.spawnArcaneDemonPortal(
+        ARCANE_DEMON_PORTAL_TUNING.portalOffsetX,
+        ARCANE_DEMON_PORTAL_TUNING.portalOffsetZ
+      );
+    }
+
+    // Campaign (`expedition`) Mode: generate Procedural Spine-and-Branch Dungeon + Hybrid Locked Boss Door!
+    const shouldSpawnChest =
+      state.mode === 'skirmish'
+        ? shouldSpawnEndlessChest(state.endlessFloor ?? 1, state.lastEndlessChestFloor ?? 0)
+        : Boolean(node?.hasTreasureChest && !state.chestSpawnedInRegion);
+
+    if (state.mode === 'expedition') {
+      const dungSeed =
+        (state.realmLevel ?? 1) * 97 +
+        (node?.tier ?? 0) * 31 +
+        (node?.lane ?? 0) * 17 +
+        (state.conqueredCount ?? 0) * 13;
+      this.activeDungeon = generateProceduralDungeon({
+        seed: dungSeed,
+        hasTreasureChest: shouldSpawnChest,
+        difficulty: state.difficulty,
+      });
+      this.dungeonVisual = buildProceduralDungeonScene(this.activeDungeon, activeTownTheme);
+      this.arena.scene.add(this.dungeonVisual.root);
+      this.arena.thirdPersonSpringArmCheck = (x: number, z: number) =>
+        this.activeDungeon ? this.activeDungeon.isPointWalkable(x, z, 0.2, true) : true;
+
+      // Populate Zero-Dud Offshoot Branches (Treasure Chest Vault, extra Sarcophagus Crypt)
+      for (const room of this.activeDungeon.rooms) {
+        if (room.kind === 'branch_chest' && shouldSpawnChest) {
+          this.spawnTreasureChest(room.x, room.z);
+          state.chestSpawnedInRegion = true;
+        } else if (room.kind === 'branch_sarcophagus') {
+          this.spawnInteractiveSarcophagus(room.x, room.z, activeTownTheme);
+        } else if (
+          room.kind === 'combat_hall' &&
+          !this.arcaneDemonPortal &&
+          shouldSpawnArcaneDemonPortal(activeTownTheme)
+        ) {
+          this.spawnArcaneDemonPortal(room.x + 5.2, room.z);
+        }
+      }
+    } else {
+      this.activeDungeon = null;
+      this.arena.thirdPersonSpringArmCheck = null;
+      // Conquest & Endless: spawn gleaming Treasure Chest in the open arena when eligible!
+      if (shouldSpawnChest) {
+        const chestAngle = ((state.realmLevel ?? 1) * 1.37 + (state.endlessFloor ?? 1) * 2.1) % (Math.PI * 2);
+        const chestDist = Math.min(this.arena.arenaRadius - 7.5, 16.5);
+        this.spawnTreasureChest(Math.cos(chestAngle) * chestDist, Math.sin(chestAngle) * chestDist);
+        if (state.mode === 'skirmish') {
+          state.lastEndlessChestFloor = state.endlessFloor ?? 1;
+        } else {
+          state.chestSpawnedInRegion = true;
+        }
+      }
+    }
 
     const cmdMult = 1 + (state.talents?.talent_command ?? 0) * 0.18;
     const iceLieutMult = 1 + (state.talents?.talent_ice ?? 0) * 0.2;
@@ -1159,7 +1307,10 @@ export class GameEngine {
     if (state.mode === 'skirmish') {
       this.totalWaves = 999;
       const skTheme = this.skirmishLevel?.theme ?? 'neutral';
-      const isBiomeSwarmOnly = isForestAnimalOnlyTheme(skTheme) || isCaveGoblinTheme(skTheme);
+      const isBiomeSwarmOnly =
+        isForestAnimalOnlyTheme(skTheme) ||
+        isCaveGoblinTheme(skTheme) ||
+        isPlainsSavannaTheme(skTheme);
       if (!isBiomeSwarmOnly) {
         this.spawnDefenderRing(16, 4, 2, 4, this.arena.arenaRadius + 3.5);
       }
@@ -1168,6 +1319,12 @@ export class GameEngine {
         ? `${this.skirmishLevel.name.toUpperCase()}${this.skirmishLevel.isCastle ? ' (CASTLE)' : ''}`
         : 'SKIRMISH ARENA';
       this.callbacks.onBanner(`⚔ ENDLESS SKIRMISH: ${levelLabel} — SURVIVE THE HORDE!`);
+    } else if (state.mode === 'expedition' && node) {
+      this.totalWaves = 3;
+      this.waveTimer = 999; // Expedition waves trigger organically as you push through rooms & reach the Boss Door!
+      this.callbacks.onBanner(
+        `🏰 CAMPAIGN EXPEDITION: ${node.name.toUpperCase()} — BREAK THE 3 SEALS & UNLOCK THE BOSS DOOR!`
+      );
     } else if (node) {
       this.totalWaves =
         state.difficulty === 'easy'
@@ -1248,6 +1405,38 @@ export class GameEngine {
     this.bossDeathSpec = null;
     this.bossDeathBurstDone = false;
     this.playerDeathFadeMats = [];
+    if (this.activeChest) {
+      this.arena.scene.remove(this.activeChest.visual.root);
+      disposeObject3DResources(this.activeChest.visual.root);
+      this.activeChest = null;
+    }
+    for (const sarc of this.activeSarcophagi) {
+      this.arena.scene.remove(sarc.visual.root);
+      disposeObject3DResources(sarc.visual.root);
+    }
+    this.activeSarcophagi.length = 0;
+    if (this.endlessPortal) {
+      this.arena.scene.remove(this.endlessPortal.visual.root);
+      disposeObject3DResources(this.endlessPortal.visual.root);
+      this.endlessPortal = null;
+    }
+    if (this.arcaneDemonPortal) {
+      this.arena.scene.remove(this.arcaneDemonPortal.visual.root);
+      disposeObject3DResources(this.arcaneDemonPortal.visual.root);
+      this.arcaneDemonPortal = null;
+    }
+    this.arcaneDemonBossUnit = null;
+    this.earthElementalSpawnedThisBattle = false;
+    if (this.dungeonVisual) {
+      this.arena.scene.remove(this.dungeonVisual.root);
+      disposeObject3DResources(this.dungeonVisual.root);
+      this.dungeonVisual = null;
+    }
+    this.activeDungeon = null;
+    this.arena.thirdPersonSpringArmCheck = null;
+    this.arena.setCameraMode('iso');
+    this.endlessBreatherTimer = 0;
+    this.interactPromptText = null;
 
     for (const c of this.corpses) this.arena.scene.remove(c.mesh);
     this.corpses.length = 0;
@@ -1518,8 +1707,13 @@ export class GameEngine {
       this.activeNode.type !== 'castle' &&
       this.activeNode.type !== 'dragon_lair' &&
       this.activeNode.specialEvent !== 'rival_necromancer';
+    const isPlainsSavannaOnly =
+      isPlainsSavannaTheme(this.activeNode.townTheme) &&
+      this.activeNode.type !== 'castle' &&
+      this.activeNode.type !== 'dragon_lair' &&
+      this.activeNode.specialEvent !== 'rival_necromancer';
 
-    if (!isForestAnimalsOnly && !isCaveGoblinsOnly) {
+    if (!isForestAnimalsOnly && !isCaveGoblinsOnly && !isPlainsSavannaOnly) {
       this.spawnDefenderRing(
         counts.militia,
         counts.knights,
@@ -1617,6 +1811,39 @@ export class GameEngine {
     }
     spawnOffscreenPack('polar_bear', extras.polarBears, false);
     spawnOffscreenPack('chicken', extras.chickens, false);
+    // Dust Bowl Plains Savanna Herd & Supporting Pride
+    spawnOffscreenPack('bison', extras.bison, false);
+    spawnOffscreenPack('zebra', extras.zebras, false);
+    spawnOffscreenPack('monkey', extras.monkeys, false);
+    spawnOffscreenPack('plains_shaman', extras.plainsShamans, false);
+    spawnOffscreenPack('lion', extras.lions, false);
+    for (let elIdx = 0; elIdx < extras.elephants; elIdx++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 2.5, false);
+      const ele = this.spawnUnit('elephant', 'enemy', Math.cos(a) * r, Math.sin(a) * r);
+      if (elIdx === 0 && extras.elephants > 0) {
+        ele.bossName = 'Bull Savanna Elephant';
+      }
+    }
+
+    // Three Thematic Enemy Variants unique to this Biome!
+    for (const bv of extras.biomeVariants) {
+      spawnOffscreenPack(bv.kind, bv.count, isFlyingKind(bv.kind));
+    }
+
+    // Rare Giant Earth Elemental rising dramatically out of the ground!
+    const activeEarthCount = this.units.filter((u) => !u.dead && u.kind === 'earth_elemental').length;
+    if (
+      shouldSpawnRareEarthElemental({
+        tier,
+        waveIndex,
+        isEndless: this.campaignState?.mode === 'skirmish',
+        alreadyActiveCount: activeEarthCount,
+        alreadySpawnedThisBattle: this.earthElementalSpawnedThisBattle,
+      })
+    ) {
+      this.spawnRareEarthElemental();
+    }
 
     // Biome Mini-Bosses: Electrical Eagle (Lightning), Bear King & Raccoon King (Forest), Frost Yeti (Ice), Huge Cave Ogre (Cave)!
     const spawnBiomeMiniBoss = (kind: UnitKind, title: string, banner: string, isFlying = false): void => {
@@ -2208,7 +2435,8 @@ export class GameEngine {
     }
 
     const remEnemies = this.countRemainingHostileEnemies();
-    const unsealed = canUnsealBossSoul(remEnemies);
+    const demonBlocking = this.isAbyssalDemonBlockingProceed();
+    const unsealed = canUnsealBossSoul(remEnemies) && !demonBlocking;
     if (soul.sealed && unsealed) {
       soul.sealed = false;
       this.spawnRingVfx(soul.x, soul.z, 5.4, soul.spec.primaryHex, 0.75);
@@ -2248,12 +2476,18 @@ export class GameEngine {
     const player = this.player;
     if (!player || player.dead) return;
 
-    // Town round cannot end until ALL currently spawned enemies are dead!
+    // Town round cannot end until ALL currently spawned enemies (including any summoned Arch-Demon!) are dead!
     if (soul.sealed) {
       const dToSoul = Math.hypot(player.x - soul.x, player.z - soul.z);
       if (dToSoul <= soul.spec.pickupRadius + 1.1 && soul.sealedToastCooldown <= 0) {
         soul.sealedToastCooldown = 1.4;
-        this.spawnFloatText(soul.x, 2.5, soul.z, `SLAY ${remEnemies} ENEMIES FIRST!`, '#ffb84d');
+        this.spawnFloatText(
+          soul.x,
+          2.5,
+          soul.z,
+          demonBlocking ? 'DEFEAT ARCH-DEMON FIRST!' : `SLAY ${remEnemies} ENEMIES FIRST!`,
+          demonBlocking ? '#ff4757' : '#ffb84d'
+        );
       }
       return;
     }
@@ -2406,6 +2640,9 @@ export class GameEngine {
     } else if (isCaveGoblinTheme(this.activeNode.townTheme)) {
       // Cave boss: Goblin King wielding a giant swinging war-axe!
       bossKind = 'goblin_king';
+    } else if (isPlainsSavannaTheme(this.activeNode.townTheme)) {
+      // Dust Bowl Plains boss: Lion King (stands bipedal to speak/roar, runs on all 4 legs in battle!)
+      bossKind = 'lion_king';
     }
 
     // Spawn bosses far from the player AND strictly inside the unobstructed open clearing
@@ -2548,6 +2785,15 @@ export class GameEngine {
         const a = (i / caveEscort.length) * Math.PI * 2 + Math.random() * 0.2;
         const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 2.0 + Math.random() * 2.5, caveEscort[i] === 'bat');
         this.spawnUnit(caveEscort[i], 'enemy', Math.cos(a) * r, Math.sin(a) * r);
+      }
+    } else if (isPlainsSavannaTheme(this.activeNode.townTheme) && !isKing && !isDragon) {
+      const plainsEscort: UnitKind[] = [
+        'lion', 'lion', 'lion', 'zebra', 'zebra', 'bison', 'bison', 'monkey', 'monkey', 'plains_shaman',
+      ];
+      for (let i = 0; i < plainsEscort.length; i++) {
+        const a = (i / plainsEscort.length) * Math.PI * 2 + Math.random() * 0.2;
+        const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 2.0 + Math.random() * 2.5, false);
+        this.spawnUnit(plainsEscort[i], 'enemy', Math.cos(a) * r, Math.sin(a) * r);
       }
     } else {
       // Royal / Lair escort (with Archers, Crossbowmen, Extra Mages & Elite Giant on Castles)
@@ -3374,6 +3620,11 @@ export class GameEngine {
       } else if (Math.abs(snap.zoomWheelDelta) > 0.5) {
         this.arena.adjustPlayerZoomByWheel(snap.zoomWheelDelta);
       }
+      if (snap.orbitResetPressed) {
+        this.arena.resetThirdPersonOrbit(player.facing);
+      } else if (Math.abs(snap.orbitDeltaYaw) > 0.0001 || Math.abs(snap.orbitDeltaPitch) > 0.0001) {
+        this.arena.orbitThirdPerson(snap.orbitDeltaYaw, snap.orbitDeltaPitch);
+      }
 
       if (snap.toggleDebugPressed) {
         this.toggleDebug();
@@ -3386,8 +3637,29 @@ export class GameEngine {
       }
       if (snap.recallHordePressed) {
         this.recallTimer = 2.6;
-        this.spawnRingVfx(player.x, player.z, 5.2, PALETTE.necroGlow, 0.45);
-        this.callbacks.onBanner('RECALLING UNDEAD HORDE!');
+        if (this.activeDungeon) {
+          // Directional Vanguard Recall: rally frontline 3.5m ahead toward cursor to plug doorway chokes!
+          const rdx = snap.aimX - player.x;
+          const rdz = snap.aimZ - player.z;
+          const rlen = Math.max(0.01, Math.hypot(rdx, rdz));
+          const lead = DUNGEON_LAYOUT_TUNING.vanguardRecallLeadDist;
+          const clamped = this.activeDungeon.clampToWalkable(
+            player.x + (rdx / rlen) * lead,
+            player.z + (rdz / rlen) * lead,
+            1.0,
+            player.x,
+            player.z
+          );
+          this.recallAnchorX = clamped.x;
+          this.recallAnchorZ = clamped.z;
+          this.spawnRingVfx(clamped.x, clamped.z, 4.4, PALETTE.necroGlow, 0.45);
+          this.callbacks.onBanner('🛡 VANGUARD RALLY — PLUGGING THE CHOKEPOINT!');
+        } else {
+          this.recallAnchorX = player.x;
+          this.recallAnchorZ = player.z;
+          this.spawnRingVfx(player.x, player.z, 5.2, PALETTE.necroGlow, 0.45);
+          this.callbacks.onBanner('RECALLING UNDEAD HORDE!');
+        }
         sound.playRaiseSkeleton();
       }
 
@@ -3552,7 +3824,8 @@ export class GameEngine {
       this.arena.updateCamera(player.x, player.z, clampedDt);
     }
 
-    // 3. Wave & Royal Gold Pool Progression + Thematic Environmental Hazards + Boss Soul Pickup
+    // 3. Wave & Royal Gold Pool Progression + Interactables (Chests & Sarcophagi) + Hazards + Boss Soul Pickup
+    this.updateInteractables(clampedDt);
     this.updateActiveBossSoul(clampedDt);
     if (this.battleEnded || this.paused) {
       this.arena.render();
@@ -3632,6 +3905,10 @@ export class GameEngine {
           this.kingKnightSummonTimer = kSpec.cooldownSec;
         }
       }
+      if (this.endlessBreatherTimer > 0) {
+        this.endlessBreatherTimer = Math.max(0, this.endlessBreatherTimer - dt);
+        return;
+      }
       this.skirmishWaveTimer -= dt;
       if (this.skirmishWaveTimer <= 0 || livingEnemies <= 6) {
         this.skirmishWaveNum++;
@@ -3640,7 +3917,10 @@ export class GameEngine {
         this.skirmishWaveTimer = sk.waveIntervalSec;
         const counts = computeSkirmishWaveCounts(w);
         const skTheme = this.skirmishLevel?.theme ?? 'neutral';
-        const isBiomeSwarmOnly = isForestAnimalOnlyTheme(skTheme) || isCaveGoblinTheme(skTheme);
+        const isBiomeSwarmOnly =
+        isForestAnimalOnlyTheme(skTheme) ||
+        isCaveGoblinTheme(skTheme) ||
+        isPlainsSavannaTheme(skTheme);
         if (!isBiomeSwarmOnly) {
           this.spawnDefenderRing(
             counts.militia,
@@ -3892,7 +4172,9 @@ export class GameEngine {
       sound.setMusicMood(desiredMood);
     }
 
-    if (!this.bossSpawned) {
+    if (this.activeDungeon && !this.bossSpawned) {
+      this.updateExpeditionDungeonFlow(dt, livingEnemies);
+    } else if (!this.bossSpawned) {
       this.waveTimer -= dt;
       // Snappy 1.4s breather when a wave is nearly cleared for brisk, exciting pacing!
       if (this.waveIndex > 0 && livingEnemies <= 2 && this.waveTimer > 1.4) {
@@ -3945,6 +4227,13 @@ export class GameEngine {
             const a = (ri / reinforceCave.length) * Math.PI * 2 + Math.random() * 0.3;
             const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 1.0, reinforceCave[ri] === 'bat');
             this.spawnUnit(reinforceCave[ri], 'enemy', Math.cos(a) * r, Math.sin(a) * r);
+          }
+        } else if (this.activeNode && isPlainsSavannaTheme(this.activeNode.townTheme) && this.activeNode.type !== 'castle') {
+          const reinforcePlains: UnitKind[] = ['zebra', 'zebra', 'bison', 'monkey', 'monkey', 'lion', 'plains_shaman'];
+          for (let ri = 0; ri < reinforcePlains.length; ri++) {
+            const a = (ri / reinforcePlains.length) * Math.PI * 2 + Math.random() * 0.3;
+            const r = computeOffscreenSpawnRadius(this.arena.arenaRadius, 1.0, false);
+            this.spawnUnit(reinforcePlains[ri], 'enemy', Math.cos(a) * r, Math.sin(a) * r);
           }
         } else {
           this.spawnDefenderRing(5, 1, 0, 1, computeOffscreenSpawnRadius(this.arena.arenaRadius, 0.5), 1, 0, 0);
@@ -4946,8 +5235,9 @@ export class GameEngine {
         continue;
       }
 
-      // Active Dragon Sky-Swoop Fly-Dash / Long-Range Aerial Pounce (both Friendly AND Enemy/Rogue Dragons!)
+      // Active Dragon Sky-Swoop Fly-Dash / Long-Range Aerial Pounce & Lion King Pounce!
       if ((u.flyDashTimer ?? 0) > 0) {
+        const isLionPounce = u.kind === 'lion_king';
         const isEnemyDragon = isDragonBossKind(u.kind);
         const cfg = isEnemyDragon ? ENEMY_DRAGON_FLY_POUNCE : ALLY_DRAGON_FLY_DASH;
         const dur = u.flyDashDuration ?? cfg.durationSec;
@@ -4968,6 +5258,52 @@ export class GameEngine {
         u.vx = (u.x - prevX) / Math.max(0.001, dt);
         u.vz = (u.z - prevZ) / Math.max(0.001, dt);
         u.facing = Math.atan2(tx - sx, tz - sz);
+
+        if (isLionPounce) {
+          const peakAlt = u.flyDashPeakAlt ?? 3.8;
+          const arc = computeFlyDashArc(progress, peakAlt);
+          if (Math.random() < dt * 24) {
+            this.spawnBurstParticles(u.x, arc.altitude + 0.5, u.z, 0xf2c86b, 2, 4.2);
+          }
+          if (u.flyDashTimer <= 0) {
+            u.x = tx;
+            u.z = tz;
+            u.vx = 0;
+            u.vz = 0;
+            u.swingAnim = 1.0;
+            u.flyDashHitIds = [];
+            const slamR = 4.2;
+            const slamDmg = Math.round(u.damage * 1.28);
+            this.arena.addShake(0.42);
+            sound.playBossHorn();
+            this.spawnRingVfx(tx, tz, slamR, 0xffc83d, 0.58);
+            this.spawnBurstParticles(tx, 0.8, tz, 0xf2b94b, 22, 6.8);
+            const attackerLabel = describeAttackerLabel(u);
+            const slamHits = this.grid.queryRadius(tx, tz, slamR + 1.2, []);
+            for (const foe of slamHits) {
+              if (foe.dead || foe.faction !== 'player') continue;
+              const dFoe = Math.hypot(foe.x - tx, foe.z - tz);
+              if (dFoe <= slamR + foe.radius) {
+                this.damageUnit(foe, slamDmg, '#ffc83d', {
+                  label: `${attackerLabel} Savanna Pounce`,
+                  unitId: u.id,
+                  kind: u.kind,
+                });
+                if (!foe.dead && !foe.isBoss && dFoe > 0.05) {
+                  foe.x += ((foe.x - tx) / dFoe) * 2.0;
+                  foe.z += ((foe.z - tz) / dFoe) * 2.0;
+                  this.clampToArena(foe);
+                }
+              }
+            }
+            // Immediately leap/back off and prowl rapidly around the map!
+            const awayAngle = Math.atan2(sz - tz, sx - tx) + (Math.random() < 0.5 ? 0.65 : -0.65);
+            u.lionRetreatTimer = 2.15;
+            u.lionRetreatAngle = awayAngle;
+            this.spawnFloatText(u.x, 3.3, u.z, 'BACKING OFF!', '#f2c86b');
+          }
+          continue;
+        }
 
         const el =
           u.kind === 'ally_dragon_ice' || u.kind === 'dragon_ice'
@@ -5104,9 +5440,15 @@ export class GameEngine {
       const isLoneBear = u.kind === 'bear' && livingBears <= 1;
       const isValidTarget = (cand: Unit): boolean => isValidCombatTarget(u, cand, livingBears);
 
-      // --- Special Unit Behaviors (Cleric Heal, Golem Abilities, Boss Slam) ---
-      if (u.kind === 'cleric' && u.attackTimer <= 0) {
-        const allies = this.grid.queryRadius(u.x, u.z, 7.5, this.targetScratch);
+      // --- Special Unit Behaviors (Cleric Heal, Plains Shaman Heal, Biome Variant Healers, Golem Abilities, Boss Slam) ---
+      const healerVariant = getBiomeVariantSpec(u.kind);
+      if (
+        (u.kind === 'cleric' ||
+          u.kind === 'plains_shaman' ||
+          healerVariant?.archetype === 'healer_caster') &&
+        u.attackTimer <= 0
+      ) {
+        const allies = this.grid.queryRadius(u.x, u.z, u.kind === 'cleric' ? 7.5 : 8.8, this.targetScratch);
         let mostInjured: Unit | null = null;
         let lowestRatio = 0.88;
         for (const a of allies) {
@@ -5119,11 +5461,17 @@ export class GameEngine {
           }
         }
         if (mostInjured) {
-          const healAmt = Math.round(22 + (this.activeNode?.tier ?? 0) * 5);
+          const healAmt = Math.round((u.kind === 'cleric' ? 22 : 30) + (this.activeNode?.tier ?? 0) * 5);
           mostInjured.hp = Math.min(mostInjured.maxHp, mostInjured.hp + healAmt);
           u.attackTimer = u.attackCooldown;
           u.swingAnim = 1.0;
-          this.spawnRingVfx(mostInjured.x, mostInjured.z, 1.3, PALETTE.clericGlow, 0.45);
+          this.spawnRingVfx(
+            mostInjured.x,
+            mostInjured.z,
+            1.4,
+            healerVariant ? healerVariant.glowHex : u.kind === 'plains_shaman' ? 0xf2c86b : PALETTE.clericGlow,
+            0.45
+          );
           this.spawnFloatText(mostInjured.x, 1.9, mostInjured.z, `+${healAmt}`, '#ffe380');
         }
       }
@@ -5444,6 +5792,336 @@ export class GameEngine {
             0xff8c2b,
             undefined,
             `${gkLabel}'s Giant Axe Leap-Chop`
+          );
+        }
+      }
+
+      // Lion King Savanna Boss: Fast 4-legged prowler who stands upright on 2 legs to ROAR (turns horde!),
+      // POUNCES on the player then backs off, and SUMMONS Pride Lions!
+      if (u.kind === 'lion_king') {
+        if ((u.lionRoarPoseTimer ?? 0) > 0) {
+          u.lionRoarPoseTimer = Math.max(0, (u.lionRoarPoseTimer ?? 0) - dt);
+        }
+        if ((u.lionRetreatTimer ?? 0) > 0) {
+          u.lionRetreatTimer = Math.max(0, (u.lionRetreatTimer ?? 0) - dt);
+        }
+      }
+      if (u.kind === 'lion_king' && u.specialTimer <= 0 && player && !player.dead) {
+        const lkMove = this.omniCycleIdx++ % 3;
+        const cdScale = u.bossSpecialCdMult ?? 1;
+        if (lkMove === 0) {
+          // Move 1: DOMINION ROAR — stands tall on 2 legs and turns a slice of your horde against you!
+          u.specialTimer = 4.6 * cdScale;
+          u.lionRoarPoseTimer = 1.65;
+          u.vx = 0;
+          u.vz = 0;
+          u.facing = Math.atan2(player.x - u.x, player.z - u.z);
+          this.arena.addShake(0.5);
+          sound.playBossHorn();
+          this.spawnRingVfx(u.x, u.z, 10.5, 0xffc83d, 0.72);
+          this.spawnRingVfx(u.x, u.z, 7.2, 0xff5238, 0.58);
+          this.spawnBurstParticles(u.x, 2.2, u.z, 0xffc83d, 22, 7.2);
+          this.spawnFloatText(u.x, 4.1, u.z, 'DOMINION ROAR!', '#ffc83d');
+
+          const chosen = selectUprisingTargets(
+            this.units,
+            LION_KING_TUNING.roarBetrayRatio,
+            0.3
+          );
+          let turned = 0;
+          for (const cid of chosen) {
+            const ally = this.unitMap.get(cid);
+            if (ally && !ally.dead) {
+              ally.betrayedTimer = Math.max(ally.betrayedTimer, LION_KING_TUNING.roarBetrayDurationSec);
+              this.spawnRingVfx(ally.x, ally.z, 1.35, 0xff5238, 0.55);
+              this.spawnFloatText(ally.x, 2.1, ally.z, 'FEAR-TURNED!', '#ff6b4a');
+              turned++;
+            }
+          }
+          if (turned > 0) {
+            this.callbacks.onBanner(
+              `🦁 LION KING'S ROAR TURNS ${turned} OF YOUR HORDE AGAINST YOU!`
+            );
+          } else {
+            this.callbacks.onBanner('🦁 THE LION KING ROARS ACROSS THE DUST BOWL!');
+          }
+        } else if (lkMove === 1) {
+          // Move 2: SAVANNA POUNCE — quadruped leap onto the player, claw slam, then immediately backs off!
+          const distToPlayer = Math.hypot(player.x - u.x, player.z - u.z);
+          if (distToPlayer >= LION_KING_TUNING.pounceMinRange && distToPlayer <= LION_KING_TUNING.pounceMaxRange) {
+            u.specialTimer = 4.2 * cdScale;
+            u.lionRetreatTimer = 0;
+            u.flyDashStartX = u.x;
+            u.flyDashStartZ = u.z;
+            u.flyDashTargetX = player.x;
+            u.flyDashTargetZ = player.z;
+            u.flyDashDuration = 0.62;
+            u.flyDashPeakAlt = 3.8;
+            u.flyDashTimer = 0.62;
+            u.flyDashHitIds = [];
+            this.spawnFloatText(u.x, 3.8, u.z, 'SAVANNA POUNCE!', '#ffc83d');
+            this.spawnRingVfx(player.x, player.z, 4.2, 0xffc83d, 0.62);
+            continue;
+          } else {
+            // If already close, claw-slash and leap/back off immediately!
+            u.specialTimer = 3.6 * cdScale;
+            u.swingAnim = 1.0;
+            const awayA = Math.atan2(u.z - player.z, u.x - player.x) + (Math.random() < 0.5 ? 0.55 : -0.55);
+            u.lionRetreatTimer = 2.1;
+            u.lionRetreatAngle = awayA;
+            this.spawnFloatText(u.x, 3.6, u.z, 'CLAW & SPRING BACK!', '#f2c86b');
+            this.spawnTelegraphAoE(
+              u.x,
+              u.z,
+              4.6,
+              0.78,
+              Math.round(u.damage * 1.24),
+              'enemy',
+              0xffc83d,
+              undefined,
+              `${describeAttackerLabel(u)}'s Royal Claw Swipe`
+            );
+          }
+        } else {
+          // Move 3: SUMMON PRIDE — stands upright on 2 legs, roars & summons swift Pride Lions!
+          u.specialTimer = 4.9 * cdScale;
+          u.lionRoarPoseTimer = 1.1;
+          this.arena.addShake(0.35);
+          sound.playBossHorn();
+          this.spawnRingVfx(u.x, u.z, 6.0, 0xf2c86b, 0.6);
+          const activeLions = this.units.filter((x) => !x.dead && x.kind === 'lion' && x.faction === 'enemy').length;
+          const canSpawn = Math.max(0, LION_KING_TUNING.maxPrideLions - activeLions);
+          const toSpawn = Math.min(LION_KING_TUNING.summonPrideCount, canSpawn);
+          if (toSpawn > 0) {
+            this.spawnFloatText(u.x, 4.0, u.z, `SUMMON PRIDE (+${toSpawn})!`, '#ffd166');
+            for (let li = 0; li < toSpawn; li++) {
+              const ang = (li / toSpawn) * Math.PI * 2 + Math.random() * 0.4;
+              const lx = u.x + Math.cos(ang) * 3.4;
+              const lz = u.z + Math.sin(ang) * 3.4;
+              const lion = this.spawnUnit('lion', 'enemy', lx, lz);
+              lion.enteringArena = false;
+              this.clampToArena(lion);
+              this.spawnRingVfx(lion.x, lion.z, 1.5, 0xf2c86b, 0.45);
+            }
+            this.callbacks.onBanner('🦁 THE LION KING SUMMONS HIS SAVANNA PRIDE!');
+          } else {
+            this.spawnFloatText(u.x, 3.8, u.z, 'PRIDE FURY!', '#ffc83d');
+          }
+        }
+      }
+
+      // Rare Giant Earth Elemental: Dramatic Ground-Rise emergence + 4-Move Elemental Cataclysm Kit!
+      if (u.kind === 'earth_elemental') {
+        if ((u.earthRiseTimer ?? 0) > 0) {
+          u.earthRiseTimer = Math.max(0, (u.earthRiseTimer ?? 0) - dt);
+          u.vx = 0;
+          u.vz = 0;
+          if (Math.random() < dt * 18) {
+            this.spawnBurstParticles(
+              u.x + (Math.random() - 0.5) * 2.4,
+              0.4,
+              u.z + (Math.random() - 0.5) * 2.4,
+              0x7a654b,
+              3,
+              4.6
+            );
+          }
+          if (u.earthRiseTimer <= 0) {
+            this.arena.addShake(0.6);
+            this.spawnRingVfx(u.x, u.z, 6.2, 0xd9a452, 0.7);
+            this.spawnFloatText(u.x, 4.4, u.z, 'EARTH AWAKENED!', '#ffd166');
+          }
+          continue;
+        }
+        if (u.specialTimer <= 0 && player && !player.dead) {
+          u.swingAnim = 1.0;
+          const eMove = this.omniCycleIdx++ % 4;
+          const eLabel = describeAttackerLabel(u);
+          if (eMove === 0) {
+            // Move 1: EARTHQUAKE SHOCKWAVE — massive tremor that knocks back & stuns the player + horde!
+            u.specialTimer = 4.6;
+            const eqR = EARTH_ELEMENTAL_TUNING.earthquakeRadius;
+            this.arena.addShake(0.75);
+            sound.playBossHorn();
+            this.spawnRingVfx(u.x, u.z, eqR, 0xd9a452, 0.72);
+            this.spawnRingVfx(u.x, u.z, eqR * 0.55, 0xffb838, 0.52);
+            this.spawnBurstParticles(u.x, 1.1, u.z, 0x8c7356, 26, 7.6);
+            this.spawnFloatText(u.x, 4.4, u.z, 'EARTHQUAKE SHOCKWAVE!', '#ffd166');
+            const eqHits = this.grid.queryRadius(u.x, u.z, eqR + 1.4, []);
+            for (const foe of eqHits) {
+              if (foe.dead || foe.faction !== 'player') continue;
+              const dx = foe.x - u.x;
+              const dz = foe.z - u.z;
+              const d = Math.hypot(dx, dz);
+              if (d <= eqR + foe.radius) {
+                foe.stunTimer = Math.max(foe.stunTimer, EARTH_ELEMENTAL_TUNING.earthquakeStunSec);
+                const pushDist = EARTH_ELEMENTAL_TUNING.earthquakeKnockbackDist;
+                if (d > 0.05) {
+                  foe.x += (dx / d) * pushDist;
+                  foe.z += (dz / d) * pushDist;
+                  this.clampToArena(foe);
+                }
+                this.damageUnit(foe, Math.round(u.damage * 1.15), '#ffd166', {
+                  label: `${eLabel}'s Earthquake Shockwave`,
+                  unitId: u.id,
+                  kind: u.kind,
+                });
+                if (foe.kind === 'necromancer') {
+                  this.spawnFloatText(foe.x, 2.4, foe.z, 'STUNNED!', '#ffb838');
+                }
+              }
+            }
+          } else if (eMove === 1) {
+            // Move 2: GIANT BOULDER THROW — hurled colossal rock + crater impact!
+            u.specialTimer = 4.1;
+            this.spawnFloatText(u.x, 4.3, u.z, 'GIANT BOULDER THROW!', '#d4be98');
+            const dx = player.x - u.x;
+            const dz = player.z - u.z;
+            const len = Math.max(0.01, Math.hypot(dx, dz));
+            this.spawnProjectile(
+              u.x,
+              u.z,
+              (dx / len) * 12.6,
+              (dz / len) * 12.6,
+              Math.round(u.damage * 1.18),
+              'enemy',
+              0x8c7b66,
+              0.92,
+              0,
+              1.9
+            );
+            this.tagLastProjectile(u, `${eLabel}'s Giant Boulder`);
+            this.spawnTelegraphAoE(
+              player.x,
+              player.z,
+              EARTH_ELEMENTAL_TUNING.boulderRadius,
+              1.15,
+              Math.round(u.damage * 1.15),
+              'enemy',
+              0xa69276,
+              'rockslide',
+              `${eLabel}'s Crushing Boulder`
+            );
+          } else if (eMove === 2) {
+            // Move 3: SKY LIGHTNING STRIKES — jagged elemental thunderbolts!
+            u.specialTimer = 4.4;
+            this.spawnFloatText(u.x, 4.3, u.z, 'EARTH-STORM LIGHTNING!', '#8af0ff');
+            for (let li = 0; li < EARTH_ELEMENTAL_TUNING.lightningBoltCount; li++) {
+              const tx = player.x + (li === 0 ? 0 : (Math.random() - 0.5) * 9.0);
+              const tz = player.z + (li === 0 ? 0 : (Math.random() - 0.5) * 9.0);
+              this.spawnTelegraphAoE(
+                tx,
+                tz,
+                3.0,
+                1.1 + li * 0.22,
+                Math.round(u.damage * 1.1),
+                'enemy',
+                0x8af0ff,
+                'lightning',
+                `${eLabel}'s Sky Lightning`
+              );
+            }
+          } else {
+            // Move 4: VOLCANIC METEOR RAIN — raining scorching fireballs across the battlefield!
+            u.specialTimer = 4.8;
+            this.spawnFloatText(u.x, 4.3, u.z, 'VOLCANIC METEOR RAIN!', '#ff7b29');
+            for (let fi = 0; fi < EARTH_ELEMENTAL_TUNING.fireballRainCount; fi++) {
+              const ang = (fi / EARTH_ELEMENTAL_TUNING.fireballRainCount) * Math.PI * 2 + Math.random() * 0.5;
+              const rad = fi === 0 ? 0.5 : 4.2 + Math.random() * 5.2;
+              this.spawnTelegraphAoE(
+                player.x + Math.cos(ang) * rad,
+                player.z + Math.sin(ang) * rad,
+                2.9,
+                1.15 + fi * 0.18,
+                Math.round(u.damage * 1.12),
+                'enemy',
+                0xff6b24,
+                'fireball',
+                `${eLabel}'s Meteor Fireball`
+              );
+            }
+          }
+        }
+      }
+
+      // Optional Arcane Portal Arch-Demon Boss: Summons Imps & Hellish Beasts + Hellfire Cataclysm + Blink-Rend!
+      if (u.kind === 'abyssal_demon' && u.specialTimer <= 0 && player && !player.dead) {
+        u.swingAnim = 1.0;
+        const dMove = this.omniCycleIdx++ % 3;
+        const dLabel = describeAttackerLabel(u);
+        const cdScale = u.bossSpecialCdMult ?? 1;
+        if (dMove === 0) {
+          // Move 1: SUMMON HELLSPAWN — calls Imps, Hellhounds & Flying Demons from the rift!
+          u.specialTimer = 5.4 * cdScale;
+          const activeHell = this.units.filter(
+            (x) => !x.dead && x.faction === 'enemy' && (x.kind === 'imp' || x.kind === 'hell_hound' || x.kind === 'flying_demon')
+          ).length;
+          const roomLeft = Math.max(0, ARCANE_DEMON_PORTAL_TUNING.maxSummonedMinions - activeHell);
+          this.arena.addShake(0.45);
+          sound.playBossHorn();
+          this.spawnRingVfx(u.x, u.z, 6.4, 0xff2846, 0.65);
+          if (roomLeft > 0) {
+            const spawnPack: UnitKind[] = [];
+            for (let k = 0; k < ARCANE_DEMON_PORTAL_TUNING.summonWaveImps; k++) spawnPack.push('imp');
+            for (let k = 0; k < ARCANE_DEMON_PORTAL_TUNING.summonWaveHellHounds; k++) spawnPack.push('hell_hound');
+            for (let k = 0; k < ARCANE_DEMON_PORTAL_TUNING.summonWaveFlyingDemons; k++) spawnPack.push('flying_demon');
+            const toSpawn = spawnPack.slice(0, roomLeft);
+            for (let si = 0; si < toSpawn.length; si++) {
+              const a = (si / Math.max(1, toSpawn.length)) * Math.PI * 2 + Math.random() * 0.4;
+              const sx = u.x + Math.cos(a) * (3.2 + (si % 2) * 1.4);
+              const sz = u.z + Math.sin(a) * (3.2 + (si % 2) * 1.4);
+              const m = this.spawnUnit(toSpawn[si], 'enemy', sx, sz);
+              m.enteringArena = false;
+              this.clampToArena(m);
+              this.spawnRingVfx(m.x, m.z, 1.4, 0xff3b24, 0.45);
+            }
+            this.spawnFloatText(u.x, 4.4, u.z, `SUMMON HELLSPAWN (+${toSpawn.length})!`, '#ff4757');
+            this.callbacks.onBanner('🔥 THE ARCH-DEMON RIPS OPEN THE RIFT — IMPS & HELLHOUNDS SWARM!');
+          } else {
+            this.spawnFloatText(u.x, 4.4, u.z, 'ABYSSAL FURY!', '#ff4757');
+          }
+        } else if (dMove === 1) {
+          // Move 2: ABYSSAL CATACLYSM — concentric crimson hellfire blasts!
+          u.specialTimer = 4.4 * cdScale;
+          this.arena.addShake(0.48);
+          this.spawnFloatText(u.x, 4.4, u.z, 'ABYSSAL CATACLYSM!', '#ff4757');
+          for (let ci = 0; ci < 4; ci++) {
+            const ang = (ci / 4) * Math.PI * 2 + this.battleElapsed * 0.6;
+            const tx = ci === 0 ? player.x : player.x + Math.cos(ang) * 4.8;
+            const tz = ci === 0 ? player.z : player.z + Math.sin(ang) * 4.8;
+            this.spawnTelegraphAoE(
+              tx,
+              tz,
+              3.6,
+              1.05 + ci * 0.16,
+              Math.round(u.damage * 1.24),
+              'enemy',
+              0xff2846,
+              'fireball',
+              `${dLabel}'s Abyssal Cataclysm`
+            );
+          }
+        } else {
+          // Move 3: HELLBLADE BLINK-REND — teleports in crimson fire near player & unleashes huge cleave!
+          u.specialTimer = 4.5 * cdScale;
+          this.spawnRingVfx(u.x, u.z, 3.0, 0xff2846, 0.45);
+          const blinkA = Math.atan2(u.z - player.z, u.x - player.x) + (Math.random() < 0.5 ? 0.5 : -0.5);
+          u.x = player.x + Math.cos(blinkA) * 3.1;
+          u.z = player.z + Math.sin(blinkA) * 3.1;
+          this.clampToArena(u);
+          this.arena.addShake(0.5);
+          this.spawnRingVfx(u.x, u.z, 3.2, 0xff4757, 0.5);
+          this.spawnFloatText(u.x, 4.4, u.z, 'HELLBLADE BLINK-REND!', '#ff4757');
+          this.spawnTelegraphAoE(
+            u.x,
+            u.z,
+            5.6,
+            0.95,
+            Math.round(u.damage * 1.32),
+            'enemy',
+            0xff2846,
+            undefined,
+            `${dLabel}'s Hellblade Rend`
           );
         }
       }
@@ -7200,28 +7878,37 @@ export class GameEngine {
         }
       }
 
-      // 2. Cohesion / Leash toward Necromancer for friendly minions
+      // 2. Cohesion / Leash toward Necromancer (with Directional Vanguard Recall & Flow-Field Dungeon Pathing!)
       if (u.faction === 'player' && player && !player.dead) {
-        const dxP = player.x - u.x;
-        const dzP = player.z - u.z;
+        const goalX = this.recallTimer > 0 && this.activeDungeon ? this.recallAnchorX : player.x;
+        const goalZ = this.recallTimer > 0 && this.activeDungeon ? this.recallAnchorZ : player.z;
+        const dxP = goalX - u.x;
+        const dzP = goalZ - u.z;
         const distP = Math.hypot(dxP, dzP);
         if (this.recallTimer > 0) {
-          // Hard recall surge
-          if (distP > 2.2) {
-            steerX += (dxP / distP) * 3.8;
-            steerZ += (dzP / distP) * 3.8;
+          if (distP > 1.8) {
+            const flow = this.activeDungeon
+              ? this.activeDungeon.getFlowDirection(u.x, u.z, goalX, goalZ)
+              : { dx: dxP / distP, dz: dzP / distP };
+            steerX += flow.dx * 3.8;
+            steerZ += flow.dz * 3.8;
           }
         } else if (this.stance === 'defensive') {
           const guardRadius = 4.2;
           if (distP > guardRadius) {
-            steerX += (dxP / distP) * 2.2;
-            steerZ += (dzP / distP) * 2.2;
+            const flow = this.activeDungeon
+              ? this.activeDungeon.getFlowDirection(u.x, u.z, goalX, goalZ)
+              : { dx: dxP / distP, dz: dzP / distP };
+            steerX += flow.dx * 2.2;
+            steerZ += flow.dz * 2.2;
           }
         } else {
-          // Gentle leash in aggressive swarm so stragglers stay in the fight
           if (distP > 13.0) {
-            steerX += (dxP / distP) * 1.1;
-            steerZ += (dzP / distP) * 1.1;
+            const flow = this.activeDungeon
+              ? this.activeDungeon.getFlowDirection(u.x, u.z, goalX, goalZ)
+              : { dx: dxP / distP, dz: dzP / distP };
+            steerX += flow.dx * 1.4;
+            steerZ += flow.dz * 1.4;
           }
         }
       }
@@ -7316,9 +8003,21 @@ export class GameEngine {
           } else if (
             (u.kind === 'mage' ||
               u.kind === 'cleric' ||
+              u.kind === 'plains_shaman' ||
+              u.kind === 'monkey' ||
               u.kind === 'archer' ||
               u.kind === 'crossbowman' ||
-              u.kind === 'skeleton_healer') &&
+              u.kind === 'skeleton_healer' ||
+              (() => {
+                const bv = getBiomeVariantSpec(u.kind);
+                return (
+                  bv !== null &&
+                  (bv.archetype === 'ranged' ||
+                    bv.archetype === 'caster' ||
+                    bv.archetype === 'healer_caster' ||
+                    bv.archetype === 'flyer_ranged')
+                );
+              })()) &&
             dist < 4.8
           ) {
             steerX -= nx * 1.15;
@@ -7337,6 +8036,26 @@ export class GameEngine {
         } else if (!isCharging) {
           steerX += (dx / Math.max(0.01, dist)) * 1.9;
           steerZ += (dz / Math.max(0.01, dist)) * 1.9;
+          // Lion King dynamically circles & prowls very fast around the map!
+          if (u.kind === 'lion_king') {
+            const sDir = u.strafeDir ?? 1;
+            const invD = 1 / Math.max(0.01, dist);
+            steerX += -(dz * invD) * sDir * 1.35;
+            steerZ += (dx * invD) * sDir * 1.35;
+          }
+        }
+      }
+
+      // Lion King post-pounce sprint back-off or bipedal roar hold!
+      if (u.kind === 'lion_king') {
+        if ((u.lionRoarPoseTimer ?? 0) > 0) {
+          steerX = 0;
+          steerZ = 0;
+        } else if ((u.lionRetreatTimer ?? 0) > 0) {
+          const rAng = u.lionRetreatAngle ?? 0;
+          steerX = Math.cos(rAng) * 2.4;
+          steerZ = Math.sin(rAng) * 2.4;
+          chargeSpeedBoost = Math.max(chargeSpeedBoost, 1.38);
         }
       }
 
@@ -7830,6 +8549,141 @@ export class GameEngine {
       return;
     }
 
+    if (isSpiritKind(attacker.kind)) {
+      const spec = getSpiritSpecByKind(attacker.kind);
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      if (spec.attackPattern === 'storm_arc') {
+        // Storm Phantom: instant 3-jump chain lightning arc!
+        const visited = new Set<number>([target.id]);
+        let fromX = attacker.x;
+        let fromZ = attacker.z;
+        let cur: Unit | null = target;
+        for (let hop = 0; hop < 3 && cur && !cur.dead; hop++) {
+          this.spawnLightningArc(fromX, fromZ, cur.x, cur.z, spec.glowHex, false);
+          this.damageUnit(cur, Math.round(attacker.damage * (1 - hop * 0.12)), spec.cssColor);
+          fromX = cur.x;
+          fromZ = cur.z;
+          cur =
+            this.grid
+              .queryRadius(cur.x, cur.z, 5.4, [])
+              .filter((n) => n.faction !== 'player' && !n.dead && !visited.has(n.id))
+              .sort((a, b) => Math.hypot(a.x - fromX, a.z - fromZ) - Math.hypot(b.x - fromX, b.z - fromZ))[0] ?? null;
+          if (cur) visited.add(cur.id);
+        }
+        return;
+      }
+      if (spec.attackPattern === 'sonic_shriek') {
+        // Echo Poltergeist: echoing cavern shockwave with knockback!
+        const blastR = attacker.isEmpoweredSpirit ? 3.8 : 3.0;
+        this.spawnRingVfx(target.x, target.z, blastR, spec.primaryHex, 0.42);
+        this.spawnBurstParticles(target.x, 0.8, target.z, spec.glowHex, 10, 4.2);
+        for (const foe of this.grid.queryRadius(target.x, target.z, blastR + 1.0, [])) {
+          if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - target.x, foe.z - target.z) <= blastR + foe.radius) {
+            this.damageUnit(foe, attacker.damage, spec.cssColor);
+            if (!foe.isBoss) {
+              const kdx = foe.x - attacker.x;
+              const kdz = foe.z - attacker.z;
+              const kd = Math.max(0.1, Math.hypot(kdx, kdz));
+              foe.x += (kdx / kd) * 1.9;
+              foe.z += (kdz / kd) * 1.9;
+              this.clampToArena(foe);
+            }
+          }
+        }
+        return;
+      }
+      if (spec.attackPattern === 'void_siphon') {
+        // Void Apparition: seeking arcane orb + restores +1 Mana to Necromancer!
+        this.mana = Math.min(this.maxMana, this.mana + (attacker.isEmpoweredSpirit ? 2 : 1));
+        this.spawnProjectile(
+          attacker.x,
+          attacker.z,
+          (dx / len) * 15.8,
+          (dz / len) * 15.8,
+          attacker.damage,
+          'player',
+          spec.primaryHex,
+          0.38,
+          0,
+          1.15,
+          5.5,
+          9.5
+        );
+        return;
+      }
+      if (spec.attackPattern === 'ember_burst') {
+        target.burnTimer = Math.max(target.burnTimer, 4.0);
+        this.spawnProjectile(
+          attacker.x,
+          attacker.z,
+          (dx / len) * 14.5,
+          (dz / len) * 14.5,
+          attacker.damage,
+          'player',
+          spec.primaryHex,
+          0.42,
+          0,
+          1.05,
+          0,
+          0,
+          null,
+          attacker.isEmpoweredSpirit ? 2.8 : 2.1
+        );
+        return;
+      }
+      if (spec.attackPattern === 'frost_lance' || spec.attackPattern === 'briar_wail') {
+        target.slowTimer = Math.max(target.slowTimer, 3.8);
+        this.spawnProjectile(
+          attacker.x,
+          attacker.z,
+          (dx / len) * 15.5,
+          (dz / len) * 15.5,
+          attacker.damage,
+          'player',
+          spec.primaryHex,
+          0.36,
+          0,
+          1.05
+        );
+        return;
+      }
+      if (spec.attackPattern === 'crag_heave') {
+        this.spawnProjectile(
+          attacker.x,
+          attacker.z,
+          (dx / len) * 12.8,
+          (dz / len) * 12.8,
+          attacker.damage,
+          'player',
+          spec.primaryHex,
+          0.48,
+          0,
+          1.0,
+          0,
+          0,
+          null,
+          attacker.isEmpoweredSpirit ? 2.6 : 1.9
+        );
+        return;
+      }
+      // Neutral Grave Wraith: piercing necrotic soul-bolt
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 15.0,
+        (dz / len) * 15.0,
+        attacker.damage,
+        'player',
+        spec.primaryHex,
+        0.35,
+        0,
+        1.0
+      );
+      return;
+    }
+
     if (attacker.kind === 'troll') {
       // Forest Troll hurls a heavy spinning throwing axe from range!
       const dx = target.x - attacker.x;
@@ -7848,6 +8702,79 @@ export class GameEngine {
         1.15
       );
       this.tagLastProjectile(attacker, 'Troll Throwing Axe');
+      return;
+    }
+
+    if (attacker.kind === 'monkey') {
+      // Savanna Monkey hurls a quick ranged stone!
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 15.2,
+        (dz / len) * 15.2,
+        attacker.damage,
+        'enemy',
+        0xb89f74,
+        0.34,
+        0,
+        1.0
+      );
+      this.tagLastProjectile(attacker, 'Monkey Hurled Stone');
+      return;
+    }
+
+    if (attacker.kind === 'plains_shaman') {
+      // Savanna Plains Shaman fires a golden-ochre dust bolt!
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 13.8,
+        (dz / len) * 13.8,
+        attacker.damage,
+        'enemy',
+        0xf2c86b,
+        0.42,
+        0,
+        1.25
+      );
+      this.tagLastProjectile(attacker, 'Savanna Dust Bolt');
+      return;
+    }
+
+    // Ranged / Caster / Flying-Ranged Thematic Biome Enemy Variants!
+    const atkVariant = getBiomeVariantSpec(attacker.kind);
+    if (
+      atkVariant &&
+      (atkVariant.archetype === 'ranged' ||
+        atkVariant.archetype === 'caster' ||
+        atkVariant.archetype === 'healer_caster' ||
+        atkVariant.archetype === 'flyer_ranged')
+    ) {
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      this.spawnProjectile(
+        attacker.x,
+        attacker.z,
+        (dx / len) * 14.2,
+        (dz / len) * 14.2,
+        attacker.damage,
+        'enemy',
+        atkVariant.projectileColor ?? atkVariant.glowHex,
+        0.4,
+        0,
+        1.2
+      );
+      this.tagLastProjectile(attacker, atkVariant.projectileLabel ?? `${atkVariant.label} Shot`);
+      if (atkVariant.statusOnHit === 'burn') target.burnTimer = Math.max(target.burnTimer, 2.4);
+      else if (atkVariant.statusOnHit === 'slow') target.slowTimer = Math.max(target.slowTimer, 2.2);
+      else if (atkVariant.statusOnHit === 'stun') target.stunTimer = Math.max(target.stunTimer, 0.35);
       return;
     }
 
@@ -8328,12 +9255,28 @@ export class GameEngine {
       this.arena.addShake(isAllyGiant ? 0.16 : 0.24);
     }
 
-    // Heavy cleave for Elite Giants, Ogres, Forest Bears, Bear King, Polar Bear, Yeti, Squirrel King, Dragons, Champions & Kings
+    // Apply Biome Variant melee status effects (burn/slow/stun) + Hellhound burn!
+    const meleeVariant = getBiomeVariantSpec(attacker.kind);
+    if (meleeVariant?.statusOnHit === 'burn' || attacker.kind === 'hell_hound') {
+      target.burnTimer = Math.max(target.burnTimer, 2.6);
+    } else if (meleeVariant?.statusOnHit === 'slow') {
+      target.slowTimer = Math.max(target.slowTimer, 2.4);
+    } else if (meleeVariant?.statusOnHit === 'stun' && target.kind !== 'necromancer') {
+      target.stunTimer = Math.max(target.stunTimer, 0.45);
+    }
+
+    // Heavy cleave for Elite Giants, Ogres, Forest Bears, Bear King, Polar Bear, Yeti, Squirrel King, Dragons, Champions, Kings, Earth Elemental, Arch-Demon & Heavy Biome Variants
     if (
       attacker.kind === 'giant' ||
       attacker.kind === 'ogre' ||
       attacker.kind === 'two_headed_ogre' ||
       attacker.kind === 'goblin_king' ||
+      attacker.kind === 'lion_king' ||
+      attacker.kind === 'elephant' ||
+      attacker.kind === 'earth_elemental' ||
+      attacker.kind === 'abyssal_demon' ||
+      meleeVariant?.visualStyle === 'golem_colossus' ||
+      meleeVariant?.visualStyle === 'knight_heavy' ||
       attacker.kind === 'bear' ||
       attacker.kind === 'bear_king' ||
       attacker.kind === 'polar_bear' ||
@@ -8609,7 +9552,7 @@ export class GameEngine {
       }
 
       // Stolen Gold drops for the Dark Market!
-      if (this.campaignState.mode === 'campaign') {
+      if (this.campaignState.mode !== 'skirmish') {
         let goldGain = 0;
         let goldLabel = '';
         if (u.kind === 'bear') {
@@ -8664,6 +9607,34 @@ export class GameEngine {
           this.campaignState.royalGold = Math.max(0, this.campaignState.royalGold - 6);
           goldLabel = '+50g · -6% POOL';
           sound.playCoin();
+        } else if (u.kind === 'earth_elemental') {
+          goldGain = EARTH_ELEMENTAL_TUNING.killGoldBonus;
+          goldLabel = `+${goldGain}g RARE TITAN BOUNTY`;
+          this.spawnBurstParticles(u.x, 1.5, u.z, 0xffd166, 20, 6.2);
+          sound.playCoin();
+          this.callbacks.onBanner(`🪨 GIANT EARTH ELEMENTAL SHATTERED! (+${goldGain}g)`);
+        } else if (u.isArcanePortalDemon || u.kind === 'abyssal_demon') {
+          goldGain = ARCANE_DEMON_PORTAL_TUNING.killGoldReward;
+          goldLabel = `+${goldGain}g ABYSSAL SPOILS!`;
+          this.souls = Math.min(this.maxSouls, this.souls + ARCANE_DEMON_PORTAL_TUNING.killSoulReward);
+          if (this.player && !this.player.dead) {
+            this.player.hp = Math.min(
+              this.player.maxHp,
+              this.player.hp + Math.round(this.player.maxHp * ARCANE_DEMON_PORTAL_TUNING.killHealRatio)
+            );
+            this.mana = this.maxMana;
+          }
+          if (this.arcaneDemonBossUnit?.id === u.id) {
+            this.arcaneDemonBossUnit = null;
+          }
+          this.arena.addShake(0.65);
+          this.spawnRingVfx(u.x, u.z, 7.2, 0xff4757, 0.8);
+          this.spawnBurstParticles(u.x, 1.8, u.z, 0xffd166, 28, 7.6);
+          sound.playCoin();
+          this.callbacks.onBanner(
+            `🔥 ABYSSAL ARCH-DEMON VANQUISHED! +${goldGain}g · +${ARCANE_DEMON_PORTAL_TUNING.killSoulReward} SOULS · CHOOSE YOUR POWERFUL REWARD!`
+          );
+          this.callbacks.onAbyssalDemonSlain?.(u.bossName ?? 'Malgrath, Abyssal Riftlord');
         } else if (u.kind === 'giant') {
           goldGain = 15;
           goldLabel = '+15g';
@@ -8754,7 +9725,7 @@ export class GameEngine {
         ringMesh,
       });
 
-      if (u.isBoss) {
+      if (u.isBoss && !u.isArcanePortalDemon) {
         if (u.kind === 'dragon_fire' || u.kind === 'dragon_ice' || u.kind === 'dragon_lightning') {
           this.campaignState.dragonsSlain++;
         }
@@ -8766,19 +9737,41 @@ export class GameEngine {
         });
         const bossGold = computeBossKillGoldReward(u.kind);
         this.callbacks.onBanner(
-          `${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!${this.campaignState.mode === 'campaign' ? ` (+${bossGold}G)` : ''}`
+          `${u.bossName?.toUpperCase() ?? 'CHAMPION'} VANQUISHED!${this.campaignState.mode !== 'skirmish' ? ` (+${bossGold}G)` : ''}`
         );
-        if (this.campaignState.mode === 'campaign') {
+        if (this.campaignState.mode !== 'skirmish') {
           this.startBossDeathScene(u);
         } else {
           this.arena.addShake(0.5);
           this.spawnBurstParticles(u.x, 1.2, u.z, PALETTE.kingGold, 28, 7.5);
+          // Endless Milestone Boss slain: open walk-through Necrotic Teleport Portal + ~20s Victory Breather + 1-of-3 Boon!
+          const px = Math.max(-(this.arena.arenaRadius - 6), Math.min(this.arena.arenaRadius - 6, u.x));
+          const pz = Math.max(-(this.arena.arenaRadius - 6), Math.min(this.arena.arenaRadius - 6, u.z));
+          this.spawnEndlessPortal(px, pz);
+          this.endlessBreatherTimer = 20.0;
+          this.callbacks.onEndlessMilestoneBoon?.(
+            this.campaignState.endlessFloor ?? 1,
+            u.bossName ?? 'Endless Boss',
+            this.skirmishLevel?.theme ?? 'neutral'
+          );
         }
       } else if (u.kind === 'bear') {
         this.arena.addShake(0.32);
         this.callbacks.onBanner('DIRE FOREST BEAR SLAIN — +25g!');
       }
     } else {
+      // Fire Cinder Wraith death ignition burst!
+      if (u.kind === 'spirit_fire') {
+        const burstR = u.isEmpoweredSpirit ? 4.4 : 3.4;
+        this.spawnRingVfx(u.x, u.z, burstR, 0xff6b24, 0.45);
+        this.spawnBurstParticles(u.x, 1.0, u.z, 0xff8a47, 16, 5.5);
+        for (const foe of this.grid.queryRadius(u.x, u.z, burstR + 1.0, [])) {
+          if (foe.faction !== 'player' && !foe.dead && Math.hypot(foe.x - u.x, foe.z - u.z) <= burstR + foe.radius) {
+            foe.burnTimer = Math.max(foe.burnTimer, 4.5);
+            this.damageUnit(foe, Math.round(u.damage * 1.4), '#ff8a47');
+          }
+        }
+      }
       // Track fallen Lieutenants so Healers with Command Rank 3 Ultimate can revive them!
       if (
         u.golemVariant ||
@@ -9613,12 +10606,28 @@ export class GameEngine {
         ? computeFlyDashArc(flyDashProgress, u.flyDashPeakAlt ?? ALLY_DRAGON_FLY_DASH.peakAltitude)
         : null;
 
-      rig.root.position.set(u.x, flyDashArc ? flyDashArc.altitude : (u.dropHeight ?? 0), u.z);
+      const earthRiseOffset =
+        u.kind === 'earth_elemental' && (u.earthRiseTimer ?? 0) > 0
+          ? computeEarthElementalRise(
+              1 - (u.earthRiseTimer ?? 0) / Math.max(0.1, EARTH_ELEMENTAL_TUNING.riseDurationSec)
+            ).y
+          : 0;
+      rig.root.position.set(
+        u.x,
+        flyDashArc ? flyDashArc.altitude : (u.dropHeight ?? 0) + earthRiseOffset,
+        u.z
+      );
       rig.body.rotation.y = u.facing;
-      rig.body.rotation.x = flyDashArc ? flyDashArc.pitchRad : isBreathingCone ? 0.14 : 0;
+      const speed = Math.hypot(u.vx, u.vz);
+      if (u.kind === 'lion_king') {
+        const isTalkingOrRoaring = this.cutsceneMode !== 'none' || (u.lionRoarPoseTimer ?? 0) > 0;
+        const posture = computeLionKingPosture(isTalkingOrRoaring, isFlyDashing || speed > 0.35);
+        rig.body.rotation.x = flyDashArc ? Math.max(posture.torsoPitchRad, flyDashArc.pitchRad) : posture.torsoPitchRad;
+      } else {
+        rig.body.rotation.x = flyDashArc ? flyDashArc.pitchRad : isBreathingCone ? 0.14 : 0;
+      }
 
       // Chunky pixel-art walk bob, realistic 4-leg horse/bear gallop, wing flaps & Blaze rod spin!
-      const speed = Math.hypot(u.vx, u.vz);
       if (rig.orbitRing) {
         rig.orbitRing.rotation.y += dt * 3.4;
       }
@@ -9632,9 +10641,12 @@ export class GameEngine {
         rig.body.position.y = 0;
         rig.leftLeg.rotation.x = 0.45;
         rig.rightLeg.rotation.x = 0.45;
-      } else if (u.kind === 'skeleton_ghost') {
-        rig.body.position.y = 0.42 + Math.sin(this.battleElapsed * 3.8 + u.id) * 0.16;
+      } else if (u.kind === 'skeleton_ghost' || isSpiritKind(u.kind)) {
+        rig.body.position.y = 0.45 + Math.sin(this.battleElapsed * 3.8 + u.id) * 0.17;
         rig.body.rotation.z = Math.sin(this.battleElapsed * 2.2 + u.id) * 0.08;
+        if (rig.orbitRing) {
+          rig.orbitRing.rotation.y += dt * 2.8;
+        }
       } else if (u.isFlying) {
         const hoverY = (u.flyHeight ?? 1.7) + Math.sin(this.battleElapsed * 6.5 + u.id) * 0.22;
         rig.body.position.y = hoverY;
@@ -9850,6 +10862,13 @@ export class GameEngine {
   }
 
   private clampToArena(u: Unit): void {
+    if (this.activeDungeon) {
+      u.enteringArena = false;
+      const clamped = this.activeDungeon.clampToWalkable(u.x, u.z, u.radius);
+      u.x = clamped.x;
+      u.z = clamped.z;
+      return;
+    }
     const limit = this.arena.arenaRadius - u.radius - 0.35;
     const dist = Math.hypot(u.x, u.z);
     if (u.enteringArena) {
@@ -10024,18 +11043,25 @@ export class GameEngine {
     const isSkirmish = this.campaignState?.mode === 'skirmish';
     const skScaleHud = isSkirmish ? computeSkirmishScaling(this.skirmishWaveNum) : null;
     const nodeTitle = isSkirmish
-      ? `Endless Skirmish · ${this.skirmishLevel?.name ?? 'Arena'}`
-      : `Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 10} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
+      ? `Endless Area ${this.campaignState?.endlessFloor ?? 1} · ${this.skirmishLevel?.name ?? 'Arena'}`
+      : `${this.campaignState?.mode === 'expedition' ? 'Campaign · ' : ''}Realm ${this.campaignState?.realmLevel ?? 1}/${this.campaignState?.maxRealmLevels ?? 10} · ${this.activeNode?.name ?? 'Undead Conquest'}`;
     const remainingHostiles = this.countRemainingHostileEnemies();
-    const nodeSubtitle = isSkirmish && skScaleHud
-      ? `Endless Wave ${this.skirmishWaveNum} • Enemy Power ${Math.round(skScaleHud.hpMult * 100)}% HP / ${Math.round(skScaleHud.dmgMult * 100)}% DMG`
-      : this.activeBossSoul && !this.activeBossSoul.collected
-        ? this.activeBossSoul.sealed && remainingHostiles > 0
-          ? `⚔ Slay ${remainingHostiles} remaining ${remainingHostiles === 1 ? 'enemy' : 'enemies'} to unseal ${this.activeBossSoul.spec.label}!`
-          : `✨ Claim ${this.activeBossSoul.spec.label} to conquer ${this.activeNode?.name ?? 'the town'}!`
-        : this.bossSpawned
-          ? `Boss Climax • Slay ${this.activeNode?.bossName ?? 'Champion'}`
-          : `Tier ${(this.activeNode?.tier ?? 0) + 1} • Wave ${Math.max(1, this.waveIndex)} / ${this.totalWaves}${this.activeNode?.modifier ? ` • ${this.activeNode.modifier}` : ''}`;
+    const dungeonDoor = this.activeDungeon?.bossDoor;
+    const nodeSubtitle = this.isAbyssalDemonBlockingProceed()
+      ? `🔥 DEFEAT ${(this.arcaneDemonBossUnit?.bossName ?? 'MALGRATH, ABYSSAL RIFTLORD').toUpperCase()} TO PROCEED & CLAIM RARE REWARD!`
+      : isSkirmish && skScaleHud
+        ? `Endless Wave ${this.skirmishWaveNum} • Enemy Power ${Math.round(skScaleHud.hpMult * 100)}% HP / ${Math.round(skScaleHud.dmgMult * 100)}% DMG`
+        : this.activeBossSoul && !this.activeBossSoul.collected
+          ? this.activeBossSoul.sealed && remainingHostiles > 0
+            ? `⚔ Slay ${remainingHostiles} remaining ${remainingHostiles === 1 ? 'enemy' : 'enemies'} to unseal ${this.activeBossSoul.spec.label}!`
+            : `✨ Claim ${this.activeBossSoul.spec.label} to conquer ${this.activeNode?.name ?? 'the town'}!`
+          : this.bossSpawned
+            ? `Boss Climax • Slay ${this.activeNode?.bossName ?? 'Champion'}`
+            : dungeonDoor
+              ? dungeonDoor.unlocked
+                ? `🔓 Boss Door Unsealed! Enter the Northern Chamber!`
+                : `🔒 Boss Door Seals: ${dungeonDoor.sealsBroken} / ${dungeonDoor.totalSeals} • Push North or Detour Branches`
+              : `Tier ${(this.activeNode?.tier ?? 0) + 1} • Wave ${Math.max(1, this.waveIndex)} / ${this.totalWaves}${this.activeNode?.modifier ? ` • ${this.activeNode.modifier}` : ''}`;
 
     // Build player-centered compass minimap dots (corpses, friendly horde, enemies, enemy necromancy horde, bosses)
     const minimapDots: MinimapDot[] = [];
@@ -10052,12 +11078,64 @@ export class GameEngine {
         minimapDots.push({ x: u.x, z: u.z, category: cat });
       }
     }
+    const poiMarkers: MinimapPoiMarker[] = [];
+    if (this.activeChest && !this.activeChest.opened) {
+      poiMarkers.push({ x: this.activeChest.x, z: this.activeChest.z, kind: 'chest' });
+    }
+    for (const sarc of this.activeSarcophagi) {
+      if (!sarc.opened) {
+        poiMarkers.push({ x: sarc.x, z: sarc.z, kind: 'sarcophagus' });
+      }
+    }
+    if (this.endlessPortal && !this.endlessPortal.triggered) {
+      poiMarkers.push({ x: this.endlessPortal.x, z: this.endlessPortal.z, kind: 'portal' });
+    }
+    if (this.arcaneDemonPortal && !this.arcaneDemonPortal.triggered) {
+      poiMarkers.push({ x: this.arcaneDemonPortal.x, z: this.arcaneDemonPortal.z, kind: 'portal' });
+    }
+    if (this.activeDungeon) {
+      for (const r of this.activeDungeon.rooms) {
+        if (r.kind === 'branch_mass_grave' && r.visited && !r.triggered) {
+          poiMarkers.push({ x: r.x, z: r.z, kind: 'mass_grave' });
+        }
+      }
+    }
     const minimap: MinimapSnapshot = {
       playerX: player?.x ?? 0,
       playerZ: player?.z ?? 0,
       playerFacing: player?.facing ?? 0,
       arenaRadius: this.arena.arenaRadius,
       dots: minimapDots,
+      dungeonRooms: this.activeDungeon
+        ? this.activeDungeon.rooms.map((r) => ({
+            x: r.x,
+            z: r.z,
+            halfW: r.halfW,
+            halfH: r.halfH,
+            kind: r.kind,
+            visited: r.visited,
+            cleared: r.cleared,
+          }))
+        : undefined,
+      dungeonCorridors: this.activeDungeon
+        ? this.activeDungeon.corridors.map((c) => ({
+            x1: c.x1,
+            z1: c.z1,
+            x2: c.x2,
+            z2: c.z2,
+            halfWidth: c.halfWidth,
+          }))
+        : undefined,
+      bossDoor: this.activeDungeon
+        ? {
+            x: this.activeDungeon.bossDoor.x,
+            z: this.activeDungeon.bossDoor.z,
+            unlocked: this.activeDungeon.bossDoor.unlocked,
+            sealsBroken: this.activeDungeon.bossDoor.sealsBroken,
+            totalSeals: this.activeDungeon.bossDoor.totalSeals,
+          }
+        : undefined,
+      poiMarkers: poiMarkers.length > 0 ? poiMarkers : undefined,
     };
 
     const hoveredUnit =
@@ -10108,21 +11186,27 @@ export class GameEngine {
           ? this.activeBoss.kind === 'omniking'
             ? `${this.activeBoss.bossName ?? 'The Omniking'} · ${resolveOmnikingStage(this.activeBoss.hp / Math.max(1, this.activeBoss.maxHp)).title}`
             : (this.activeBoss.bossName ?? 'Champion')
-          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
-            ? `👑 ${this.royalRetinueBossUnit.bossName ?? 'Royal Knight Commander'} (Royal Retinue)`
-            : null,
+          : this.arcaneDemonBossUnit && !this.arcaneDemonBossUnit.dead
+            ? `🔥 ${this.arcaneDemonBossUnit.bossName ?? 'Malgrath, Abyssal Riftlord'} (Abyssal Portal Boss)`
+            : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+              ? `👑 ${this.royalRetinueBossUnit.bossName ?? 'Royal Knight Commander'} (Royal Retinue)`
+              : null,
       bossHp:
         this.activeBoss && !this.activeBoss.dead
           ? this.activeBoss.hp
-          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
-            ? this.royalRetinueBossUnit.hp
-            : 0,
+          : this.arcaneDemonBossUnit && !this.arcaneDemonBossUnit.dead
+            ? this.arcaneDemonBossUnit.hp
+            : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+              ? this.royalRetinueBossUnit.hp
+              : 0,
       bossMaxHp:
         this.activeBoss && !this.activeBoss.dead
           ? this.activeBoss.maxHp
-          : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
-            ? this.royalRetinueBossUnit.maxHp
-            : 1,
+          : this.arcaneDemonBossUnit && !this.arcaneDemonBossUnit.dead
+            ? this.arcaneDemonBossUnit.maxHp
+            : this.royalRetinueBossUnit && !this.royalRetinueBossUnit.dead
+              ? this.royalRetinueBossUnit.maxHp
+              : 1,
       lieutenants,
       gamepadConnected: this.lastGamepadConnected,
       debugEnabled: this.arena.debugEnabled,
@@ -10139,6 +11223,563 @@ export class GameEngine {
       cutscene: this.cutsceneBanner,
       minimap,
       hoveredEnemy,
+      runes: this.campaignState?.runes ?? [],
+      interactPrompt: this.interactPromptText,
     };
+  }
+
+  private spawnTreasureChest(x: number, z: number): void {
+    if (this.activeChest) {
+      this.arena.scene.remove(this.activeChest.visual.root);
+      disposeObject3DResources(this.activeChest.visual.root);
+    }
+    const visual = buildTreasureChestMesh();
+    visual.root.position.set(x, 0, z);
+    this.arena.scene.add(visual.root);
+    this.activeChest = { x, z, opened: false, openAnim: 0, visual };
+  }
+
+  private spawnInteractiveSarcophagus(x: number, z: number, theme: TownTheme): void {
+    const visual = buildInteractiveSarcophagusMesh(theme);
+    visual.root.position.set(x, 0, z);
+    this.arena.scene.add(visual.root);
+    this.activeSarcophagi.push({
+      x,
+      z,
+      theme,
+      opened: false,
+      channelProgress: 0,
+      lidSlide: 0,
+      visual,
+    });
+  }
+
+  private updateInteractables(dt: number): void {
+    const player = this.player;
+    this.interactPromptText = null;
+    if (!player || player.dead) return;
+
+    // 1. Rare Treasure Chest (instant zero-pause Rune Tattoo etching on approach!)
+    if (this.activeChest) {
+      const ch = this.activeChest;
+      const pulse = 1 + Math.sin(this.battleElapsed * 4.2) * 0.08;
+      ch.visual.beaconRing.scale.set(pulse, pulse, 1);
+      if (ch.opened) {
+        ch.openAnim = Math.min(1, ch.openAnim + dt * 3.4);
+        ch.visual.lidPivot.rotation.x = -ch.openAnim * 1.45;
+        ch.visual.beaconRing.visible = false;
+        ch.visual.glowLight.intensity = Math.max(0, 14 * (1 - ch.openAnim));
+      } else {
+        const dist = Math.hypot(player.x - ch.x, player.z - ch.z);
+        if (dist <= 4.2 && dist > 2.4) {
+          this.interactPromptText = '✨ Rare Treasure Chest — Approach to etch a Rune Tattoo & claim Gold!';
+        }
+        if (dist <= 2.4) {
+          ch.opened = true;
+          this.campaignState.stolenGold += TREASURE_CHEST_BONUS_GOLD;
+          const seed =
+            (this.campaignState.realmLevel ?? 1) * 31 +
+            (this.campaignState.endlessFloor ?? 1) * 17 +
+            (this.campaignState.runes?.length ?? 0) * 13 +
+            Math.floor(this.battleElapsed);
+          const runeId = pickUnownedRune(this.campaignState.runes ?? [], seed);
+          sound.playCoin();
+          this.arena.addShake(0.28);
+          this.spawnRingVfx(ch.x, ch.z, 4.4, 0xffd166, 0.7);
+          this.spawnBurstParticles(ch.x, 1.2, ch.z, 0xffd166, 26, 6.2);
+          if (runeId && grantRuneToCampaignState(this.campaignState, runeId)) {
+            const def = RUNE_DEFS[runeId];
+            // Live-refresh player body tattoos & stat caps immediately mid-battle!
+            attachRuneTattoosToRig(player.rig, this.campaignState.runes);
+            const newMaxHp = Math.max(80, UNIT_STATS.necromancer.maxHp + this.campaignState.maxHpBonus);
+            const hpDelta = Math.max(0, newMaxHp - player.maxHp);
+            player.maxHp = newMaxHp;
+            player.hp = Math.min(player.maxHp, player.hp + hpDelta);
+            player.speed = UNIT_STATS.necromancer.speed * (this.campaignState.moveSpeedMult ?? 1);
+            player.armor = UNIT_STATS.necromancer.armor + (this.campaignState.armorBonus ?? 0);
+            this.maxMana = 100 + this.campaignState.manaRegenBonus * 4 + (this.campaignState.maxManaBonus ?? 0);
+            this.spawnFloatText(ch.x, 2.8, ch.z, `${def.glyph} ${def.name.toUpperCase()}!`, def.cssColor);
+            this.callbacks.onBanner(
+              `✨ TREASURE CHEST: ${def.glyph} ${def.name.toUpperCase()} ETCHED (+1 Free ${def.talentLabel} & +${TREASURE_CHEST_BONUS_GOLD}g)!`
+            );
+          } else {
+            this.campaignState.stolenGold += 120;
+            this.spawnFloatText(ch.x, 2.5, ch.z, `+${TREASURE_CHEST_BONUS_GOLD + 120}G TREASURE!`, '#ffd166');
+            this.callbacks.onBanner(`💰 ROYAL TREASURE CHEST PLUNDERED (+${TREASURE_CHEST_BONUS_GOLD + 120}g)!`);
+          }
+        }
+      }
+    }
+
+    // 2. Interactive Graveyard Sarcophagi (1.2s stand-in-circle Soul channel -> Biome Ghost Spirits!)
+    const spiritRootsRank = this.campaignState.talents?.talent_spirit_roots ?? 0;
+    const { baseCost, overchargeCost } = computeSarcophagusSoulCosts(spiritRootsRank);
+    for (const sarc of this.activeSarcophagi) {
+      const spec = getSpiritSpecForTheme(sarc.theme);
+      if (sarc.opened) {
+        sarc.lidSlide = Math.min(1, sarc.lidSlide + dt * 2.5);
+        sarc.visual.lidMesh.position.z = sarc.lidSlide * 1.15;
+        sarc.visual.lidMesh.rotation.y = sarc.lidSlide * 0.28;
+        sarc.visual.outerRing.visible = false;
+        sarc.visual.progressDisc.visible = false;
+        sarc.visual.spiritLight.intensity = Math.max(2, 12 * (1 - sarc.lidSlide * 0.7));
+        continue;
+      }
+      const dist = Math.hypot(player.x - sarc.x, player.z - sarc.z);
+      const inCircle = dist <= SARCOPHAGUS_TUNING.channelRadius;
+      const step = stepSarcophagusChannel({
+        inCircle,
+        currentProgress: sarc.channelProgress,
+        currentSouls: this.souls,
+        spiritRootsRank,
+        dt,
+        alreadyOpened: sarc.opened,
+      });
+      sarc.channelProgress = step.progress;
+      const sc = Math.max(0.01, sarc.channelProgress);
+      sarc.visual.progressDisc.scale.set(sc, sc, 1);
+
+      if (inCircle) {
+        if (step.insufficientSouls) {
+          this.interactPromptText = `⚰ ${spec.biomeLabel} Sarcophagus — Need ${baseCost} Souls to raise ${spec.name}s (${Math.floor(this.souls)}/${baseCost})`;
+        } else if (!step.triggered) {
+          const pct = Math.round(step.progress * 100);
+          this.interactPromptText = step.overcharged
+            ? `⚰ Overcharging Sarcophagus (${pct}%) · ${overchargeCost} Souls → 1 ${spec.empoweredName} + 2 ${spec.name}s`
+            : `⚰ Channeling Sarcophagus (${pct}%) · ${baseCost} Souls → 2 ${spec.name}s`;
+        }
+      } else if (dist <= SARCOPHAGUS_TUNING.channelRadius + 2.4) {
+        this.interactPromptText = `⚰ Stand in Sarcophagus Ring (${baseCost} Souls, ${overchargeCost} Overcharge) to raise ${spec.name}s`;
+      }
+
+      if (step.triggered) {
+        sarc.opened = true;
+        this.souls = Math.max(0, this.souls - step.soulCostSpent);
+        this.arena.addShake(step.overcharged ? 0.34 : 0.2);
+        this.spawnRingVfx(sarc.x, sarc.z, 4.2, spec.glowHex, 0.65);
+        this.spawnBurstParticles(sarc.x, 1.1, sarc.z, spec.primaryHex, 24, 5.8);
+        sound.playBoneShield();
+
+        // Enforce active Spirit cap cleanly (replace oldest spirit if above cap)
+        const existingSpirits = this.units.filter((u) => !u.dead && u.faction === 'player' && isSpiritKind(u.kind));
+        const overflow = existingSpirits.length + step.spiritCount - SARCOPHAGUS_TUNING.maxActiveSpirits;
+        for (let oi = 0; oi < overflow && oi < existingSpirits.length; oi++) {
+          this.killUnit(existingSpirits[oi]);
+        }
+
+        for (let si = 0; si < step.spiritCount; si++) {
+          const a = (si / Math.max(1, step.spiritCount)) * Math.PI * 2 + 0.35;
+          const sx = sarc.x + Math.cos(a) * 1.9;
+          const sz = sarc.z + Math.sin(a) * 1.9;
+          const spUnit = this.spawnUnit(spec.kind, 'player', sx, sz);
+          const isGreater = step.overcharged && si === 0;
+          if (isGreater) {
+            spUnit.isEmpoweredSpirit = true;
+            spUnit.maxHp = Math.round(spUnit.maxHp * SARCOPHAGUS_TUNING.empoweredHpMult);
+            spUnit.hp = spUnit.maxHp;
+            spUnit.damage = Math.round(spUnit.damage * SARCOPHAGUS_TUNING.empoweredDamageMult);
+            spUnit.rig.root.scale.multiplyScalar(SARCOPHAGUS_TUNING.empoweredScaleMult);
+          }
+        }
+        this.spawnFloatText(
+          sarc.x,
+          2.8,
+          sarc.z,
+          step.overcharged ? `OVERCHARGED ${spec.empoweredName.toUpperCase()}!` : `${spec.name.toUpperCase()}S RISEN!`,
+          spec.cssColor
+        );
+        this.callbacks.onBanner(
+          step.overcharged
+            ? `👻 SARCOPHAGUS OVERCHARGED — 1 ${spec.empoweredName.toUpperCase()} & 2 ${spec.name.toUpperCase()}S JOIN YOUR HORDE!`
+            : `👻 SARCOPHAGUS AWAKENED — 2 ${spec.name.toUpperCase()}S JOIN YOUR HORDE!`
+        );
+      }
+    }
+
+    // 3. Endless Mode Walk-Through Necrotic Teleport Portal -> next random area's Starting Graveyard!
+    if (this.endlessPortal && !this.endlessPortal.triggered) {
+      const ep = this.endlessPortal;
+      ep.visual.vortexRing.rotation.z += dt * 2.6;
+      const pPulse = 1 + Math.sin(this.battleElapsed * 4.5) * 0.1;
+      ep.visual.beaconRing.scale.set(pPulse, pPulse, 1);
+      const dist = Math.hypot(player.x - ep.x, player.z - ep.z);
+      if (this.isAbyssalDemonBlockingProceed()) {
+        if (dist <= 7.0) {
+          this.interactPromptText = '🔥 Defeat Malgrath, Abyssal Riftlord before entering the portal!';
+        }
+      } else {
+        if (dist <= 7.0) {
+          this.interactPromptText = `🌀 Necrotic Teleport Portal — Walk in to warp to Endless Area ${(this.campaignState.endlessFloor ?? 1) + 1}'s Graveyard!`;
+        }
+        if (dist <= 2.3) {
+          ep.triggered = true;
+          this.enterNextEndlessArea();
+        }
+      }
+    }
+
+    // 4. Optional Arcane Abyssal Demon Portal (Magic Temple environments only): touching it summons the Arch-Demon Boss!
+    if (this.arcaneDemonPortal && !this.arcaneDemonPortal.triggered) {
+      const dp = this.arcaneDemonPortal;
+      dp.visual.vortexRing.rotation.z -= dt * 3.1;
+      const dPulse = 1 + Math.sin(this.battleElapsed * 5.2) * 0.12;
+      dp.visual.beaconRing.scale.set(dPulse, dPulse, 1);
+      const dist = Math.hypot(player.x - dp.x, player.z - dp.z);
+      if (dist <= 7.8) {
+        this.interactPromptText =
+          '🔥 OPTIONAL ABYSSAL PORTAL — Touch to summon the Arch-Demon Boss & Hellspawn (+320g, +10 Souls)!';
+      }
+      if (dist <= ARCANE_DEMON_PORTAL_TUNING.touchRadius) {
+        dp.triggered = true;
+        dp.visual.root.visible = false;
+        this.summonArcaneAbyssalDemon(dp.x, dp.z);
+      }
+    }
+  }
+
+  public applyLiveCampaignStatsToPlayer(): void {
+    const p = this.player;
+    if (!p || p.dead) return;
+    attachRuneTattoosToRig(p.rig, this.campaignState.runes);
+    const newMaxHp = Math.max(80, UNIT_STATS.necromancer.maxHp + this.campaignState.maxHpBonus);
+    p.maxHp = newMaxHp;
+    p.hp = p.maxHp;
+    p.speed = UNIT_STATS.necromancer.speed * (this.campaignState.moveSpeedMult ?? 1);
+    p.armor = UNIT_STATS.necromancer.armor + (this.campaignState.armorBonus ?? 0);
+    this.maxMana = 100 + this.campaignState.manaRegenBonus * 4 + (this.campaignState.maxManaBonus ?? 0);
+    this.mana = this.maxMana;
+    for (const u of this.units) {
+      if (!u.dead && u.faction === 'player' && u.kind !== 'necromancer') {
+        u.hp = u.maxHp;
+      }
+    }
+  }
+
+  private spawnEndlessPortal(x: number, z: number): void {
+    if (this.endlessPortal) {
+      this.arena.scene.remove(this.endlessPortal.visual.root);
+      disposeObject3DResources(this.endlessPortal.visual.root);
+    }
+    const visual = buildEndlessPortalMesh();
+    visual.root.position.set(x, 0, z);
+    this.arena.scene.add(visual.root);
+    this.endlessPortal = { x, z, triggered: false, visual };
+    this.spawnRingVfx(x, z, 5.2, 0x62e688, 0.8);
+    sound.playTeleport();
+  }
+
+  private isAbyssalDemonBlockingProceed(): boolean {
+    return !canProceedPastAbyssalDemon(Boolean(this.arcaneDemonBossUnit && !this.arcaneDemonBossUnit.dead));
+  }
+
+  public spawnAbyssalRewardGolem(): void {
+    const p = this.player;
+    if (!p || p.dead) return;
+    const g = this.spawnUnit('golem_blood', 'player', p.x + 2.2, p.z + 1.6);
+    g.golemVariant = 'blood';
+    g.golemInfusion = 'Abyssal Hellforge';
+    this.clampToArena(g);
+    this.spawnRingVfx(g.x, g.z, 3.2, 0xff4757, 0.7);
+  }
+
+  private spawnArcaneDemonPortal(x: number, z: number): void {
+    if (this.arcaneDemonPortal) {
+      this.arena.scene.remove(this.arcaneDemonPortal.visual.root);
+      disposeObject3DResources(this.arcaneDemonPortal.visual.root);
+    }
+    const visual = buildArcaneDemonPortalMesh();
+    visual.root.position.set(x, 0, z);
+    this.arena.scene.add(visual.root);
+    this.arcaneDemonPortal = { x, z, triggered: false, visual };
+    this.callbacks.onBanner(
+      '🔥 A RARE ABYSSAL PORTAL PULSES IN THIS SANCTUM — TOUCH IT TO CHALLENGE THE ARCH-DEMON!'
+    );
+  }
+
+  private spawnRareEarthElemental(): void {
+    this.earthElementalSpawnedThisBattle = true;
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 11.5 + Math.random() * 6.5;
+    const ex = Math.cos(ang) * rad;
+    const ez = Math.sin(ang) * rad;
+    const titan = this.spawnUnit('earth_elemental', 'enemy', ex, ez);
+    titan.enteringArena = false;
+    titan.bossName = 'Terragor, Ancient Earth Colossus';
+    titan.earthRiseTimer = EARTH_ELEMENTAL_TUNING.riseDurationSec;
+    titan.specialTimer = 2.8;
+    const prog = computeBossProgressionScaling({
+      realmLevel: this.campaignState?.realmLevel ?? 1,
+      nodeTier: this.activeNode?.tier ?? 1,
+      difficulty: this.campaignState?.difficulty ?? 'standard',
+      conqueredCount: this.campaignState?.conqueredCount ?? 0,
+    });
+    titan.maxHp = Math.round(titan.maxHp * prog.hpMult * 0.85);
+    titan.hp = titan.maxHp;
+    titan.damage = Math.round(titan.damage * prog.dmgMult);
+    this.clampToArena(titan);
+    this.arena.addShake(0.65);
+    sound.playBossHorn();
+    this.spawnRingVfx(titan.x, titan.z, 7.0, 0xd9a452, 1.1);
+    this.spawnBurstParticles(titan.x, 0.6, titan.z, 0x7a654b, 28, 6.8);
+    this.callbacks.onBanner('🪨 RARE TITAN! A GIANT EARTH ELEMENTAL RISES OUT OF THE GROUND!');
+  }
+
+  private summonArcaneAbyssalDemon(x: number, z: number): void {
+    const demon = this.spawnUnit('abyssal_demon', 'enemy', x, z);
+    demon.enteringArena = false;
+    demon.isBoss = true;
+    demon.isArcanePortalDemon = true;
+    demon.bossName = 'Malgrath, Abyssal Riftlord';
+    const prog = computeBossProgressionScaling({
+      realmLevel: this.campaignState?.realmLevel ?? 1,
+      nodeTier: this.activeNode?.tier ?? 1,
+      difficulty: this.campaignState?.difficulty ?? 'standard',
+      conqueredCount: this.campaignState?.conqueredCount ?? 0,
+    });
+    demon.maxHp = Math.round(demon.maxHp * prog.hpMult);
+    demon.hp = demon.maxHp;
+    demon.damage = Math.round(demon.damage * prog.dmgMult);
+    demon.armor += prog.bonusArmor;
+    demon.bossSpecialCdMult = prog.specialCdMult;
+    demon.specialTimer = 2.2;
+    this.clampToArena(demon);
+    this.arcaneDemonBossUnit = demon;
+
+    // Summon opening legion of Imps, Hellhounds & Flying Demons pouring from the rift!
+    const openingPack: UnitKind[] = [];
+    for (let i = 0; i < ARCANE_DEMON_PORTAL_TUNING.openingImps; i++) openingPack.push('imp');
+    for (let i = 0; i < ARCANE_DEMON_PORTAL_TUNING.openingHellHounds; i++) openingPack.push('hell_hound');
+    for (let i = 0; i < ARCANE_DEMON_PORTAL_TUNING.openingFlyingDemons; i++) openingPack.push('flying_demon');
+    for (let i = 0; i < openingPack.length; i++) {
+      const a = (i / Math.max(1, openingPack.length)) * Math.PI * 2 + 0.15;
+      const r = 3.0 + (i % 3) * 1.4;
+      const m = this.spawnUnit(openingPack[i], 'enemy', x + Math.cos(a) * r, z + Math.sin(a) * r);
+      m.enteringArena = false;
+      this.clampToArena(m);
+    }
+
+    this.arena.addShake(0.85);
+    sound.playBossHorn();
+    sound.setMusicMood('boss');
+    this.spawnRingVfx(x, z, 8.2, 0xff2846, 0.9);
+    this.spawnFirePillarVfx(x, z, 2.8, 0xff2846, 7.5);
+    this.spawnBurstParticles(x, 2.0, z, 0xff4757, 34, 8.2);
+    this.callbacks.onBanner(
+      '🔥 ABYSSAL RIFT SHATTERED! MALGRATH, ARCH-DEMON BOSS & HIS HELLISH LEGION DESCEND!'
+    );
+  }
+
+  private enterNextEndlessArea(): void {
+    this.syncPersistentGolems();
+    const prevWave = this.skirmishWaveNum;
+    this.campaignState.endlessFloor = (this.campaignState.endlessFloor ?? 1) + 1;
+    sound.playTeleport();
+    this.startBattle(this.campaignState, null);
+    this.skirmishWaveNum = prevWave;
+    this.skirmishWaveTimer = 4.0;
+    const areaName = this.skirmishLevel?.name ?? 'Unknown Graveyard';
+    this.callbacks.onBanner(
+      `🌀 ENDLESS AREA ${this.campaignState.endlessFloor}: ${areaName.toUpperCase()} — YOUR HORDE RISES ANEW!`
+    );
+  }
+
+  private updateExpeditionDungeonFlow(dt: number, livingEnemies: number): void {
+    const dungeon = this.activeDungeon;
+    const player = this.player;
+    if (!dungeon || !player || player.dead) return;
+
+    // 1. Animate 3D Locked Boss Door seals & swinging iron gates!
+    if (this.dungeonVisual) {
+      const door = dungeon.bossDoor;
+      for (let i = 0; i < this.dungeonVisual.sealOrbs.length; i++) {
+        const orb = this.dungeonVisual.sealOrbs[i];
+        const broken = i < door.sealsBroken;
+        (orb.material as THREE.MeshBasicMaterial).color.setHex(broken ? 0x62e688 : 0xff4d6d);
+        orb.rotation.y += dt * (broken ? 0.6 : 2.6);
+      }
+      if (door.unlocked) {
+        this.dungeonVisual.doorRuneBarrier.visible = false;
+        this.dungeonVisual.doorOpenProgress = Math.min(1, this.dungeonVisual.doorOpenProgress + dt * 1.4);
+        const swing = this.dungeonVisual.doorOpenProgress * (Math.PI * 0.48);
+        this.dungeonVisual.leftDoorPivot.rotation.y = -swing;
+        this.dungeonVisual.rightDoorPivot.rotation.y = swing;
+      }
+    }
+
+    // 2. Fog-of-War Room Discovery & Encounter Triggers
+    const newlyEntered = dungeon.revealAround(player.x, player.z, 24);
+    if (newlyEntered) {
+      this.handleDungeonRoomEntered(newlyEntered);
+    }
+
+    // 3. Clearing Spine Combat Halls shatters Seals 1 & 2 on the Locked Boss Door!
+    for (const r of dungeon.rooms) {
+      if (
+        r.kind === 'combat_hall' &&
+        r.triggered &&
+        !r.cleared &&
+        livingEnemies <= 0 &&
+        !this.isAbyssalDemonBlockingProceed()
+      ) {
+        r.cleared = true;
+        dungeon.breakBossDoorSeal();
+        sound.playCoin();
+        this.arena.addShake(0.28);
+        this.callbacks.onBanner(
+          `🔓 BOSS DOOR SEAL ${dungeon.bossDoor.sealsBroken}/${dungeon.bossDoor.totalSeals} SHATTERED! PUSH NORTH TO THE GATES!`
+        );
+      }
+    }
+
+    // 4. Hybrid Boss Door Holdout: reaching the Locked Boss Door triggers the Final Wave Siege!
+    const door = dungeon.bossDoor;
+    const distToDoor = Math.hypot(player.x - door.x, player.z - door.z);
+    if (!door.unlocked && distToDoor <= 11.5) {
+      if (!door.holdoutTriggered) {
+        door.holdoutTriggered = true;
+        this.waveIndex = this.totalWaves;
+        this.spawnDungeonRoomSquad({
+          id: 'door_holdout',
+          kind: 'combat_hall',
+          x: door.x,
+          z: door.z + 9.5,
+          halfW: 12,
+          halfH: 9,
+          visited: true,
+          triggered: true,
+          cleared: false,
+          isBranch: false,
+        });
+        sound.playBossHorn();
+        this.arena.addShake(0.45);
+        this.callbacks.onBanner(
+          '⚔ FINAL WAVE HOLDOUT AT THE LOCKED GATES — SURVIVE TO SHATTER THE FINAL SEAL!'
+        );
+      } else if (livingEnemies > 0) {
+        this.interactPromptText = `🔒 Sealed Boss Door (${door.sealsBroken}/${door.totalSeals} Seals) — Slay ${livingEnemies} siege foes to break the lock!`;
+      }
+    }
+
+    // 5. Once the Final Wave Holdout is cleared, shatter Seal 3, open the Boss Door & summon the Boss in Boss Room!
+    if (door.holdoutTriggered && !door.unlocked && livingEnemies <= 0) {
+      door.sealsBroken = door.totalSeals;
+      door.unlocked = true;
+      sound.playBossHorn();
+      this.arena.addShake(0.65);
+      this.spawnRingVfx(door.x, door.z, 7.5, 0x62e688, 0.9);
+      this.callbacks.onBanner('🔓 FINAL SEAL SHATTERED — THE BOSS GATES SWING OPEN!');
+      this.spawnNodeBoss();
+      if (this.activeBoss) {
+        const bRoom = dungeon.getBossRoom();
+        this.activeBoss.x = bRoom.x;
+        this.activeBoss.z = bRoom.z;
+        this.activeBoss.rig.root.position.set(bRoom.x, 0, bRoom.z);
+      }
+    }
+  }
+
+  private handleDungeonRoomEntered(room: DungeonRect): void {
+    const theme = this.getActiveTownTheme();
+    if (room.kind === 'combat_hall') {
+      this.waveIndex = Math.min(this.totalWaves, this.waveIndex + 1);
+      this.spawnDungeonRoomSquad(room);
+      this.callbacks.onBanner(`⚔ BREACHING CHAMBER ${this.waveIndex} — CLEAR THE ROOM TO WEAKEN THE BOSS SEAL!`);
+      return;
+    }
+    if (room.kind === 'branch_miniboss') {
+      const miniKind: UnitKind =
+        theme === 'cave'
+          ? 'ogre'
+          : theme === 'ice'
+            ? 'yeti'
+            : theme === 'forest'
+              ? 'bear_king'
+              : theme === 'lightning'
+                ? 'lightning_eagle'
+                : theme === 'mountain'
+                  ? 'troll'
+                  : 'orc';
+      const mb = this.spawnUnit(miniKind, 'enemy', room.x, room.z);
+      mb.enteringArena = false;
+      mb.bossName = `Dungeon Guardian (${miniKind.replace(/_/g, ' ')})`;
+      // Guard escorts
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const esc = this.spawnUnit('militia', 'enemy', room.x + Math.cos(a) * 4.5, room.z + Math.sin(a) * 4.5);
+        esc.enteringArena = false;
+      }
+      sound.playBossHorn();
+      this.callbacks.onBanner('⚔ SIDE-BRANCH MINI-BOSS ALCOVE — SLAY THE GUARDIAN FOR SOULS & BOUNTY!');
+      return;
+    }
+    if (room.kind === 'branch_mass_grave') {
+      // Zero-dud reward: 6 ready-to-raise corpses + 4 glowing Soul wisps!
+      for (let ci = 0; ci < 6; ci++) {
+        const a = (ci / 6) * Math.PI * 2;
+        const cx = room.x + Math.cos(a) * 3.8;
+        const cz = room.z + Math.sin(a) * 3.8;
+        const { mesh, ringMesh } = buildCorpseMesh();
+        mesh.position.set(cx, 0, cz);
+        this.arena.scene.add(mesh);
+        this.corpses.push({
+          id: this.nextId++,
+          x: cx,
+          z: cz,
+          age: 0,
+          raiseDuration: 1.2,
+          maxAge: 35,
+          raised: false,
+          exploded: false,
+          mesh,
+          ringMesh,
+        });
+      }
+      this.souls = Math.min(this.maxSouls, this.souls + 6);
+      this.spawnRingVfx(room.x, room.z, 5.0, PALETTE.necroGlow, 0.7);
+      sound.playRaiseSkeleton();
+      this.callbacks.onBanner('💀 MASS GRAVE FOUND — 6 CORPSES & +6 SOULS READY TO REBUILD YOUR HORDE!');
+    }
+  }
+
+  private spawnDungeonRoomSquad(room: DungeonRect): void {
+    const theme = this.getActiveTownTheme();
+    const tier = this.activeNode?.tier ?? 1;
+    const realm = this.campaignState?.realmLevel ?? 1;
+    const diff = this.campaignState?.difficulty ?? 'standard';
+    const counts = computeCampaignWaveCounts(tier, Math.max(1, this.waveIndex), realm, this.campaignState?.royalGold ?? 0, diff);
+    const pack: UnitKind[] = [];
+    if (isForestAnimalOnlyTheme(theme)) {
+      for (let i = 0; i < 8; i++) pack.push('squirrel');
+      pack.push('wolf', 'wolf', 'spider', 'snake', 'lumberjack');
+    } else if (isCaveGoblinTheme(theme)) {
+      for (let i = 0; i < 7; i++) pack.push('goblin');
+      pack.push('skeleton', 'skeleton_archer', 'bat', 'bat', 'bear');
+    } else if (isPlainsSavannaTheme(theme)) {
+      pack.push('zebra', 'zebra', 'zebra', 'bison', 'bison', 'monkey', 'monkey', 'lion', 'lion', 'plains_shaman', 'elephant');
+    } else {
+      const mCount = Math.min(7, counts.militia);
+      for (let i = 0; i < mCount; i++) pack.push('militia');
+      for (let i = 0; i < Math.min(3, counts.knights); i++) pack.push('knight');
+      for (let i = 0; i < Math.min(2, counts.archers); i++) pack.push('archer');
+      for (let i = 0; i < Math.min(2, counts.mages); i++) pack.push('mage');
+      if (counts.clerics > 0) pack.push('cleric');
+      if (theme === 'mountain') pack.push('gryphon', 'gryphon');
+      if (theme === 'fire') pack.push('fire_elemental', 'imp');
+      if (theme === 'ice') pack.push('polar_bear');
+      if (theme === 'neutral' || theme === 'temple' || theme === 'lightning') pack.push('gargoyle');
+    }
+    // Include this biome's 3 thematic enemy variants inside Campaign dungeon rooms too!
+    const roomVariants = BIOME_ENEMY_VARIANTS[theme] ?? [];
+    for (const rv of roomVariants) {
+      pack.push(rv.kind);
+    }
+    for (let i = 0; i < pack.length; i++) {
+      const a = (i / Math.max(1, pack.length)) * Math.PI * 2 + 0.2;
+      const r = 3.2 + (i % 3) * 2.2;
+      const ux = room.x + Math.cos(a) * Math.min(r, room.halfW - 2.2);
+      const uz = room.z + Math.sin(a) * Math.min(r, room.halfH - 2.2);
+      const u = this.spawnUnit(pack[i], 'enemy', ux, uz);
+      u.enteringArena = false;
+    }
   }
 }

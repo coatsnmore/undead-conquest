@@ -727,6 +727,7 @@ export const ELEMENTAL_MAP_GLOW_COLORS: Record<string, string> = {
   forest: '#78e08f',
   temple: '#e07aff',
   cave: '#f2be54',
+  plains: '#e8b658',
   mountain: '#a8d4f5',
   neutral: '#f0d8a8',
   omni: '#ffe07a',

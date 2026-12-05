@@ -8,12 +8,43 @@ export interface MinimapDot {
   category: MinimapDotCategory;
 }
 
+export interface MinimapPoiMarker {
+  x: number;
+  z: number;
+  kind: 'chest' | 'sarcophagus' | 'portal' | 'mass_grave';
+}
+
 export interface MinimapSnapshot {
   playerX: number;
   playerZ: number;
   playerFacing: number;
   arenaRadius: number;
   dots: MinimapDot[];
+  /** Optional procedural dungeon rooms & corridors for Campaign (expedition) Fog-of-War Minimap! */
+  dungeonRooms?: Array<{
+    x: number;
+    z: number;
+    halfW: number;
+    halfH: number;
+    kind: string;
+    visited: boolean;
+    cleared: boolean;
+  }>;
+  dungeonCorridors?: Array<{
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+    halfWidth: number;
+  }>;
+  bossDoor?: {
+    x: number;
+    z: number;
+    unlocked: boolean;
+    sealsBroken: number;
+    totalSeals: number;
+  };
+  poiMarkers?: MinimapPoiMarker[];
 }
 
 export interface MinimapDotStyle {
@@ -213,32 +244,121 @@ export function renderMinimapCanvas(
   ctx.strokeStyle = 'rgba(216, 196, 152, 0.13)';
   ctx.stroke();
 
-  // Faint circular arena perimeter relative to the centered player
-  const arenaCenterProj = projectWorldToMinimap(
-    0,
-    0,
-    snap.playerX,
-    snap.playerZ,
-    cx,
-    dialR,
-    MINIMAP_CONFIG.worldRange
-  );
-  // Use unclamped arena center so the circle boundary tracks accurately near walls
-  const arenaDx = -snap.playerX;
-  const arenaDz = -snap.playerZ;
-  const scale = dialR / MINIMAP_CONFIG.worldRange;
-  const arenaCx = cx + (arenaDx - arenaDz) * Math.SQRT1_2 * scale;
-  const arenaCy = cy + (arenaDx + arenaDz) * Math.SQRT1_2 * scale;
-  const arenaRpx = snap.arenaRadius * scale;
-  void arenaCenterProj;
+  const scale = dialR / (snap.dungeonRooms ? MINIMAP_CONFIG.worldRange * 1.45 : MINIMAP_CONFIG.worldRange);
+  const worldRangeActive = snap.dungeonRooms ? MINIMAP_CONFIG.worldRange * 1.45 : MINIMAP_CONFIG.worldRange;
 
-  ctx.beginPath();
-  ctx.arc(arenaCx, arenaCy, arenaRpx, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(214, 186, 130, 0.28)';
-  ctx.lineWidth = 1.25;
-  ctx.setLineDash([4, 3]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  if (snap.dungeonRooms && snap.dungeonRooms.length > 0) {
+    // Campaign Mode: render explored Fog-of-War Dungeon Rooms, Corridors & Locked/Open Boss Door!
+    const toMap = (wx: number, wz: number): [number, number] => {
+      const dx = wx - snap.playerX;
+      const dz = wz - snap.playerZ;
+      return [
+        cx + (dx - dz) * Math.SQRT1_2 * scale,
+        cy + (dx + dz) * Math.SQRT1_2 * scale,
+      ];
+    };
+    const drawQuad = (minX: number, maxX: number, minZ: number, maxZ: number, fill: string, stroke?: string): void => {
+      const p1 = toMap(minX, minZ);
+      const p2 = toMap(maxX, minZ);
+      const p3 = toMap(maxX, maxZ);
+      const p4 = toMap(minX, maxZ);
+      ctx.beginPath();
+      ctx.moveTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]);
+      ctx.lineTo(p3[0], p3[1]);
+      ctx.lineTo(p4[0], p4[1]);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    };
+    for (const c of snap.dungeonCorridors ?? []) {
+      drawQuad(
+        Math.min(c.x1, c.x2) - c.halfWidth,
+        Math.max(c.x1, c.x2) + c.halfWidth,
+        Math.min(c.z1, c.z2) - c.halfWidth,
+        Math.max(c.z1, c.z2) + c.halfWidth,
+        'rgba(145, 134, 110, 0.25)'
+      );
+    }
+    for (const r of snap.dungeonRooms) {
+      if (!r.visited) continue;
+      const fill =
+        r.kind === 'boss_room'
+          ? 'rgba(180, 42, 62, 0.34)'
+          : r.kind === 'branch_chest'
+            ? 'rgba(240, 196, 80, 0.28)'
+            : r.cleared
+              ? 'rgba(110, 175, 130, 0.25)'
+              : 'rgba(165, 152, 126, 0.32)';
+      const stroke = r.kind === 'boss_room' ? 'rgba(255, 100, 120, 0.7)' : 'rgba(218, 198, 154, 0.55)';
+      drawQuad(r.x - r.halfW, r.x + r.halfW, r.z - r.halfH, r.z + r.halfH, fill, stroke);
+    }
+    if (snap.bossDoor) {
+      const dp = projectWorldToMinimap(
+        snap.bossDoor.x,
+        snap.bossDoor.z,
+        snap.playerX,
+        snap.playerZ,
+        cx,
+        dialR,
+        worldRangeActive
+      );
+      ctx.beginPath();
+      ctx.arc(dp.px, dp.py, 4.4, 0, Math.PI * 2);
+      ctx.fillStyle = snap.bossDoor.unlocked ? '#62e688' : '#ff3864';
+      ctx.fill();
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = '#ffd166';
+      ctx.stroke();
+    }
+  } else {
+    // Classic Circular Arena perimeter relative to centered player (Conquest & Endless!)
+    const arenaDx = -snap.playerX;
+    const arenaDz = -snap.playerZ;
+    const arenaCx = cx + (arenaDx - arenaDz) * Math.SQRT1_2 * scale;
+    const arenaCy = cy + (arenaDx + arenaDz) * Math.SQRT1_2 * scale;
+    const arenaRpx = snap.arenaRadius * scale;
+
+    ctx.beginPath();
+    ctx.arc(arenaCx, arenaCy, arenaRpx, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(214, 186, 130, 0.28)';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // POI Markers (Rare Treasure Chest, Sarcophagus, Endless Teleport Portal, Mass Grave)
+  for (const poi of snap.poiMarkers ?? []) {
+    const pos = projectWorldToMinimap(
+      poi.x,
+      poi.z,
+      snap.playerX,
+      snap.playerZ,
+      cx,
+      dialR,
+      worldRangeActive
+    );
+    ctx.beginPath();
+    ctx.arc(pos.px, pos.py, poi.kind === 'portal' ? 4.4 : 3.6, 0, Math.PI * 2);
+    ctx.fillStyle =
+      poi.kind === 'chest'
+        ? '#ffd166'
+        : poi.kind === 'portal'
+          ? '#56f0b0'
+          : poi.kind === 'mass_grave'
+            ? '#e8dfce'
+            : '#7ce8ff';
+    ctx.fill();
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#141210';
+    ctx.stroke();
+  }
 
   // Render dots in strict visual priority order: corpses -> friendly -> enemies -> enemy necro -> bosses
   const order: readonly MinimapDotCategory[] = [
@@ -262,7 +382,7 @@ export function renderMinimapCanvas(
         snap.playerZ,
         cx,
         dialR,
-        MINIMAP_CONFIG.worldRange
+        worldRangeActive
       );
 
       if (cat === 'boss') {

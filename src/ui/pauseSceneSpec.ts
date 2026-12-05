@@ -75,15 +75,16 @@ export function resolvePauseLandscapeTheme(
 }
 
 const THEME_SPECIAL_ROSTERS: Record<TownTheme, readonly UnitKind[]> = {
-  fire: ['hydra', 'fire_elemental', 'flying_demon', 'giant', 'knight', 'mage', 'cleric'],
-  ice: ['yeti', 'polar_bear', 'giant', 'knight', 'mage', 'cleric'],
-  lightning: ['lightning_eagle', 'gargoyle', 'giant', 'knight', 'mage', 'cleric'],
-  forest: ['orc', 'troll', 'bear_king', 'raccoon_king', 'bear', 'lumberjack'],
-  cave: ['ogre', 'goblin_king', 'bear', 'skeleton_archer'],
-  mountain: ['gryphon', 'giant', 'knight', 'mage', 'cleric'],
-  temple: ['rival_necromancer', 'gargoyle', 'mage', 'cleric', 'knight', 'giant'],
-  neutral: ['champion', 'gargoyle', 'giant', 'knight', 'mage', 'cleric'],
-  omni: ['hydra', 'fire_elemental', 'yeti', 'lightning_eagle', 'rival_necromancer', 'giant', 'knight'],
+  fire: ['hydra', 'obsidian_knight', 'magma_hound', 'cinder_archer', 'fire_elemental', 'flying_demon', 'giant'],
+  ice: ['yeti', 'glacial_golem', 'frost_wisp', 'winter_wolf', 'polar_bear', 'giant', 'knight'],
+  lightning: ['lightning_eagle', 'storm_valkyrie', 'tesla_acolyte', 'volt_hound', 'gargoyle', 'giant', 'mage'],
+  forest: ['orc', 'troll', 'briar_ent', 'thorn_sprite', 'dire_boar', 'bear_king', 'raccoon_king'],
+  cave: ['ogre', 'cave_troll', 'spore_shaman', 'tunnel_stalker', 'goblin_king', 'bear', 'skeleton_archer'],
+  plains: ['lion_king', 'elephant', 'rhino_charger', 'vulture_swooper', 'hyena_raider', 'lion', 'plains_shaman'],
+  mountain: ['gryphon', 'rune_dwarf', 'mountain_ram', 'stone_slinger', 'giant', 'knight', 'mage'],
+  temple: ['rival_necromancer', 'arcane_sentinel', 'spell_weaver', 'void_acolyte', 'gargoyle', 'mage', 'cleric'],
+  neutral: ['champion', 'town_halberdier', 'plague_alchemist', 'hound_master', 'gargoyle', 'giant', 'knight'],
+  omni: ['imperial_paladin', 'astral_mage', 'aegis_warden', 'hydra', 'yeti', 'lightning_eagle', 'rival_necromancer'],
 };
 
 const THEME_BASIC_POPULATION: Record<TownTheme, readonly UnitKind[]> = {
@@ -92,6 +93,7 @@ const THEME_BASIC_POPULATION: Record<TownTheme, readonly UnitKind[]> = {
   lightning: ['militia', 'militia', 'militia', 'archer', 'crossbowman'],
   forest: ['squirrel', 'squirrel', 'squirrel', 'wolf', 'spider', 'snake', 'lumberjack'],
   cave: ['goblin', 'goblin', 'goblin', 'skeleton', 'bat'],
+  plains: ['zebra', 'zebra', 'monkey', 'bison', 'lion'],
   mountain: ['militia', 'militia', 'militia', 'archer', 'crossbowman'],
   temple: ['militia', 'militia', 'archer', 'crossbowman', 'skeleton'],
   neutral: ['militia', 'militia', 'militia', 'militia', 'archer', 'crossbowman'],
@@ -111,7 +113,9 @@ export function isPauseBasicPopulationKind(kind: UnitKind): boolean {
     kind === 'bat' ||
     kind === 'skeleton' ||
     kind === 'lumberjack' ||
-    kind === 'chicken'
+    kind === 'chicken' ||
+    kind === 'zebra' ||
+    kind === 'monkey'
   );
 }
 
@@ -193,6 +197,8 @@ function getPauseFootprintRadius(kind: UnitKind): number {
     kind === 'squirrel_king' ||
     kind === 'bear_king' ||
     kind === 'goblin_king' ||
+    kind === 'lion_king' ||
+    kind === 'elephant' ||
     kind === 'hydra' ||
     kind === 'giant' ||
     kind === 'ogre' ||
@@ -257,7 +263,9 @@ export function computePauseHordeFormation(
       kind === 'hill_giant_king' ||
       kind === 'bear_king' ||
       kind === 'squirrel_king' ||
-      kind === 'goblin_king'
+      kind === 'goblin_king' ||
+      kind === 'lion_king' ||
+      kind === 'elephant'
     ) {
       return 1.14;
     }
@@ -601,6 +609,20 @@ export function getPauseLandscapePalette(
         spark: 0xf0be5c,
         stone: 0x453b31,
         daisRing: 0xd9a441,
+      };
+    case 'plains':
+      return {
+        bg: 0x1c140b,
+        fog: 0x21170d,
+        floor: 0x332515,
+        key: 0xffe2ad,
+        rim: 0xf2b94b,
+        glow: 0xffc857,
+        flameOuter: 0xe68422,
+        flameCore: 0xfff09e,
+        spark: 0xf5ca6e,
+        stone: 0x5c4529,
+        daisRing: 0xf2c86b,
       };
     case 'mountain':
       return {

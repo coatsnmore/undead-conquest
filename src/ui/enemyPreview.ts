@@ -1,3 +1,4 @@
+import { getBiomeVariantSpec } from '../sim/biomeVariants';
 import { formatUnitKindLabel } from '../sim/deathReplay';
 import { isFlyingKind, isSkeletonKind, type Faction, type UnitKind } from '../types';
 
@@ -59,7 +60,51 @@ export interface HoverableUnitLike {
  * accent color, Mana pool (for casters/bosses), Resistances, and Special Traits.
  */
 export function resolveEnemyCombatProfile(kind: UnitKind): EnemyCombatProfile {
+  const variant = getBiomeVariantSpec(kind);
+  if (variant) {
+    return {
+      roleTag: variant.roleTag,
+      accentColor: variant.accentColor,
+      maxMana: variant.maxMana,
+      resistances: variant.resistances,
+      baseTraits: variant.traits,
+    };
+  }
   switch (kind) {
+    case 'earth_elemental':
+      return {
+        roleTag: 'Rare Colossus',
+        accentColor: '#d9a452',
+        maxMana: 200,
+        resistances: ['🛡 Physical 40%', '⚡ Volt 35%', '🔥 Fire 35%'],
+        baseTraits: [
+          'Rises Out of the Earth',
+          'Earthquake Knockback + Stun',
+          'Throws Giant Boulders',
+          'Casts Lightning & Fireball Rain',
+        ],
+      };
+    case 'abyssal_demon':
+      return {
+        roleTag: 'Abyssal Portal Boss',
+        accentColor: '#ff4757',
+        maxMana: 300,
+        resistances: ['🔥 Fire 60%', '✨ Arcane 40%'],
+        baseTraits: [
+          'Summoned via Optional Arcane Portal',
+          'Summons Imps & Hellish Beasts',
+          'Hellfire Cataclysm & Blink-Rend',
+          'Massive Spoils (+320g, +10 Souls)',
+        ],
+      };
+    case 'hell_hound':
+      return {
+        roleTag: 'Hellish Beast',
+        accentColor: '#ff5238',
+        maxMana: 0,
+        resistances: ['🔥 Fire 50%'],
+        baseTraits: ['Summoned by Arch-Demon', 'Blazing Sprint & Burn Bite'],
+      };
     case 'omniking':
       return {
         roleTag: 'Final Boss',
@@ -171,6 +216,67 @@ export function resolveEnemyCombatProfile(kind: UnitKind): EnemyCombatProfile {
         maxMana: 80,
         resistances: ['🛡 Physical 35%', '❄ Ice 25%'],
         baseTraits: ['Wide Cone Club Sweep', 'Heavy Knockback', 'Recruitable Reward'],
+      };
+    case 'lion_king':
+      return {
+        roleTag: 'Savanna Sovereign',
+        accentColor: '#ffc83d',
+        maxMana: 180,
+        resistances: ['🛡 Physical 25%', '🌾 Dust Wind 60%'],
+        baseTraits: [
+          'Bipedal Speech · Quadruped Sprint',
+          'Dominion Roar (Turns Horde)',
+          'Pounce & Leap Back-Off',
+          'Summons Pride Lions',
+        ],
+      };
+    case 'elephant':
+      return {
+        roleTag: 'Savanna Titan',
+        accentColor: '#b5b8c2',
+        maxMana: 0,
+        resistances: ['🛡 Physical 35%'],
+        baseTraits: ['Massive Tusk Stomp Cleave', 'Heavy Armor', 'High Health'],
+      };
+    case 'bison':
+      return {
+        roleTag: 'Herd Charger',
+        accentColor: '#9c6e46',
+        maxMana: 0,
+        resistances: ['🛡 Physical 15%'],
+        baseTraits: ['Stampede Charge Burst', 'Herd Vanguard'],
+      };
+    case 'zebra':
+      return {
+        roleTag: 'Swift Herd',
+        accentColor: '#e6e2d8',
+        maxMana: 0,
+        resistances: [],
+        baseTraits: ['High-Speed Flanker', 'Savanna Herd'],
+      };
+    case 'monkey':
+      return {
+        roleTag: 'Savanna Skirmisher',
+        accentColor: '#c9884c',
+        maxMana: 0,
+        resistances: [],
+        baseTraits: ['Ranged Stone Thrower', 'Agile Kiter'],
+      };
+    case 'plains_shaman':
+      return {
+        roleTag: 'Savanna Mystic',
+        accentColor: '#f2c86b',
+        maxMana: 130,
+        resistances: ['✨ Arcane 25%'],
+        baseTraits: ['Heals Nearby Herd', 'Ranged Dust Bolt'],
+      };
+    case 'lion':
+      return {
+        roleTag: 'Pride Hunter',
+        accentColor: '#e6a83c',
+        maxMana: 0,
+        resistances: [],
+        baseTraits: ['Fast Quadruped Prowler', 'Summoned by Lion King'],
       };
     case 'champion':
       return {

@@ -1,4 +1,5 @@
 import { resolvePlayerCharacterName } from '../core/progression';
+import { getSpiritSpecByKind } from '../sim/spirits';
 import {
   getSpellTierSpec,
   ROMAN_TIER,
@@ -366,6 +367,29 @@ export function resolveHordeUnitProfile(kind: UnitKind): HordeUnitCombatProfile 
         spells: ['Spectral Chill Touch', 'Grave Phase'],
         traits: ['Zero Cap / Zero Upkeep', 'Rises Every Battle', 'Floating Ethereal'],
       };
+    case 'spirit_neutral':
+    case 'spirit_fire':
+    case 'spirit_ice':
+    case 'spirit_lightning':
+    case 'spirit_forest':
+    case 'spirit_cave':
+    case 'spirit_arcane':
+    case 'spirit_mountain': {
+      const sp = getSpiritSpecByKind(kind);
+      return {
+        defaultName: sp.name,
+        roleTag: 'Sarcophagus Biome Spirit',
+        accentColor: sp.cssColor,
+        environmentLabel: sp.biomeLabel,
+        isUndeadBoss: false,
+        hasAura: true,
+        auraLabel: `${sp.biomeLabel} Aura`,
+        maxMana: 110,
+        resistances: ['🛡 Physical 40%', '💀 Necrotic 70%'],
+        spells: [sp.traitSummary],
+        traits: ['Awakened from Graveyard Sarcophagus', 'Elemental Ghost', 'Zero Skeleton Cap'],
+      };
+    }
     case 'skeleton_brute':
       return {
         defaultName: 'Skeleton Brute',

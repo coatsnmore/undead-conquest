@@ -102,6 +102,15 @@ export const BIOME_GROUND_TEXTURE_SPECS: Record<SceneThemeId, BiomeGroundTexture
     arcaneSlabs: 0,
     stormPuddles: 8,
   },
+  plains: {
+    patchCount: 36,
+    extraGrassTufts: 46,
+    extraRocks: 18,
+    lavaPools: 0,
+    iceDrifts: 0,
+    arcaneSlabs: 0,
+    stormPuddles: 0,
+  },
   fire: {
     patchCount: 32,
     extraGrassTufts: 0,
@@ -209,6 +218,12 @@ export const BIOME_SCENE_SETS: Record<SceneThemeId, BiomeSceneSetSpec> = {
     theme: 'cave',
     setName: 'Goblin Cavern Encampment',
     landmarks: ['Painted Cave Drawings', 'Goblin Hide Tents', 'Crude Weapon Racks', 'Rotten Food Heaps'],
+    hasHarmfulChannel: false,
+  },
+  plains: {
+    theme: 'plains',
+    setName: 'Dust Bowl Savanna Flats',
+    landmarks: ['Flat-Top Acacia Trees', 'Sun-Bleached Bone Mound', 'Sandstone Outcrops', 'Swirling Dust Bowl Funnel'],
     hasHarmfulChannel: false,
   },
   lightning: {

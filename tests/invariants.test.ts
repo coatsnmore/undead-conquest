@@ -906,7 +906,7 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(finished.progress, 1);
 
     // 7. Boss Music Vault catalog covers all 11 distinct procedural boss themes (including Squirrel King & Cave)
-    assert.equal(BOSS_MUSIC_TRACKS.length, 11);
+    assert.equal(BOSS_MUSIC_TRACKS.length, 12);
     const trackIds = new Set(BOSS_MUSIC_TRACKS.map((t) => t.id));
     for (const expected of ['squirrel_king', 'cave', 'fire', 'ice', 'lightning', 'omni', 'temple', 'forest', 'mountain', 'neutral', 'default'] as const) {
       assert.ok(trackIds.has(expected), `Boss Music Vault must include theme "${expected}"`);

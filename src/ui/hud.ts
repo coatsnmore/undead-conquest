@@ -14,13 +14,16 @@ import {
   shouldShowMinimap,
   type MinimapSnapshot,
 } from './minimap';
+import { RUNE_DEFS } from '../sim/runes';
 import {
   getSpellDisplayDamage,
   getSpellTierSpec,
   ROMAN_TIER,
   SPELL_DEFS,
   SPELL_ORDER,
+  type GameMode,
   type HordeStance,
+  type RuneId,
   type SpellId,
 } from '../types';
 
@@ -35,7 +38,7 @@ export interface CutsceneBannerState {
 
 export interface HudSnapshot {
   visible: boolean;
-  mode: 'campaign' | 'skirmish';
+  mode: GameMode;
   nodeTitle: string;
   nodeSubtitle: string;
   royalGold: number;
@@ -91,6 +94,8 @@ export interface HudSnapshot {
   cutscene: CutsceneBannerState;
   minimap?: MinimapSnapshot;
   hoveredEnemy?: EnemyHoverPreviewData | null;
+  runes?: RuneId[];
+  interactPrompt?: string | null;
 }
 
 export interface HudCallbacks {
@@ -150,6 +155,9 @@ export class HudView {
   private musicPillEl!: HTMLElement;
   private mutePillEl!: HTMLElement;
   private golemRosterEl!: HTMLElement;
+  private runeStripEl!: HTMLElement;
+  private interactPromptEl!: HTMLElement;
+  private lastRunesKey = '';
   private controlsHintEl!: HTMLElement;
   private spellDetailEl!: HTMLElement;
   private cutsceneEl!: HTMLElement;
@@ -284,6 +292,7 @@ export class HudView {
       </div>
 
       <div class="gothic-panel banner-toast" id="hud-banner-toast"></div>
+      <div class="gothic-panel hud-interact-prompt" id="hud-interact-prompt" style="display:none"></div>
 
       <div class="gothic-panel cutscene-bar" id="hud-cutscene-bar">
         <div class="cutscene-head">
@@ -368,6 +377,7 @@ export class HudView {
       </div>
 
       <div class="gothic-panel golem-roster" id="hud-golem-roster" style="display: none"></div>
+      <div class="gothic-panel hud-rune-strip" id="hud-rune-strip" style="display: none" aria-label="Etched Body Runes"></div>
 
       <div class="touch-controls-layer" id="hud-touch-controls">
         <div class="touch-stick-zone left" id="touch-move-zone">
@@ -448,6 +458,8 @@ export class HudView {
     this.musicPillEl = root.querySelector('#hud-music-pill')!;
     this.mutePillEl = root.querySelector('#hud-mute-pill')!;
     this.golemRosterEl = root.querySelector('#hud-golem-roster')!;
+    this.runeStripEl = root.querySelector('#hud-rune-strip')!;
+    this.interactPromptEl = root.querySelector('#hud-interact-prompt')!;
     this.controlsHintEl = root.querySelector('#hud-controls-hint')!;
     this.spellDetailEl = root.querySelector('#hud-spell-detail')!;
     this.cutsceneEl = root.querySelector('#hud-cutscene-bar')!;
@@ -1051,6 +1063,36 @@ export class HudView {
       this.golemRosterEl.style.display = 'none';
     }
 
+    // Etched Body Runes HUD Strip
+    const activeRunes = s.runes ?? [];
+    const runesKey = activeRunes.join(',');
+    if (runesKey !== this.lastRunesKey) {
+      this.lastRunesKey = runesKey;
+      if (activeRunes.length > 0) {
+        this.runeStripEl.style.display = 'flex';
+        this.runeStripEl.innerHTML =
+          `<span class="hud-rune-label">RUNES</span>` +
+          activeRunes
+            .map((rId) => {
+              const def = RUNE_DEFS[rId];
+              if (!def) return '';
+              return `<span class="hud-rune-badge" style="color:${def.cssColor};border-color:${def.cssColor}" title="${def.name} · Free Rank: ${def.talentLabel} — ${def.summary}">${def.glyph}</span>`;
+            })
+            .join('');
+      } else {
+        this.runeStripEl.style.display = 'none';
+        this.runeStripEl.innerHTML = '';
+      }
+    }
+
+    // Contextual Interact / Channel Prompt (Sarcophagus Channel, Endless Portal, Locked Boss Door)
+    if (s.interactPrompt && !inCutscene) {
+      this.interactPromptEl.style.display = 'block';
+      this.interactPromptEl.textContent = s.interactPrompt;
+    } else {
+      this.interactPromptEl.style.display = 'none';
+    }
+
     this.gamepadPillEl.textContent = s.gamepadConnected ? 'Gamepad Ready' : 'KB + Mouse';
     this.gamepadPillEl.classList.toggle('gamepad-on', s.gamepadConnected);
     this.debugPillEl.classList.toggle('active', s.debugEnabled);
@@ -1070,7 +1112,14 @@ export class HudView {
       this.teleportKeyEl.textContent = 'RMB';
       this.shieldKeyEl.textContent = 'MMB';
       this.explosionKeyEl.textContent = 'SPC';
-      this.controlsHintEl.innerHTML = `
+      this.controlsHintEl.innerHTML =
+        s.mode === 'expedition'
+          ? `
+        <b>WASD</b> Move (Cam-Relative) • <b>1-4 / LMB</b> Cast • <b>RMB</b> Teleport<br/>
+        <b>MMB Drag</b> Orbit • <b>MMB Tap / Shift</b> Shield • <b>0 / Dbl-MMB</b> Reset Cam<br/>
+        <b>R</b> Vanguard Recall • <b>Space</b> Explode • <b>Ctrl+Wheel</b> Zoom • <b>P/M/C/Esc</b> Menus
+      `
+          : `
         <b>WASD</b> Move • <b>1-4 / LMB</b> Cast Spells • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
         <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>P</b> Skills • <b>M</b> Map • <b>C</b> Character • <b>Esc</b> Pause

@@ -27,6 +27,12 @@ import {
   markSceneResourcesForContextRestore,
   markSharedThreeResource,
 } from './webglLifecycle';
+import {
+  computeThirdPersonCameraPose,
+  createDefaultThirdPersonState,
+  THIRD_PERSON_CAM_CONFIG,
+  type ThirdPersonCameraState,
+} from '../sim/cameraRig';
 import type { SpecialEventId, TownTheme } from '../types';
 
 export type ArenaTheme = 'default' | TownTheme;
@@ -107,6 +113,10 @@ export class ArenaScene {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.OrthographicCamera;
+  public readonly perspectiveCamera: THREE.PerspectiveCamera;
+  public cameraMode: 'iso' | 'third_person' = 'iso';
+  public thirdPersonState: ThirdPersonCameraState = createDefaultThirdPersonState();
+  public thirdPersonSpringArmCheck: ((x: number, z: number) => boolean) | null = null;
   public readonly arenaRadius = 32;
 
   private readonly camOffset = new THREE.Vector3(26, 31, 26);
@@ -194,6 +204,15 @@ export class ArenaScene {
     this.camera.position.copy(this.camOffset);
     this.camera.lookAt(this.camTarget);
 
+    this.perspectiveCamera = new THREE.PerspectiveCamera(
+      THIRD_PERSON_CAM_CONFIG.fovDeg,
+      aspect,
+      0.4,
+      260
+    );
+    this.perspectiveCamera.position.set(16, 18, 16);
+    this.perspectiveCamera.lookAt(0, 1.1, 0);
+
     this.hemiLight = new THREE.HemisphereLight(0x6e7c99, 0x1b1518, 0.75);
     this.scene.add(this.hemiLight);
 
@@ -221,6 +240,7 @@ export class ArenaScene {
       neutral: this.createThemeTileTexture('neutral'),
       mountain: this.createThemeTileTexture('mountain'),
       cave: this.createThemeTileTexture('cave'),
+      plains: this.createThemeTileTexture('plains'),
       fire: this.createThemeTileTexture('fire'),
       ice: this.createThemeTileTexture('ice'),
       lightning: this.createThemeTileTexture('lightning'),
@@ -778,6 +798,21 @@ export class ArenaScene {
       }
       // Scattered goblin camp pebbles, bone fragments & moss/rot stains
       scatterSpecks(180, 2, 6, ['#3d342b', '#52463a', '#c9bfa8', '#596b38', '#110f0d'], 0.42);
+    } else if (theme === 'plains') {
+      // Dust Bowl Savanna floor: sun-baked golden ochre soil, dry earth cracks & golden prairie grass blades
+      ctx.fillStyle = '#4a351d';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 28; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(130, 92, 42, 0.42)' : 'rgba(94, 65, 31, 0.48)';
+        ctx.beginPath();
+        ctx.ellipse(rand() * size, rand() * size, 18 + rand() * 34, 12 + rand() * 24, rand() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (let i = 0; i < 16; i++) {
+        drawCrack(rand() * size, rand() * size, 5, 16, '#2b1d0f', 1.8, 0.55);
+      }
+      // Sun-dried savanna grass tufts & ochre dust pebbles
+      scatterSpecks(210, 2, 6, ['#b88a3c', '#d4a84f', '#6b4d24', '#8c6932', '#e0be70'], 0.44);
     } else {
       // Default dark-fantasy graveyard flagstones with damp moss, pebbles & cracks
       ctx.fillStyle = '#161419';
@@ -954,6 +989,19 @@ export class ArenaScene {
 
       this.buildCaveGoblinEncampmentTheme();
       this.buildAmbientParticles('ember', 34);
+    } else if (theme === 'plains') {
+      this.scene.background = new THREE.Color(0x21160a);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x21160a);
+      this.hemiLight.color.setHex(0xdec08a);
+      this.hemiLight.groundColor.setHex(0x362411);
+      this.moonLight.color.setHex(0xffe6b3);
+      this.rimLight.color.setHex(0xf2a638);
+      this.borderRingMat.color.setHex(0xd9a148);
+      this.borderRingMat.opacity = 0.65;
+      this.braziers.forEach((b) => b.color.setHex(0xffb84d));
+
+      this.buildPlainsSavannaTheme();
+      this.buildAmbientParticles('ember', 44);
     } else if (theme === 'omni') {
       this.scene.background = new THREE.Color(0x110a16);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x110a16);
@@ -1451,6 +1499,21 @@ export class ArenaScene {
       // Scattered bone pile on right side
       addThemeBox(landmark, 0.95, 0.14, 0.14, 1.55, 0.24, 0.45, PALETTE.bone);
       addThemeBox(landmark, 0.85, 0.14, 0.14, 1.35, 0.34, 0.2, PALETTE.boneDark);
+    } else if (theme === 'plains') {
+      // Sun-Bleached Savanna Bone Mound: sandstone burial plinth, crossed elephant tusks & horned bison skull!
+      addThemeBox(landmark, 3.6, 0.34, 2.4, 0, 0.17, 0, 0x73532c);
+      addThemeBox(landmark, 2.3, 0.68, 1.6, 0, 0.66, -0.1, 0x8f6938);
+      // Giant crossed sun-bleached elephant tusks
+      const tuskL = addThemeBox(landmark, 0.18, 2.2, 0.18, -1.05, 1.35, 0.12, 0xf2ead6);
+      tuskL.rotation.z = -0.38;
+      const tuskR = addThemeBox(landmark, 0.18, 2.2, 0.18, 1.05, 1.35, 0.12, 0xf2ead6);
+      tuskR.rotation.z = 0.38;
+      // Horned bleached bison skull totem atop the mound
+      addThemeBox(landmark, 0.95, 0.78, 0.85, 0, 1.35, 0.15, PALETTE.bone);
+      addThemeBox(landmark, 0.38, 0.14, 0.14, -0.62, 1.62, 0.15, 0xebe2cc);
+      addThemeBox(landmark, 0.38, 0.14, 0.14, 0.62, 1.62, 0.15, 0xebe2cc);
+      addThemeBox(landmark, 0.14, 0.12, 0.08, -0.22, 1.4, 0.58, 0xffc83d, 0xffb824, 2.2);
+      addThemeBox(landmark, 0.14, 0.12, 0.08, 0.22, 1.4, 0.58, 0xffc83d, 0xffb824, 2.2);
     } else if (theme === 'mountain') {
       // Highland Granite Cairn Crypt
       addThemeBox(landmark, 3.0, 0.5, 2.0, 0, 0.25, 0, 0x454e59);
@@ -1668,6 +1731,60 @@ export class ArenaScene {
       }
 
       this.themeGroup.add(prop);
+    }
+  }
+
+  /**
+   * Plains / Dust Bowl Savanna Theme:
+   * - Flat-top golden-olive Savanna Acacia trees ringing the outer prairie
+   * - Sun-baked red-ochre sandstone kopje boulders & Lionrock outcrops
+   * - Bleached savanna skulls, dry grass clusters & warm twilight fire-braziers
+   */
+  private buildPlainsSavannaTheme(): void {
+    // 1. Flat-top Savanna Acacia Trees & Kopje Sandstone Outcrops ringing the outer rim
+    const rimCount = 24;
+    for (let i = 0; i < rimCount; i++) {
+      const a = (i / rimCount) * Math.PI * 2 + 0.14;
+      const r = this.arenaRadius + 4.8 + (i % 3) * 3.1;
+      const prop = new THREE.Group();
+      prop.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      prop.rotation.y = a + (i % 5) * 0.4;
+
+      if (i % 3 !== 2) {
+        // Iconic flat-top Savanna Acacia Tree
+        const h = 4.2 + (i % 3) * 0.9;
+        const trunk = addThemeBox(prop, 0.56, h, 0.56, 0, h * 0.5, 0, 0x5c3e24);
+        trunk.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.08;
+        // Branching upper limbs
+        const limbL = addThemeBox(prop, 0.34, 2.2, 0.34, -0.9, h - 0.3, 0, 0x5c3e24);
+        limbL.rotation.z = 0.58;
+        const limbR = addThemeBox(prop, 0.34, 2.2, 0.34, 0.9, h - 0.3, 0, 0x5c3e24);
+        limbR.rotation.z = -0.58;
+        // Wide flat-topped olive-gold savanna canopy
+        addThemeBox(prop, 5.4, 0.72, 4.4, 0, h + 0.55, 0, 0x6b7029);
+        addThemeBox(prop, 3.8, 0.54, 3.2, 0.4, h + 1.05, -0.2, 0x878a34);
+      } else {
+        // Towering Lionrock / Red-Ochre Sandstone Kopje Boulder Formation
+        const rockH = 3.2 + (i % 4) * 1.1;
+        addThemeBox(prop, 4.8, rockH, 3.8, 0, rockH * 0.5, 0, 0x7a5632);
+        addThemeBox(prop, 3.6, rockH * 0.6, 2.8, 0.8, rockH + rockH * 0.2, 0.3, 0x946b3e);
+        addThemeBox(prop, 2.2, 1.4, 2.0, -1.6, 0.7, 1.1, 0x664628);
+      }
+
+      this.themeGroup.add(prop);
+    }
+
+    // 2. Dry golden prairie grass & sun-bleached bone clusters near the outer rim
+    const tuftCount = 26;
+    for (let i = 0; i < tuftCount; i++) {
+      const a = (i / tuftCount) * Math.PI * 2 + 0.35;
+      const r = this.arenaRadius + 1.6 + (i % 2) * 1.4;
+      const tuft = new THREE.Group();
+      tuft.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      addThemeBox(tuft, 0.24, 1.15, 0.24, -0.3, 0.55, 0, 0xc99c3e);
+      addThemeBox(tuft, 0.22, 1.35, 0.22, 0.08, 0.65, 0.14, 0xdead4e);
+      addThemeBox(tuft, 0.22, 0.95, 0.22, 0.36, 0.45, -0.1, 0xa87e2e);
+      this.themeGroup.add(tuft);
     }
   }
 
@@ -3044,6 +3161,49 @@ export class ArenaScene {
     }
   }
 
+  public setCameraMode(mode: 'iso' | 'third_person'): void {
+    this.cameraMode = mode;
+    if (mode === 'third_person') {
+      this.thirdPersonState = createDefaultThirdPersonState();
+      this.applyCameraProjection();
+    } else {
+      this.thirdPersonSpringArmCheck = null;
+      this.applyCameraProjection();
+    }
+  }
+
+  public getActiveCamera(): THREE.Camera {
+    return this.cameraMode === 'third_person' ? this.perspectiveCamera : this.camera;
+  }
+
+  public getCameraYaw(): number {
+    return this.cameraMode === 'third_person'
+      ? this.thirdPersonState.yaw
+      : THIRD_PERSON_CAM_CONFIG.defaultYaw;
+  }
+
+  public orbitThirdPerson(deltaYaw: number, deltaPitch: number): void {
+    if (this.cameraMode !== 'third_person') return;
+    this.thirdPersonState.yaw -= deltaYaw;
+    this.thirdPersonState.pitchOffset = Math.max(
+      THIRD_PERSON_CAM_CONFIG.minPitchOffsetRad,
+      Math.min(
+        THIRD_PERSON_CAM_CONFIG.maxPitchOffsetRad,
+        this.thirdPersonState.pitchOffset + deltaPitch
+      )
+    );
+  }
+
+  public resetThirdPersonOrbit(facingRad?: number): void {
+    this.thirdPersonState.distance = THIRD_PERSON_CAM_CONFIG.defaultDistance;
+    this.thirdPersonState.pitchOffset = 0;
+    if (facingRad !== undefined) {
+      this.thirdPersonState.yaw = facingRad + Math.PI;
+    } else {
+      this.thirdPersonState.yaw = THIRD_PERSON_CAM_CONFIG.defaultYaw;
+    }
+  }
+
   public setTargetZoom(frustumSize: number): void {
     this.targetFrustumSize = frustumSize;
   }
@@ -3059,12 +3219,24 @@ export class ArenaScene {
   }
 
   public adjustPlayerZoomByWheel(wheelDeltaY: number): number {
+    if (this.cameraMode === 'third_person') {
+      const step = Math.sign(wheelDeltaY) * Math.min(2.6, Math.max(0.8, Math.abs(wheelDeltaY) * 0.018));
+      this.thirdPersonState.distance = Math.max(
+        THIRD_PERSON_CAM_CONFIG.minDistance,
+        Math.min(THIRD_PERSON_CAM_CONFIG.maxDistance, this.thirdPersonState.distance + step)
+      );
+      return this.thirdPersonState.distance;
+    }
     this.playerZoomFrustum = computeWheelZoomFrustum(this.playerZoomFrustum, wheelDeltaY);
     this.targetFrustumSize = this.playerZoomFrustum;
     return this.playerZoomFrustum;
   }
 
   public resetPlayerZoom(): number {
+    if (this.cameraMode === 'third_person') {
+      this.resetThirdPersonOrbit();
+      return this.thirdPersonState.distance;
+    }
     this.playerZoomFrustum = CAMERA_ZOOM_CONFIG.defaultFrustum;
     this.targetFrustumSize = this.playerZoomFrustum;
     return this.playerZoomFrustum;
@@ -3117,6 +3289,20 @@ export class ArenaScene {
       this.camTarget.z + this.camOffset.z
     );
     this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
+
+    if (this.cameraMode === 'third_person') {
+      const pose = computeThirdPersonCameraPose(
+        this.camTarget.x,
+        this.camTarget.z,
+        this.thirdPersonState,
+        this.thirdPersonSpringArmCheck ?? undefined
+      );
+      const pLerp = 1 - Math.exp(-12 * dt);
+      this.perspectiveCamera.position.x += (pose.camX + sx - this.perspectiveCamera.position.x) * pLerp;
+      this.perspectiveCamera.position.y += (pose.camY + sy - this.perspectiveCamera.position.y) * pLerp;
+      this.perspectiveCamera.position.z += (pose.camZ - this.perspectiveCamera.position.z) * pLerp;
+      this.perspectiveCamera.lookAt(pose.lookX, pose.lookY, pose.lookZ);
+    }
 
     for (let i = 0; i < this.braziers.length; i++) {
       this.braziers[i].intensity = 15 + Math.sin(this.elapsed * 7.3 + i * 2.1) * 2.8;
@@ -3236,11 +3422,14 @@ export class ArenaScene {
     this.camera.top = effectiveFrustum / 2;
     this.camera.bottom = -effectiveFrustum / 2;
     this.camera.updateProjectionMatrix();
+
+    this.perspectiveCamera.aspect = aspect;
+    this.perspectiveCamera.updateProjectionMatrix();
   }
 
   public worldToScreen(x: number, y: number, z: number): { sx: number; sy: number } {
     const v = new THREE.Vector3(x, y, z);
-    v.project(this.camera);
+    v.project(this.getActiveCamera());
     const rect = this.renderer.domElement.getBoundingClientRect();
     const w = rect.width || window.innerWidth;
     const h = rect.height || window.innerHeight;
@@ -3257,7 +3446,7 @@ export class ArenaScene {
     const ndcX = ((clientX - rect.left) / w) * 2 - 1;
     const ndcY = -((clientY - rect.top) / h) * 2 + 1;
     const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.getActiveCamera());
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hit = new THREE.Vector3();
     raycaster.ray.intersectPlane(groundPlane, hit);
@@ -3272,7 +3461,7 @@ export class ArenaScene {
 
   public render(): void {
     if (this.isContextLost()) return;
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.getActiveCamera());
   }
 
   public dispose(): void {

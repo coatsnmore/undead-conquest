@@ -111,6 +111,24 @@ export function resolveBossSoulSpec(
     };
   }
 
+  if (bossKind === 'abyssal_demon') {
+    return {
+      theme: 'fire',
+      explosionKind: 'fire',
+      label: shortName ? `${shortName}'s Abyssal Soul` : 'Abyssal Arch-Demon Soul',
+      pickupToast: 'ABYSSAL DEMON SOUL CLAIMED!',
+      primaryHex: 0xff2846,
+      secondaryHex: 0xff9436,
+      cssColor: '#ff4757',
+      orbScale: 1.4,
+      pickupRadius: 2.35,
+      magnetRadius: 4.4,
+      autoAbsorbStream: false,
+      isKingSoul: false,
+      neverDespawns: true,
+    };
+  }
+
   if (bossKind === 'king_fire' || bossKind === 'dragon_fire') {
     return {
       theme: 'fire',
@@ -229,6 +247,24 @@ export function resolveBossSoulSpec(
       secondaryHex: 0xffe4a3,
       cssColor: '#e2cba0',
       orbScale: 1.24,
+      pickupRadius: 2.25,
+      magnetRadius: 4.3,
+      autoAbsorbStream: false,
+      isKingSoul: false,
+      neverDespawns: true,
+    };
+  }
+
+  if (bossKind === 'lion_king') {
+    return {
+      theme: 'champion',
+      explosionKind: 'warlord',
+      label: 'Lion King Golden Mane Soul',
+      pickupToast: 'LION KING SOUL CLAIMED!',
+      primaryHex: 0xffc83d,
+      secondaryHex: 0xffe494,
+      cssColor: '#ffd166',
+      orbScale: 1.22,
       pickupRadius: 2.25,
       magnetRadius: 4.3,
       autoAbsorbStream: false,

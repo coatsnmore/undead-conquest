@@ -132,6 +132,16 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     defaultMood: 'boss',
   },
   {
+    id: 'plains',
+    title: 'Roar of the Dust Bowl',
+    bossLabel: 'Lion King & Savanna Pride',
+    icon: '🦁',
+    elementClass: 'el-font-gold',
+    color: '#f2c86b',
+    instruments: 'Thundering savanna war-toms, wind-swept horn calls & tribal marimba pulses',
+    defaultMood: 'boss',
+  },
+  {
     id: 'neutral',
     title: 'Citadel Call to Arms',
     bossLabel: 'Town Champion & Royal Bounty Hunter',
@@ -505,6 +515,13 @@ export const HEROIC_TOWN_MELODIES: Readonly<Record<TownTheme | 'default', Heroic
     leadInstrument: 'choir',
     bassRoots: [65.41, 73.42, 87.31, 73.42],
     melody: [293.66, 349.23, 440.0, 523.25, null, 440.0, 392.0, 349.23, 329.63, 392.0, 440.0, 587.33, 523.25, 440.0, 493.88, 587.33],
+  },
+  plains: {
+    theme: 'plains',
+    title: 'Savanna Horizon March',
+    leadInstrument: 'horn',
+    bassRoots: [73.42, 87.31, 98.0, 73.42],
+    melody: [293.66, 349.23, 440.0, 587.33, null, 523.25, 440.0, 392.0, 349.23, 440.0, 523.25, 659.25, 587.33, 440.0, 523.25, 587.33],
   },
   temple: {
     theme: 'temple',
@@ -1078,6 +1095,18 @@ class SoundEngine {
       if (sub === 1 || sub === 4) {
         // Echoing cave water-drop / stalactite harmonic ping
         this.playCaveDripChime(ctx, dest, chord.lead[sub % chord.lead.length] * 1.5, 0.068);
+      }
+    } else if (theme === 'plains') {
+      // PLAINS / SAVANNA: Thundering tribal savanna war-toms, resonant pride horn & sun-baked pentatonic pulse
+      const savannaPitch = [110, 146.83, 130.81, 164.81, 110, 196.0][sub % 6];
+      if (sub === 0 || sub === 2 || sub === 3 || sub === 5) {
+        this.playRockyTom(ctx, dest, savannaPitch * (mood === 'boss' ? 1.12 : 1.0), mood === 'boss' ? 0.24 : 0.17, 0.18);
+      }
+      if (sub === 0 || (mood === 'boss' && sub === 3)) {
+        this.playMountainHorn(ctx, dest, chord.bass * 2, 0.65, mood === 'boss' ? 0.12 : 0.085);
+      }
+      if (sub === 1 || sub === 4) {
+        this.playPluckArp(ctx, dest, chord.lead[sub % chord.lead.length], 0.082);
       }
     } else if (theme === 'fire') {
       // FIRE: Distorted electric guitar power-chord chugs + Fire King melodies & trumpet solos!
