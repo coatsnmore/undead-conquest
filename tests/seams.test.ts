@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
+import * as THREE from 'three';
+import { MENU_SHORTCUT_KEYS, resolveMenuShortcutAction } from '../src/core/input';
+import {
+  buildCharacterShowcaseRoster,
+  buildHordeCharacterBackstory,
+  buildHordePortraitSvg,
+  renderHordeTooltipHtml,
+  resolveHordeUnitProfile,
+} from '../src/ui/hordePreview';
+import {
+  attachWebGLContextRecovery,
+  disposeAuxiliaryRenderer,
+  disposeObject3DResources,
+  markSceneResourcesForContextRestore,
+  markSharedThreeResource,
+} from '../src/scene/webglLifecycle';
 import {
   buildDragonChoiceRewards,
   buildKingSlayRewards,
@@ -21,16 +37,24 @@ import {
   resolveUniqueTownArtId,
 } from '../src/campaign/townArt';
 import {
+  buildWarRoomBackgroundSvg,
+  getElementalMapGlowColor,
+} from '../src/campaign/mapLayout';
+import {
   applyTalentsToCampaignState,
   createDefaultSaveStore,
+  DEFAULT_CHARACTER_NAME,
   getActiveSlot,
   loadSaveStore,
   needsSaveSlotNaming,
   renameSaveSlot,
   resetSaveSlot,
+  resolvePlayerCharacterName,
+  sanitizeCharacterName,
   sanitizeSaveSlotName,
   saveCampaignSnapshot,
   saveStore,
+  setCharacterName,
   unlockTalentPoint,
 } from '../src/core/progression';
 import { telemetry } from '../src/core/telemetry';
@@ -102,8 +126,12 @@ import {
   computeZombieLumberGait,
   ENEMY_DRAGON_FLY_POUNCE,
   FOREST_ANIMAL_ENEMY_KINDS,
+  FOREST_VITALITY_SCALING,
+  getBiomeEnemyScaling,
+  getBossDialogue,
   getRoyalGoldAlert,
   hasTamedDragonNeckChains,
+  HILL_GIANT_CLUB_CONE,
   HORDE_RESILIENCE_TUNING,
   ICE_STORM_ULT_TUNING,
   isAllyZombieKingKind,
@@ -111,6 +139,7 @@ import {
   isBossDamageSource,
   isDragonBossKind,
   isLumberingUndeadKind,
+  isTargetInClubCone,
   isTargetInDragonBreathCone,
   mapDefeatedKingToAllyKind,
   mapKingElementToAllyZombieKind,
@@ -141,9 +170,12 @@ import {
   BIOME_SCENE_SETS,
   CASTLE_RUINS_SET_SPEC,
   evaluateHarmfulTerrainChannel,
+  FOREST_ANCIENT_TREE_SPEC,
   getHarmfulTerrainChannelSpec,
   getTerrainChannelCenterX,
   ICE_LIGHT_SNOW_SPEC,
+  isPointInsideAncientTree,
+  resolveAncientTreeCollision,
 } from '../src/scene/biomeSetSpec';
 import {
   computeFullGraveyardPerimeterLayout,
@@ -155,10 +187,36 @@ import {
 import { buildTalentTreeGraveyardGatesSvg } from '../src/core/talentTreeLayout';
 import {
   buildCharacterStatsSummary,
+  buildFullHordeShowcaseKinds,
+  CHARACTER_GRAVEYARD_SCENERY_SPEC,
+  CHARACTER_SCREEN_LAYOUT_SPEC,
   CHARACTER_SHOWCASE_CAMERA_BOX,
   clampShowcaseCameraPosition,
+  computeOutsideFenceTrees,
+  computePerimeterGraveyardRuins,
+  computeShowcaseCameraFraming,
+  computeShowcaseHordeFormation,
+  computeTitleMenuHordePlan,
   resolveCharacterReturnLabel,
 } from '../src/ui/characterStats';
+import {
+  buildEnemyHoverPreview,
+  buildEnemyPortraitSvg,
+  pickHoveredEnemyUnit,
+  resolveEnemyCombatProfile,
+} from '../src/ui/enemyPreview';
+import {
+  classifyMinimapUnitDot,
+  MINIMAP_CONFIG,
+  MINIMAP_DOT_STYLES,
+  projectWorldToMinimap,
+  shouldShowMinimap,
+} from '../src/ui/minimap';
+import {
+  buildPauseDioramaSpec,
+  buildPauseLevelHordeKinds,
+  getPauseLandscapePalette,
+} from '../src/ui/pauseSceneSpec';
 import {
   computeSkirmishWaveCounts,
   computeThemedWaveExtras,
@@ -173,6 +231,8 @@ import {
   pickSpecialEventForNode,
   ROYAL_RETINUE_TUNING,
   shouldRealmHaveDragonLair,
+  SPECIAL_EVENT_META,
+  SPECIAL_EVENT_TABLET_STYLE,
   SQUIRREL_EVENT_TUNING,
   stepRoyalRetinueTrigger,
 } from '../src/sim/specialEvents';
@@ -609,8 +669,8 @@ describe('Cross-Module Seam Contracts', () => {
     // Enemy soul drop scaling strictly graded: basic < elite < miniboss < boss
     assert.ok(
       SOUL_TIER_VALUES.basic < SOUL_TIER_VALUES.elite &&
-        SOUL_TIER_VALUES.elite < SOUL_TIER_VALUES.miniboss &&
-        SOUL_TIER_VALUES.miniboss < SOUL_TIER_VALUES.boss
+      SOUL_TIER_VALUES.elite < SOUL_TIER_VALUES.miniboss &&
+      SOUL_TIER_VALUES.miniboss < SOUL_TIER_VALUES.boss
     );
     assert.equal(getEnemySoulDropValue('militia', false), SOUL_TIER_VALUES.basic);
     assert.equal(getEnemySoulDropValue('knight', false), SOUL_TIER_VALUES.elite);
@@ -1127,7 +1187,7 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(charSummary.spells.length, 4);
     assert.ok(
       charSummary.hordeShowcaseKinds.includes('ally_squirrel_king') &&
-        charSummary.hordeShowcaseKinds.includes('skeleton_ghost'),
+      charSummary.hordeShowcaseKinds.includes('skeleton_ghost'),
       'Character screen graveyard diorama must include recruited lieutenants and skeleton ranks behind the Necromancer'
     );
 
@@ -1413,16 +1473,16 @@ describe('Cross-Module Seam Contracts', () => {
     });
     assert.ok(
       clampedOut.x >= CHARACTER_SHOWCASE_CAMERA_BOX.minX &&
-        clampedOut.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
-        clampedOut.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
-        clampedOut.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
-        clampedOut.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
-        clampedOut.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ,
+      clampedOut.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
+      clampedOut.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
+      clampedOut.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
+      clampedOut.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
+      clampedOut.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ,
       'Character Screen camera must stay strictly clamped inside the invisible scene bounding box'
     );
     assert.ok(
       clampedOut.state.distance >= CHARACTER_SHOWCASE_CAMERA_BOX.minDistance &&
-        clampedOut.state.distance <= CHARACTER_SHOWCASE_CAMERA_BOX.maxDistance
+      clampedOut.state.distance <= CHARACTER_SHOWCASE_CAMERA_BOX.maxDistance
     );
     const clampedIn = clampShowcaseCameraPosition({
       yaw: 0,
@@ -1434,24 +1494,24 @@ describe('Cross-Module Seam Contracts', () => {
     });
     assert.ok(
       clampedIn.x >= CHARACTER_SHOWCASE_CAMERA_BOX.minX &&
-        clampedIn.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
-        clampedIn.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
-        clampedIn.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
-        clampedIn.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
-        clampedIn.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ
+      clampedIn.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
+      clampedIn.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
+      clampedIn.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
+      clampedIn.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
+      clampedIn.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ
     );
 
     // Golems are 30% larger & Dragons are 40% larger
     assert.ok(UNIT_STATS.golem_clay.scale >= 2.0 && UNIT_STATS.golem_stone.scale >= 2.05 && UNIT_STATS.golem_blood.scale >= 1.9);
     assert.ok(
       UNIT_STATS.ally_dragon_fire.scale >= 3.0 &&
-        UNIT_STATS.ally_dragon_ice.scale >= 3.0 &&
-        UNIT_STATS.ally_dragon_lightning.scale >= 2.95
+      UNIT_STATS.ally_dragon_ice.scale >= 3.0 &&
+      UNIT_STATS.ally_dragon_lightning.scale >= 2.95
     );
     assert.ok(
       UNIT_STATS.dragon_fire.scale >= 3.7 &&
-        UNIT_STATS.dragon_ice.scale >= 3.75 &&
-        UNIT_STATS.dragon_lightning.scale >= 3.65
+      UNIT_STATS.dragon_ice.scale >= 3.75 &&
+      UNIT_STATS.dragon_lightning.scale >= 3.65
     );
 
     // 1-second Teleport trail (light, collinearly aligned streak + dashed motes) & bloody/bony Corpse Explosion VFX configs
@@ -1477,8 +1537,8 @@ describe('Cross-Module Seam Contracts', () => {
     }
     assert.ok(
       CORPSE_EXPLOSION_VFX_CONFIG.bloodDropletCount >= 24 &&
-        CORPSE_EXPLOSION_VFX_CONFIG.flyingBoneCount >= 12 &&
-        CORPSE_EXPLOSION_VFX_CONFIG.skullChunkCount >= 2
+      CORPSE_EXPLOSION_VFX_CONFIG.flyingBoneCount >= 12 &&
+      CORPSE_EXPLOSION_VFX_CONFIG.skullChunkCount >= 2
     );
 
     // Slower, lumbering, slightly disoriented undead gait
@@ -1509,5 +1569,735 @@ describe('Cross-Module Seam Contracts', () => {
       prevTheme = lvl.theme;
     }
     assert.ok(seenThemes.size >= 6, 'Endless Skirmish level roller must span diverse biomes');
+
+    // Seam 25: Two-Headed Cyclops Ogre (Cave Special Event + Recruitable), Hill Giant King (Mountain Special Event + Cone Club Swing + Recruitable),
+    // Flying Mountain Gryphons, Flying Town Gargoyles, and Carved Graveyard Stone Tablet Special Event Dialogues
+    assert.ok(SPECIAL_EVENT_META.two_headed_ogre.eligibleThemes.includes('cave'));
+    assert.ok(SPECIAL_EVENT_META.hill_giant_king.eligibleThemes.includes('mountain'));
+
+    let sawOgreEvent = false;
+    let sawGiantEvent = false;
+    for (let s = 0; s < 25; s++) {
+      const caveEv = pickSpecialEventForNode({
+        tier: 2,
+        lastTierIdx: 4,
+        lane: 0,
+        nodeType: 'foundry',
+        townTheme: 'cave',
+        realmLevel: 2,
+        seed: s,
+      });
+      if (caveEv.event === 'two_headed_ogre') sawOgreEvent = true;
+      const mtnEv = pickSpecialEventForNode({
+        tier: 2,
+        lastTierIdx: 4,
+        lane: 1,
+        nodeType: 'foundry',
+        townTheme: 'mountain',
+        realmLevel: 2,
+        seed: s,
+      });
+      if (mtnEv.event === 'hill_giant_king') sawGiantEvent = true;
+    }
+    assert.equal(sawOgreEvent, true, 'Goblin Camp cave nodes must roll the Two-Headed Cyclops Ogre special event');
+    assert.equal(sawGiantEvent, true, 'Mountain nodes must roll the Hill Giant King special event');
+
+    // Two-Headed Ogre & Hill Giant King join ONLY via chosen reward (never auto-zombify)
+    assert.equal(shouldAutoZombifyKingOnKill('two_headed_ogre', true), false);
+    assert.equal(shouldAutoZombifyKingOnKill('hill_giant_king', true), false);
+    assert.equal(isAllyZombieKingKind('ally_two_headed_ogre'), true);
+    assert.equal(isAllyZombieKingKind('ally_hill_giant_king'), true);
+
+    const ogreNode: CampaignNode = {
+      id: 'cave_ogre_ev',
+      tier: 2,
+      lane: 0,
+      name: 'Goblin Camp',
+      type: 'foundry',
+      townTheme: 'cave',
+      specialEvent: 'two_headed_ogre',
+      bossName: 'Grog & Magog, Twin-Eye Tyrants',
+      cleared: false,
+      nextIds: [],
+    };
+    const ogreState = createInitialCampaignState('campaign', 'standard');
+    const ogreRewards = buildNodeRewards(ogreNode, ogreState);
+    const recruitOgreOpt = ogreRewards.find((r) => r.id === 'recruit_two_headed_ogre');
+    assert.ok(recruitOgreOpt, 'Two-Headed Ogre special event must offer recruiting the boss into the horde');
+    recruitOgreOpt!.apply(ogreState);
+    assert.equal(ogreState.zombieKings?.[0].kind, 'ally_two_headed_ogre');
+    assert.equal(resolveDecisionDialogueKind(ogreNode), 'ogre_decision');
+
+    const giantNode: CampaignNode = {
+      id: 'mtn_giant_ev',
+      tier: 2,
+      lane: 1,
+      name: 'Craghold Peak',
+      type: 'foundry',
+      townTheme: 'mountain',
+      specialEvent: 'hill_giant_king',
+      bossName: 'King Kragmoor the Mountain-Breaker',
+      cleared: false,
+      nextIds: [],
+    };
+    assert.ok(UNIT_STATS.hill_giant_king.scale >= 3.0 && UNIT_STATS.ally_hill_giant_king.scale >= 2.7);
+    const giantState = createInitialCampaignState('campaign', 'standard');
+    const giantRewards = buildNodeRewards(giantNode, giantState);
+    const recruitGiantOpt = giantRewards.find((r) => r.id === 'recruit_hill_giant_king');
+    assert.ok(recruitGiantOpt, 'Hill Giant King special event must offer recruiting the boss into the horde');
+    recruitGiantOpt!.apply(giantState);
+    assert.equal(giantState.zombieKings?.[0].kind, 'ally_hill_giant_king');
+    assert.equal(resolveDecisionDialogueKind(giantNode), 'hill_giant_decision');
+
+    // Hill Giant King cone-shaped club swing hits wide frontal cone and misses foes directly behind
+    assert.ok(HILL_GIANT_CLUB_CONE.range >= 8.0 && HILL_GIANT_CLUB_CONE.halfAngleRad >= Math.PI * 0.35);
+    assert.equal(isTargetInClubCone(0, 0, 0, 0, 6.5, 0.5), true, 'Target straight ahead inside club cone must be hit');
+    assert.equal(isTargetInClubCone(0, 0, 0, 5.2, 4.5, 0.5), true, 'Wide diagonal target inside cone arc must be hit');
+    assert.equal(isTargetInClubCone(0, 0, 0, 0, -5.0, 0.5), false, 'Target behind the Hill Giant King must not be hit by frontal cone');
+    assert.equal(isTargetInClubCone(0, 0, 0, 0, 12.0, 0.5), false, 'Target well beyond club range must not be hit');
+
+    // Flying Mountain Gryphons & Flying Stone Town Gargoyles
+    assert.equal(isFlyingKind('gryphon'), true, 'Mountain Gryphons must be flying units');
+    assert.equal(isFlyingKind('gargoyle'), true, 'Town Gargoyles must be flying units');
+    const mtnExtras = computeThemedWaveExtras({ theme: 'mountain', tier: 2, waveIndex: 1, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(mtnExtras.gryphons >= 2, 'Mountain waves must spawn flying Gryphons');
+    const townExtras = computeThemedWaveExtras({ theme: 'neutral', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(townExtras.gargoyles >= 2, 'Town waves must spawn Stone Gargoyles siding with townspeople');
+    assert.equal(fWave.gargoyles, 0, 'Forest animal-only waves must not spawn town gargoyles');
+    assert.equal(caveWave.gargoyles, 0, 'Cave goblin waves must not spawn town gargoyles');
+
+    // Special Event Graveyard Stone Tablet Dialogue UI & Etched-in-Stone typography
+    assert.equal(SPECIAL_EVENT_TABLET_STYLE.isStoneTablet, true);
+    assert.ok(SPECIAL_EVENT_TABLET_STYLE.minQuoteFontPx >= 19 && SPECIAL_EVENT_TABLET_STYLE.minSpeakerFontPx >= 24);
+    const ogreCut = getSpecialEventCutscene('two_headed_ogre');
+    const giantCut = getSpecialEventCutscene('hill_giant_king');
+    assert.ok(ogreCut.quote.length > 20 && giantCut.quote.length > 20);
+    const cssText = fs.readFileSync('src/style.css', 'utf8');
+    assert.ok(cssText.includes('.cutscene-bar.stone-tablet'), 'style.css must define the carved graveyard stone tablet dialogue box');
+
+    // Seam 26: Player Character Naming, Desktop-Only Compass Minimap & Full-Background Pause King+Horde Diorama
+    const charStore = createDefaultSaveStore();
+    assert.equal(charStore.slots[0].characterName, DEFAULT_CHARACTER_NAME);
+    assert.equal(sanitizeCharacterName('  <>  '), '');
+    assert.equal(resolvePlayerCharacterName(''), DEFAULT_CHARACTER_NAME);
+    assert.equal(setCharacterName(charStore, 0, '  Vaelor  the   Pale  '), true);
+    assert.equal(charStore.slots[0].characterName, 'Vaelor the Pale');
+    assert.equal(renameSaveSlot(charStore, 1, 'Crypt Two', 'Lord Ashborn'), true);
+    assert.equal(charStore.slots[1].label, 'Crypt Two');
+    assert.equal(charStore.slots[1].characterName, 'Lord Ashborn');
+
+    const namedCampaign = createInitialCampaignState(
+      'campaign',
+      'standard',
+      charStore.slots[0].talents,
+      0,
+      charStore.slots[0].characterName
+    );
+    assert.equal(namedCampaign.playerName, 'Vaelor the Pale');
+
+    // All dialogues & chronicles use the custom player character name
+    for (const kind of ['dragon_fire', 'king_ice', 'omniking', 'champion', 'hill_giant_king'] as const) {
+      const bd = getBossDialogue(kind, 'Test Boss', 'Vaelor the Pale');
+      assert.ok(bd.quote.includes('Vaelor the Pale'), `Boss intro for ${kind} must address custom player name`);
+    }
+    for (const ev of ['royal_retinue', 'dragon_intrusion', 'arcane_uprising', 'rival_necromancer', 'two_headed_ogre', 'hill_giant_king', 'forest_squirrels'] as const) {
+      const sc = getSpecialEventCutscene(ev, { playerName: 'Vaelor the Pale' });
+      assert.ok(sc.quote.includes('Vaelor the Pale'), `Special event ${ev} must address custom player name`);
+    }
+    for (const dk of ['dragon_decision', 'king_decision', 'omniking_decision', 'rival_decision', 'ogre_decision', 'hill_giant_decision'] as const) {
+      const dScript = buildDecisionDialogueScript({
+        kind: dk,
+        bossName: 'Test Sovereign',
+        bossKind: 'king_fire',
+        townTheme: 'fire',
+        playerName: 'Vaelor the Pale',
+      });
+      assert.ok(dScript.beats[0].quote.includes('Vaelor the Pale'), `Decision Beat 1 (${dk}) must address player name`);
+      assert.equal(dScript.beats[1].speaker, 'Vaelor the Pale', `Decision Beat 2 (${dk}) speaker must be player name`);
+    }
+    const namedDeath = buildDeathNarrative({
+      playerName: 'Vaelor the Pale',
+      townName: 'Ashenforge',
+      townTheme: 'fire',
+      waveLabel: 'Wave 2 / 3',
+      realmLevel: 2,
+      durationSec: 3.5,
+      skeletonsRemaining: 2,
+      killerLabel: 'Fire Dragon',
+      causeReason: 'Vaelor the Pale was slain by Fire Dragon.',
+      frames: [],
+      hits: [],
+    });
+    assert.ok(namedDeath.headline.includes('Vaelor the Pale'));
+    assert.ok(namedDeath.summary.includes('Vaelor the Pale'));
+
+    // Desktop-only Compass Minimap (hidden on mobile, exact dot color semantics & player-centered projection)
+    assert.equal(shouldShowMinimap(false), true, 'Compass minimap must be enabled on desktop');
+    assert.equal(shouldShowMinimap(true), false, 'Compass minimap must NOT appear on mobile');
+    assert.equal(classifyMinimapUnitDot({ faction: 'player', kind: 'necromancer', dead: false }), null);
+    assert.equal(classifyMinimapUnitDot({ faction: 'player', kind: 'skeleton', dead: false }), 'friendly');
+    assert.equal(classifyMinimapUnitDot({ faction: 'player', kind: 'ally_dragon_fire', dead: false }), 'friendly');
+    assert.equal(classifyMinimapUnitDot({ faction: 'enemy', kind: 'militia', dead: false }), 'enemy');
+    assert.equal(classifyMinimapUnitDot({ faction: 'enemy', kind: 'king_fire', dead: false, isBoss: true }), 'boss');
+    assert.equal(classifyMinimapUnitDot({ faction: 'wild', kind: 'dragon_fire', dead: false, isRogueDragon: true }), 'boss');
+    assert.equal(classifyMinimapUnitDot({ faction: 'enemy', kind: 'skeleton', dead: false, isRivalMinion: true }), 'enemy_necro');
+    assert.equal(classifyMinimapUnitDot({ faction: 'enemy', kind: 'rival_necromancer', dead: false, isBoss: false }), 'enemy_necro');
+    assert.ok(MINIMAP_DOT_STYLES.boss.radius > MINIMAP_DOT_STYLES.enemy.radius, 'Boss dots must be strictly bigger than regular enemy dots');
+    assert.equal(MINIMAP_DOT_STYLES.friendly.color, '#9ca3af');
+    assert.equal(MINIMAP_DOT_STYLES.enemy.color, '#e03131');
+    assert.equal(MINIMAP_DOT_STYLES.boss.color, '#ff2424');
+    assert.equal(MINIMAP_DOT_STYLES.corpse.color, '#07080a');
+    assert.equal(MINIMAP_DOT_STYLES.enemy_necro.color, '#a855f7');
+
+    const centerPx = MINIMAP_CONFIG.sizePx * 0.5;
+    const dialR = MINIMAP_CONFIG.sizePx * MINIMAP_CONFIG.dialRadiusRatio;
+    const selfProj = projectWorldToMinimap(5, -3, 5, -3, centerPx, dialR);
+    assert.equal(selfProj.px, centerPx);
+    assert.equal(selfProj.py, centerPx);
+    const northProj = projectWorldToMinimap(-10, -10, 0, 0, centerPx, dialR);
+    assert.ok(Math.abs(northProj.px - centerPx) < 0.01 && northProj.py < centerPx, 'Isometric North (-x, -z) must map straight up on compass');
+    const farProj = projectWorldToMinimap(90, -90, 0, 0, centerPx, dialR);
+    assert.equal(farProj.clamped, true, 'Distant targets must clamp neatly to compass rim');
+
+    // Full-Background Pause Menu King + Level Horde Landscape (off the runestone, into the background!)
+    const cavePauseSpec = buildPauseDioramaSpec({
+      kingElement: 'fire',
+      townTheme: 'cave',
+      specialEvent: 'two_headed_ogre',
+      liveEnemyKinds: ['goblin', 'ogre'],
+    });
+    assert.equal(cavePauseSpec.kingKind, 'king_fire');
+    assert.equal(cavePauseSpec.displayMode, 'background-landscape');
+    assert.equal(cavePauseSpec.onRunestone, false);
+    assert.equal(cavePauseSpec.hordeKinds.length, 9);
+    assert.ok(cavePauseSpec.hordeKinds.includes('two_headed_ogre') && cavePauseSpec.hordeKinds.includes('goblin'));
+    const iceHorde = buildPauseLevelHordeKinds({ kingElement: 'ice', townTheme: 'ice' });
+    assert.ok(iceHorde.includes('yeti') && iceHorde.includes('knight'));
+    assert.notEqual(
+      getPauseLandscapePalette('fire', 'fire').bg,
+      getPauseLandscapePalette('ice', 'ice').bg
+    );
+
+    const overlaysText = fs.readFileSync('src/ui/overlays.ts', 'utf8');
+    assert.ok(overlaysText.includes('class="pause-bg-canvas" id="pause-king-canvas"'), 'Pause King+Horde diorama must render as full-background canvas off the runestone');
+    assert.ok(overlaysText.includes('id="btn-char-rename"'), 'Character screen must allow renaming the player character');
+    assert.ok(cssText.includes('.hud-minimap') && cssText.includes('body.touch-ui-active .hud-minimap'), 'style.css must style desktop minimap and hide it on mobile');
+
+    // Seam 27: Pause-Menu-Style Character Screen (Full-Background Graveyard + Central Necromancer + Stats Gravestone + Individual Spell Gravestones)
+    assert.equal(CHARACTER_SCREEN_LAYOUT_SPEC.displayMode, 'background-graveyard');
+    assert.equal(CHARACTER_SCREEN_LAYOUT_SPEC.necromancerCentered, true);
+    assert.equal(CHARACTER_SCREEN_LAYOUT_SPEC.hordeInBackground, true);
+    assert.equal(CHARACTER_SCREEN_LAYOUT_SPEC.statsOnGravestone, true);
+    assert.equal(CHARACTER_SCREEN_LAYOUT_SPEC.spellsAsIndividualGravestones, true);
+    assert.ok(overlaysText.includes('class="character-bg-canvas" id="character-showcase-canvas"'), 'Character screen diorama must render as full-background canvas');
+    assert.ok(overlaysText.includes('char-stats-gravestone'), 'Character screen stats must sit on a carved player gravestone');
+    assert.ok(overlaysText.includes('char-spell-gravestone'), 'Each spell must render on its own smaller gravestone beside the player gravestone');
+    assert.ok(
+      cssText.includes('.character-bg-canvas') &&
+      cssText.includes('.char-stats-gravestone') &&
+      cssText.includes('.char-spell-gravestone'),
+      'style.css must style the full-background character graveyard, player stats gravestone, and individual spell gravestones'
+    );
+
+    // Seam 28: Enemy Hover Preview Inspector (name, SVG portrait, HP, Mana, Armor, Resistances & Special Traits)
+    const hoverSampleUnits = [
+      {
+        id: 1,
+        kind: 'necromancer' as const,
+        faction: 'player' as const,
+        x: 0,
+        z: 0,
+        radius: 0.7,
+        hp: 160,
+        maxHp: 160,
+        armor: 2,
+        dead: false,
+      },
+      {
+        id: 2,
+        kind: 'king_fire' as const,
+        faction: 'enemy' as const,
+        x: 6,
+        z: -4,
+        radius: 1.4,
+        hp: 1950,
+        maxHp: 2900,
+        armor: 12,
+        dead: false,
+        isBoss: true,
+        bossName: 'King Ignar the Scorched',
+        specialCooldown: 2.0,
+        burnTimer: 3.5,
+      },
+      {
+        id: 3,
+        kind: 'gryphon' as const,
+        faction: 'enemy' as const,
+        x: -8,
+        z: 6,
+        radius: 0.85,
+        hp: 180,
+        maxHp: 240,
+        armor: 4,
+        dead: false,
+        isFlying: true,
+        flyHeight: 2.0,
+      },
+      {
+        id: 4,
+        kind: 'skeleton' as const,
+        faction: 'enemy' as const,
+        x: 12,
+        z: 10,
+        radius: 0.55,
+        hp: 65,
+        maxHp: 76,
+        armor: 2,
+        dead: false,
+        isRivalMinion: true,
+      },
+    ];
+    assert.equal(pickHoveredEnemyUnit(hoverSampleUnits, 0, 0), null, 'Hovering over the player must not trigger enemy preview');
+    const hoveredKing = pickHoveredEnemyUnit(hoverSampleUnits, 6.2, -3.8);
+    assert.equal(hoveredKing?.id, 2);
+    const kingPreview = buildEnemyHoverPreview(hoveredKing!);
+    assert.equal(kingPreview.name, 'King Ignar the Scorched');
+    assert.equal(kingPreview.hp, 1950);
+    assert.equal(kingPreview.maxHp, 2900);
+    assert.ok(kingPreview.maxMana > 0 && kingPreview.mana > 0, 'Spellcasting boss must expose live Mana pool');
+    assert.equal(kingPreview.armor, 12);
+    assert.ok(kingPreview.resistances.some((r) => r.includes('Fire')));
+    assert.ok(kingPreview.traits.some((t) => t.includes('Royal Knights')));
+    assert.ok(kingPreview.traits.some((t) => t.includes('Burned')));
+
+    // Flying enemy isometric elevation hover compensation
+    const hoveredGryphon = pickHoveredEnemyUnit(hoverSampleUnits, -8 - 2.0 * 0.84, 6 - 2.0 * 0.84);
+    assert.equal(hoveredGryphon?.id, 3, 'Hover picker must accurately hit flying enemies using isometric elevation projection');
+
+    const rivalSkelPreview = buildEnemyHoverPreview(hoverSampleUnits[3]);
+    assert.ok(rivalSkelPreview.traits.includes('Enemy Necromancy Horde'));
+    assert.equal(resolveEnemyCombatProfile('knight').maxMana, 0);
+
+    for (const k of ['king_fire', 'dragon_ice', 'two_headed_ogre', 'hill_giant_king', 'rival_necromancer', 'fire_elemental', 'gryphon', 'squirrel_king', 'knight'] as const) {
+      const svg = buildEnemyPortraitSvg(k, '#ffd166');
+      assert.ok(svg.startsWith('<svg') && svg.includes('</svg>'), `Portrait SVG must render cleanly for ${k}`);
+    }
+    const hudText = fs.readFileSync('src/ui/hud.ts', 'utf8');
+    assert.ok(hudText.includes('id="hud-enemy-preview"') && cssText.includes('.hud-enemy-preview'));
+
+    // Seam 29: Unified Gravestone Menus, Pulsing Runestone Title, Gravestone Fence Skill Tree & Outdoor Campfire Map
+    const outdoorCampSvg = buildWarRoomBackgroundSvg({ skeletons: 14, golems: 2, dragons: 2, zombieKings: 1 });
+    assert.ok(outdoorCampSvg.includes('id="outdoor-camp-scene"'), 'Map background must render outdoor night camp scene');
+    assert.ok(outdoorCampSvg.includes('id="outdoor-campfire"'), 'Map background must feature a stone-ringed outdoor campfire');
+    assert.ok(outdoorCampSvg.includes('id="outdoor-horde"') && outdoorCampSvg.includes('camp-horde-dragon'), 'Map background must display player undead horde & dragons');
+    assert.equal(outdoorCampSvg.toLowerCase().includes('chair'), false, 'Outdoor map screen must have zero chairs');
+    assert.equal(outdoorCampSvg.toLowerCase().includes('hearth'), false, 'Outdoor map screen must have zero fireplace hearths');
+
+    assert.equal(getElementalMapGlowColor('fire'), '#ff8c38', 'Fire town font must glow orange');
+    assert.equal(getElementalMapGlowColor('ice'), '#6ec9f0', 'Ice town font must glow blue');
+    assert.notEqual(getElementalMapGlowColor('fire'), getElementalMapGlowColor('ice'));
+    assert.notEqual(getElementalMapGlowColor('lightning'), getElementalMapGlowColor('forest'));
+
+    assert.ok(overlaysText.includes('gravestone-title runestone-title'), 'Game title must use glowing pulsing runestone class');
+    assert.ok(cssText.includes('@keyframes runestonePulse'), 'style.css must animate pulsing runestone title glow');
+    assert.ok(overlaysText.includes('graveyard-fence-frame') && overlaysText.includes('talent-fence-rail'), 'Skill tree box outline must render a wrought-iron gravestone fence');
+    assert.ok(overlaysText.includes('music-modal gravestone-panel') && overlaysText.includes('reward-modal gravestone-panel'), 'All menu boxes must use carved gravestone panels');
+    assert.ok(overlaysText.includes('map-gravestone-node') && overlaysText.includes('node-elem-glow'), 'Map town icons must look like gravestones with glowing elemental fonts');
+    assert.ok(cssText.includes('.map-gravestone-node') && cssText.includes('.talent-modal.graveyard-fence-frame'));
+
+    // Seam 30: Forest Orcs + Axe-Throwing Trolls, Hollowed Ancient Forest Tree + Living Wilds Difficulty, Fire Hydras & Static Title Outline
+    assert.ok(UNIT_STATS.orc.scale >= 2.0 && UNIT_STATS.orc.maxHp >= 1000, 'Forest Orc must be a large mini-boss unit');
+    assert.ok(UNIT_STATS.troll.attackRange >= 9.5, 'Forest Troll must be a ranged axe-thrower');
+    assert.ok(UNIT_STATS.hydra.scale >= 1.8 && UNIT_STATS.hydra.attackRange >= 10, 'Fire Hydra must be a large ranged fire-spitter');
+    assert.ok(fWave.orcs >= 1 && fWave.trolls >= 2, 'Forest waves must spawn large Orcs accompanied by Axe-Throwing Trolls');
+    const fireWave = computeThemedWaveExtras({ theme: 'fire', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(fireWave.hydras >= 1, 'Fire levels must spawn fire-spitting Hydras');
+    assert.equal(getEnemySoulTier('orc', false), 'miniboss');
+    assert.equal(getEnemySoulTier('troll', false), 'elite');
+    assert.equal(getEnemySoulTier('hydra', false), 'miniboss');
+    assert.ok(buildEnemyPortraitSvg('orc', '#69c452').includes('<svg'));
+    assert.ok(buildEnemyPortraitSvg('troll', '#4bc4a4').includes('<svg'));
+    assert.ok(buildEnemyPortraitSvg('hydra', '#ff6424').includes('<svg'));
+
+    // Hollowed Ancient Forest Tree barriers, choke-point doorways & inside transparency
+    const tree = FOREST_ANCIENT_TREE_SPEC;
+    assert.ok(Math.hypot(tree.centerX, tree.centerZ) - tree.outerRadius >= 3.0, 'Ancient Tree must stay clear of (0,0) spawn');
+    assert.ok(tree.insideOpacity > 0 && tree.insideOpacity <= 0.25, 'Ancient Tree must become mostly transparent when inside');
+    assert.equal(isPointInsideAncientTree('forest', tree.centerX, tree.centerZ), true);
+    assert.equal(isPointInsideAncientTree('forest', 0, 0), false);
+    assert.equal(isPointInsideAncientTree('neutral', tree.centerX, tree.centerZ), false);
+    const midR = (tree.innerRadius + tree.outerRadius) * 0.5;
+    const solidWallAngle = tree.doorwayAngles[0] + Math.PI * 0.5;
+    const wallHit = resolveAncientTreeCollision(
+      'forest',
+      tree.centerX + Math.cos(solidWallAngle) * midR,
+      tree.centerZ + Math.sin(solidWallAngle) * midR,
+      0.65,
+      false
+    );
+    assert.equal(wallHit.collided, true, 'Solid Ancient Tree trunk wall must block ground units to form choke points');
+    const doorPass = resolveAncientTreeCollision(
+      'forest',
+      tree.centerX + Math.cos(tree.doorwayAngles[0]) * midR,
+      tree.centerZ + Math.sin(tree.doorwayAngles[0]) * midR,
+      0.65,
+      false
+    );
+    assert.equal(doorPass.collided, false, 'Hollowed Ancient Tree arched doorways must allow passage into the hollow interior');
+    const flyingOver = resolveAncientTreeCollision(
+      'forest',
+      tree.centerX + Math.cos(solidWallAngle) * midR,
+      tree.centerZ + Math.sin(solidWallAngle) * midR,
+      0.65,
+      true
+    );
+    assert.equal(flyingOver.collided, false, 'Flying units must soar cleanly over the Ancient Tree trunk');
+
+    // Forest Living Wilds difficulty boost
+    const forestScale = getBiomeEnemyScaling('forest');
+    const neutralScale = getBiomeEnemyScaling('neutral');
+    assert.equal(forestScale.hpMult, FOREST_VITALITY_SCALING.hpMult);
+    assert.ok(forestScale.hpMult > neutralScale.hpMult && forestScale.dmgMult > neutralScale.dmgMult);
+
+    // Main menu pulsing runestone title must keep a static non-moving black outline (zero transform: scale inside @keyframes runestonePulse!)
+    const pulseStart = cssText.indexOf('@keyframes runestonePulse');
+    const pulseEnd = cssText.indexOf('.map-etched-title', pulseStart);
+    const pulseBlock = cssText.slice(pulseStart, pulseEnd);
+    assert.ok(pulseBlock.includes('-1.5px -1.5px 0 #050809'), 'Runestone title must maintain a crisp static black outline');
+    assert.equal(pulseBlock.includes('transform:'), false, 'Runestone title glow animation must not move or resize the black outline');
+
+    // Seam 31: Full Lieutenant Menu Horde + Progressive Camera Zoom-Out as Character Types Accumulate
+    const starterState = createInitialCampaignState('campaign', 'standard');
+    const midState = createInitialCampaignState('campaign', 'standard');
+    midState.golems.push(
+      { id: 'g1', variant: 'clay', name: 'Clay Colossus', hp: 385, maxHp: 385 },
+      { id: 'g2', variant: 'blood', name: 'Blood Reaver', hp: 460, maxHp: 460 }
+    );
+    midState.apprentices.push(
+      { id: 'a1', element: 'fire', name: 'Pyre Cultist', hp: 280, maxHp: 280 },
+      { id: 'a2', element: 'ice', name: 'Frost Cultist', hp: 280, maxHp: 280 }
+    );
+    const empireState = createInitialCampaignState('campaign', 'standard');
+    empireState.dragons.push(
+      { id: 'd1', element: 'fire', name: 'Ignis', hp: 900, maxHp: 900, damageBonus: 12 },
+      { id: 'd2', element: 'ice', name: 'Glacius', hp: 940, maxHp: 940, damageBonus: 12 }
+    );
+    empireState.squirrelKings = [{ id: 'sq1', name: 'Acorn-Lord', hp: 1400, maxHp: 1400, damageBonus: 10, swarmSize: 8 }];
+    empireState.zombieKings = [
+      { id: 'zk1', kind: 'ally_king_fire', name: 'Zombified Ignar', hp: 1500, maxHp: 1500, damageBonus: 15 },
+      { id: 'zk2', kind: 'ally_king_ice', name: 'Zombified Boreas', hp: 1500, maxHp: 1500, damageBonus: 15 },
+      { id: 'zk3', kind: 'ally_hill_giant_king', name: 'Zombified Kragmoor', hp: 1650, maxHp: 1650, damageBonus: 18 },
+      { id: 'zk4', kind: 'ally_two_headed_ogre', name: 'Zombified Grog & Magog', hp: 1550, maxHp: 1550, damageBonus: 16 },
+    ];
+    empireState.golems.push(
+      { id: 'g1', variant: 'clay', name: 'Clay', hp: 385, maxHp: 385 },
+      { id: 'g2', variant: 'stone', name: 'Stone', hp: 440, maxHp: 440 },
+      { id: 'g3', variant: 'blood', name: 'Blood', hp: 460, maxHp: 460 }
+    );
+    empireState.apprentices.push(
+      { id: 'a1', element: 'fire', name: 'Pyre', hp: 280, maxHp: 280 },
+      { id: 'a2', element: 'ice', name: 'Frost', hp: 280, maxHp: 280 },
+      { id: 'a3', element: 'lightning', name: 'Storm', hp: 280, maxHp: 280 }
+    );
+
+    const starterKinds = buildFullHordeShowcaseKinds(starterState);
+    const midKinds = buildFullHordeShowcaseKinds(midState);
+    const empireKinds = buildFullHordeShowcaseKinds(empireState);
+    const countOf = (arr: UnitKind[], k: UnitKind): number => arr.filter((x) => x === k).length;
+    const skelTotal = (arr: UnitKind[]): number =>
+      countOf(arr, 'skeleton') +
+      countOf(arr, 'skeleton_archer') +
+      countOf(arr, 'skeleton_healer') +
+      countOf(arr, 'skeleton_brute');
+    assert.equal(
+      skelTotal(starterKinds),
+      starterState.skeletonCap,
+      'Character showcase must fill the potential skeleton cap with basic skeletons + specialist skeleton types'
+    );
+    assert.equal(
+      skelTotal(empireKinds),
+      empireState.skeletonCap,
+      'Empire showcase must fill the potential skeleton cap with basic skeletons + specialist skeleton types'
+    );
+    assert.equal(countOf(empireKinds, 'skeleton_archer'), 1, 'Must include 1 Skeleton Archer');
+    assert.equal(countOf(empireKinds, 'skeleton_healer'), 1, 'Must include 1 Skeleton Healer');
+    assert.equal(countOf(empireKinds, 'skeleton_brute'), 1, 'Must include 1 Skeleton Brute');
+    assert.equal(countOf(empireKinds, 'ally_bat'), 1, 'Must include 1 Horde Bat');
+    assert.equal(countOf(empireKinds, 'ally_spider'), 1, 'Must include 1 Zombified Spider');
+    assert.equal(countOf(empireKinds, 'skeleton_ghost'), 2, 'Must include a couple (2) Graveyard Ghosts');
+    assert.equal(
+      empireKinds.length,
+      empireState.skeletonCap + 4 + 13,
+      'Empire horde must include full skeletonCap + bat + spider + 2 ghosts + ALL 13 raised bosses/dragons/golems/apprentices'
+    );
+    assert.ok(empireKinds.includes('ally_dragon_fire') && empireKinds.includes('ally_dragon_ice'));
+    assert.ok(empireKinds.includes('ally_squirrel_king') && empireKinds.includes('ally_hill_giant_king') && empireKinds.includes('ally_two_headed_ogre'));
+
+    // Map menu backdrop must share the Character Screen 3D Moonlit Graveyard + Undead Horde canvas
+    const overlaysSrc = fs.readFileSync('src/ui/overlays.ts', 'utf8');
+    assert.ok(
+      overlaysSrc.includes('map-graveyard-canvas') && overlaysSrc.includes('map-graveyard-backdrop'),
+      'Region Map and Atlas of Realms must mount the 3D Moonlit Graveyard showcase background matching Character Screen'
+    );
+
+    const empireFormation = computeShowcaseHordeFormation(empireKinds);
+    assert.equal(empireFormation.length, empireKinds.length, 'Formation must place every single horde unit and Lieutenant');
+
+    const camStart = computeShowcaseCameraFraming(starterKinds);
+    const camMid = computeShowcaseCameraFraming(midKinds);
+    const camEmpire = computeShowcaseCameraFraming(empireKinds);
+    assert.ok(
+      camStart.defaultCam.distance < camMid.defaultCam.distance &&
+        camMid.defaultCam.distance < camEmpire.defaultCam.distance,
+      'Character screen camera must progressively zoom out as more character types & Lieutenants join the horde'
+    );
+    assert.ok(camEmpire.defaultCam.distance <= CHARACTER_SHOWCASE_CAMERA_BOX.maxDistance);
+
+    const titleStart = computeTitleMenuHordePlan(starterState);
+    const titleMid = computeTitleMenuHordePlan(midState);
+    const titleEmpire = computeTitleMenuHordePlan(empireState);
+    assert.ok(
+      titleEmpire.placements.some((p) => p.kind === 'ally_dragon_fire') &&
+        titleEmpire.placements.some((p) => p.kind === 'ally_hill_giant_king') &&
+        titleEmpire.placements.some((p) => p.kind === 'golem_blood') &&
+        titleEmpire.placements.some((p) => p.kind === 'apprentice_lightning'),
+      'Main Menu 3D diorama must showcase all recruited Lieutenants'
+    );
+    assert.ok(
+      titleStart.titleFrustum < titleMid.titleFrustum &&
+        titleMid.titleFrustum < titleEmpire.titleFrustum,
+      'Main Menu camera must progressively zoom out as more character types accumulate'
+    );
+
+    // Seam 32: WebGL Context Pool Release (forceContextLoss), Shared Resource Protection & Context-Loss Recovery
+    const sharedGeo = markSharedThreeResource(new THREE.BoxGeometry(1, 1, 1));
+    const ownedGeo = new THREE.BoxGeometry(2, 2, 2);
+    const sharedMat = markSharedThreeResource(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const ownedMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+    let sharedGeoDisposed = 0;
+    let ownedGeoDisposed = 0;
+    let sharedMatDisposed = 0;
+    let ownedMatDisposed = 0;
+    const origSharedGeoDispose = sharedGeo.dispose.bind(sharedGeo);
+    const origOwnedGeoDispose = ownedGeo.dispose.bind(ownedGeo);
+    const origSharedMatDispose = sharedMat.dispose.bind(sharedMat);
+    const origOwnedMatDispose = ownedMat.dispose.bind(ownedMat);
+    sharedGeo.dispose = () => {
+      sharedGeoDisposed++;
+      origSharedGeoDispose();
+    };
+    ownedGeo.dispose = () => {
+      ownedGeoDisposed++;
+      origOwnedGeoDispose();
+    };
+    sharedMat.dispose = () => {
+      sharedMatDisposed++;
+      origSharedMatDispose();
+    };
+    ownedMat.dispose = () => {
+      ownedMatDisposed++;
+      origOwnedMatDispose();
+    };
+
+    const auxScene = new THREE.Scene();
+    auxScene.add(new THREE.Mesh(sharedGeo, sharedMat));
+    auxScene.add(new THREE.Mesh(ownedGeo, ownedMat));
+
+    let renderListDisposed = 0;
+    let rendererDisposed = 0;
+    let contextLostForced = 0;
+    disposeAuxiliaryRenderer(
+      {
+        renderLists: { dispose: () => { renderListDisposed++; } },
+        dispose: () => { rendererDisposed++; },
+        forceContextLoss: () => { contextLostForced++; },
+      },
+      auxScene
+    );
+    assert.equal(sharedGeoDisposed, 0, 'Shared geometries must never be disposed during cleanup');
+    assert.equal(sharedMatDisposed, 0, 'Shared materials must never be disposed during cleanup');
+    assert.equal(ownedGeoDisposed, 1, 'Owned per-scene geometries must be disposed');
+    assert.equal(ownedMatDisposed, 1, 'Owned per-scene materials must be disposed');
+    assert.equal(auxScene.children.length, 0, 'Auxiliary scene must be cleared on dispose');
+    assert.equal(renderListDisposed, 1, 'Auxiliary renderer renderLists must be disposed');
+    assert.equal(rendererDisposed, 1, 'Auxiliary renderer must be disposed');
+    assert.equal(
+      contextLostForced,
+      1,
+      'Auxiliary overlay renderers MUST call forceContextLoss() so Chromium never evicts the main ArenaScene WebGL context'
+    );
+
+    // Context-loss event must preventDefault() so the browser can restore the context, then trigger restore hooks
+    const listeners = new Map<string, Array<(ev: Event) => void>>();
+    const mockCanvas = {
+      addEventListener: (type: string, fn: (ev: Event) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      removeEventListener: (type: string, fn: (ev: Event) => void) => {
+        const list = listeners.get(type) ?? [];
+        listeners.set(type, list.filter((f) => f !== fn));
+      },
+    };
+    let lostCount = 0;
+    let restoredCount = 0;
+    const detachRecovery = attachWebGLContextRecovery(mockCanvas, {
+      onLost: () => { lostCount++; },
+      onRestored: () => { restoredCount++; },
+    });
+    let prevented = false;
+    const lostEv = { preventDefault: () => { prevented = true; } } as unknown as Event;
+    for (const fn of listeners.get('webglcontextlost') ?? []) fn(lostEv);
+    for (const fn of listeners.get('webglcontextrestored') ?? []) fn({} as Event);
+    assert.equal(prevented, true, 'webglcontextlost handler must call preventDefault() to allow automatic restore');
+    assert.equal(lostCount, 1);
+    assert.equal(restoredCount, 1);
+
+    // Scene material/texture restore pass must bump version counters (needsUpdate setter) cleanly
+    const restoreScene = new THREE.Scene();
+    const restoreMat = new THREE.MeshBasicMaterial({ color: 0x123456 });
+    const restoreTex = new THREE.Texture();
+    restoreMat.map = restoreTex;
+    const matVerBefore = restoreMat.version;
+    const texVerBefore = restoreTex.version;
+    restoreScene.add(new THREE.Mesh(sharedGeo, restoreMat));
+    markSceneResourcesForContextRestore(restoreScene, [restoreTex]);
+    assert.ok(restoreMat.version > matVerBefore, 'Materials must increment version (needsUpdate) after WebGL context restore');
+    assert.ok(restoreTex.version > texVerBefore, 'Textures must increment version (needsUpdate) after WebGL context restore');
+    disposeObject3DResources(restoreScene);
+    detachRecovery();
+    assert.equal((listeners.get('webglcontextlost') ?? []).length, 0, 'Detaching context recovery must remove listeners');
+
+    // Seam 33: Character Menu Horde Hover Tooltip (Stats, Spells, Resistances, Traits & Boss/Aura Backstories)
+    const roster = buildCharacterShowcaseRoster(empireState, { hp: 185, maxHp: 210, mana: 112, maxMana: 150 }, 'Malakor');
+    assert.equal(roster.hero.kind, 'necromancer');
+    assert.equal(roster.hero.tooltip.name, 'Malakor');
+    assert.equal(roster.hero.tooltip.hp, 185);
+    assert.equal(roster.hero.tooltip.mana, 112);
+    assert.ok(roster.hero.tooltip.spells.length >= 6, 'Necromancer hover tooltip must list active Grimoire spells + utility spells');
+    assert.ok(
+      roster.hero.tooltip.backstory &&
+        roster.hero.tooltip.backstory.includes('Malakor') &&
+        roster.hero.tooltip.backstory.includes(roster.hero.tooltip.environmentLabel),
+      'Necromancer aura backstory must weave in both custom character name and environment'
+    );
+
+    assert.equal(
+      roster.horde.length,
+      empireKinds.length,
+      'Character showcase named roster must stay in strict 1-to-1 sync with buildFullHordeShowcaseKinds'
+    );
+    for (const p of empireFormation) {
+      const entry = roster.horde[p.sourceIndex];
+      assert.ok(entry && entry.kind === p.kind, `Formation sourceIndex ${p.sourceIndex} must map to exact kind ${p.kind}`);
+      const svg = buildHordePortraitSvg(entry.kind, entry.tooltip.accentColor);
+      assert.ok(svg.startsWith('<svg') && svg.includes('</svg>'), `Horde portrait SVG must be valid for ${entry.kind}`);
+      assert.ok(entry.tooltip.spells.length >= 1, `Every horde character tooltip must list spells/abilities (${entry.kind})`);
+      assert.ok(entry.tooltip.traits.length >= 1, `Every horde character tooltip must list special traits (${entry.kind})`);
+      assert.ok(entry.tooltip.resistances.length >= 1, `Every horde character tooltip must list resistances (${entry.kind})`);
+      if (entry.tooltip.isUndeadBoss || entry.tooltip.hasAura) {
+        assert.ok(
+          entry.tooltip.backstory &&
+            entry.tooltip.backstory.includes(entry.tooltip.name) &&
+            entry.tooltip.backstory.includes(entry.tooltip.environmentLabel),
+          `Undead boss / aura bearer ${entry.tooltip.name} (${entry.kind}) must have a backstory referencing both name and environment`
+        );
+      } else {
+        assert.equal(entry.tooltip.backstory, null, `Basic non-aura unit ${entry.kind} should omit boss/aura lore block`);
+      }
+    }
+
+    const dragonEntry = roster.horde.find((e) => e.tooltip.name === 'Ignis');
+    assert.ok(dragonEntry, 'Named Undead Dragon Ignis must retain custom name in showcase roster');
+    const ogreEntry = roster.horde.find((e) => e.kind === 'ally_two_headed_ogre');
+    assert.ok(ogreEntry && ogreEntry.tooltip.isUndeadBoss && ogreEntry.tooltip.backstory?.includes('Grog & Magog'));
+    const htmlSample = renderHordeTooltipHtml(ogreEntry!.tooltip);
+    assert.ok(
+      htmlSample.includes('Grog &amp; Magog') &&
+        htmlSample.includes('Spells &amp; Abilities') &&
+        htmlSample.includes('Special Traits') &&
+        htmlSample.includes('Undead Boss Chronicle'),
+      'Rendered tooltip HTML must display name, spells, traits, and undead boss chronicle'
+    );
+    const basicProfile = resolveHordeUnitProfile('skeleton');
+    assert.equal(
+      buildHordeCharacterBackstory({
+        kind: 'skeleton',
+        name: basicProfile.defaultName,
+        environmentLabel: basicProfile.environmentLabel,
+        isUndeadBoss: basicProfile.isUndeadBoss,
+        hasAura: basicProfile.hasAura,
+      }),
+      null
+    );
+
+    // Seam 34: Menu Keyboard Shortcuts — P = Skill Tree, M = Map, C = Character Screen, Escape = Pause
+    assert.equal(MENU_SHORTCUT_KEYS.skillTree, 'KeyP');
+    assert.equal(MENU_SHORTCUT_KEYS.map, 'KeyM');
+    assert.equal(MENU_SHORTCUT_KEYS.character, 'KeyC');
+    assert.equal(MENU_SHORTCUT_KEYS.pause, 'Escape');
+    assert.equal(resolveMenuShortcutAction('KeyP'), 'skill_tree');
+    assert.equal(resolveMenuShortcutAction('KeyM'), 'map');
+    assert.equal(resolveMenuShortcutAction('KeyC'), 'character');
+    assert.equal(resolveMenuShortcutAction('Escape'), 'pause');
+    assert.equal(resolveMenuShortcutAction('KeyP', { ctrlKey: true }), null, 'Modifier combos must not hijack browser shortcuts');
+    assert.equal(resolveMenuShortcutAction('KeyC', { ctrlKey: true }), null);
+    assert.equal(resolveMenuShortcutAction('KeyM', { altKey: true }), null);
+    assert.equal(resolveMenuShortcutAction('Escape', { ctrlKey: true }), 'pause');
+    assert.equal(resolveMenuShortcutAction('KeyW'), null);
+
+    // Seam 35: Character Screen Graveyard Composition — Specials in Front, Scattered Skeletons in Back,
+    // Foreground Tree, Dug-Up Grave, Background Trees Outside Fence & Circumference Graveyard Ruins
+    const backSkeletons = empireFormation.filter((p) => p.kind === 'skeleton');
+    const specialUnits = empireFormation.filter((p) => p.kind !== 'skeleton');
+    assert.ok(backSkeletons.length >= 10 && specialUnits.length >= 15);
+    const maxBackSkelZ = Math.max(...backSkeletons.map((p) => p.z));
+    const minSpecialZ = Math.min(...specialUnits.map((p) => p.z));
+    assert.ok(
+      maxBackSkelZ < minSpecialZ && maxBackSkelZ < 1.1,
+      `Basic skeletons (maxZ=${maxBackSkelZ}) must stand strictly behind the Necromancer and ALL special character types (minSpecialZ=${minSpecialZ})`
+    );
+    // Natural organic scatter: skeletons in the same back row must not all share identical rigid Z values
+    const firstSkelRow = backSkeletons[0].row;
+    const sameRowSkels = backSkeletons.filter((p) => p.row === firstSkelRow);
+    const uniqueSameRowZs = new Set(sameRowSkels.map((p) => p.z));
+    assert.ok(
+      uniqueSameRowZs.size >= Math.min(4, sameRowSkels.length),
+      'Back-row skeletons must be organically scattered rather than aligned on a rigid grid line'
+    );
+
+    const testFenceZ = Math.min(-7.2, Math.min(...empireFormation.map((p) => p.z)) - 2.6);
+    assert.ok(
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.insideFence &&
+        CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > 0 &&
+        CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.z > testFenceZ &&
+        Math.abs(CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree.x) >= 4.0,
+      'Large foreground graveyard tree must sit inside the graveyard fence on the foreground side'
+    );
+    assert.ok(
+      CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.hasOpenCoffin &&
+        CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.hasShovel &&
+        CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave.z > 0,
+      'Dug-up grave with open coffin and shovel must appear in the graveyard foreground'
+    );
+
+    const outerTrees = computeOutsideFenceTrees(testFenceZ);
+    assert.equal(outerTrees.length, CHARACTER_GRAVEYARD_SCENERY_SPEC.outsideFenceTreeCount);
+    assert.ok(
+      outerTrees.every((t) => t.z < testFenceZ - 1.8),
+      'All background woodland trees must sit strictly outside the rear graveyard fence'
+    );
+
+    const ruins = computePerimeterGraveyardRuins(testFenceZ);
+    assert.equal(ruins.length, CHARACTER_GRAVEYARD_SCENERY_SPEC.perimeterRuinCount);
+    const ruinStyles = new Set(ruins.map((r) => r.style));
+    assert.ok(
+      ruinStyles.has('mausoleum') &&
+        ruinStyles.has('broken_arch') &&
+        ruinStyles.has('crumbled_wall') &&
+        ruinStyles.has('bone_obelisk'),
+      'Perimeter graveyard ruins must include mausoleums, broken arches, crumbled walls & bone obelisks around the circumference'
+    );
   });
 });

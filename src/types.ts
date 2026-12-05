@@ -29,6 +29,8 @@ export type UnitKind =
   | 'ally_omniking'
   | 'ally_bear_king'
   | 'ally_raccoon_king'
+  | 'ally_two_headed_ogre'
+  | 'ally_hill_giant_king'
   | 'militia'
   | 'archer'
   | 'crossbowman'
@@ -52,6 +54,13 @@ export type UnitKind =
   | 'lumberjack'
   | 'goblin'
   | 'ogre'
+  | 'orc'
+  | 'troll'
+  | 'hydra'
+  | 'two_headed_ogre'
+  | 'hill_giant_king'
+  | 'gryphon'
+  | 'gargoyle'
   | 'goblin_king'
   | 'chicken'
   | 'cleric'
@@ -97,7 +106,9 @@ export function isFlyingKind(kind: UnitKind): boolean {
     kind === 'ally_bat' ||
     kind === 'flying_demon' ||
     kind === 'lightning_eagle' ||
-    kind === 'fire_elemental'
+    kind === 'fire_elemental' ||
+    kind === 'gryphon' ||
+    kind === 'gargoyle'
   );
 }
 
@@ -126,7 +137,9 @@ export type SpecialEventId =
   | 'dragon_intrusion'
   | 'arcane_uprising'
   | 'forest_squirrels'
-  | 'rival_necromancer';
+  | 'rival_necromancer'
+  | 'two_headed_ogre'
+  | 'hill_giant_king';
 
 export type GolemVariant = 'clay' | 'stone' | 'blood';
 
@@ -967,6 +980,39 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     threatPriority: 3.5,
     scale: 1.68,
   },
+  orc: {
+    maxHp: 1120,
+    speed: 2.85,
+    radius: 1.02,
+    damage: 38,
+    attackRange: 2.65,
+    attackCooldown: 1.48,
+    armor: 6,
+    threatPriority: 3.6,
+    scale: 2.08,
+  },
+  troll: {
+    maxHp: 310,
+    speed: 3.1,
+    radius: 0.68,
+    damage: 24,
+    attackRange: 10.2,
+    attackCooldown: 1.85,
+    armor: 3,
+    threatPriority: 3.4,
+    scale: 1.38,
+  },
+  hydra: {
+    maxHp: 980,
+    speed: 2.35,
+    radius: 1.02,
+    damage: 30,
+    attackRange: 11.2,
+    attackCooldown: 2.15,
+    armor: 5,
+    threatPriority: 3.9,
+    scale: 1.92,
+  },
   dragon_fire: {
     maxHp: 1650,
     speed: 3.3,
@@ -1054,6 +1100,72 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     armor: 16,
     threatPriority: 5.0,
     scale: 2.48,
+  },
+  two_headed_ogre: {
+    maxHp: 2550,
+    speed: 2.35,
+    radius: 1.45,
+    damage: 56,
+    attackRange: 2.8,
+    attackCooldown: 1.55,
+    armor: 11,
+    threatPriority: 4.5,
+    scale: 2.65,
+  },
+  ally_two_headed_ogre: {
+    maxHp: 1180,
+    speed: 3.15,
+    radius: 1.32,
+    damage: 52,
+    attackRange: 2.6,
+    attackCooldown: 1.35,
+    armor: 9,
+    threatPriority: 3.2,
+    scale: 2.42,
+  },
+  hill_giant_king: {
+    maxHp: 3100,
+    speed: 2.15,
+    radius: 1.65,
+    damage: 66,
+    attackRange: 3.4,
+    attackCooldown: 1.75,
+    armor: 12,
+    threatPriority: 4.8,
+    scale: 3.05,
+  },
+  ally_hill_giant_king: {
+    maxHp: 1380,
+    speed: 2.95,
+    radius: 1.48,
+    damage: 58,
+    attackRange: 3.2,
+    attackCooldown: 1.55,
+    armor: 10,
+    threatPriority: 3.5,
+    scale: 2.75,
+  },
+  gryphon: {
+    maxHp: 145,
+    speed: 5.8,
+    radius: 0.65,
+    damage: 20,
+    attackRange: 1.85,
+    attackCooldown: 1.15,
+    armor: 3,
+    threatPriority: 3.1,
+    scale: 1.24,
+  },
+  gargoyle: {
+    maxHp: 155,
+    speed: 4.9,
+    radius: 0.62,
+    damage: 18,
+    attackRange: 2.1,
+    attackCooldown: 1.25,
+    armor: 7,
+    threatPriority: 3.0,
+    scale: 1.18,
   },
 };
 
@@ -1241,7 +1353,9 @@ export type ZombieKingAllyKind =
   | 'ally_king_lightning'
   | 'ally_omniking'
   | 'ally_bear_king'
-  | 'ally_raccoon_king';
+  | 'ally_raccoon_king'
+  | 'ally_two_headed_ogre'
+  | 'ally_hill_giant_king';
 
 export interface PersistentZombieKing {
   id: string;
@@ -1294,6 +1408,8 @@ export interface CampaignState {
   mode: 'campaign' | 'skirmish';
   difficulty: Difficulty;
   saveSlot: number;
+  /** Custom player character name displayed across all dialogue, chronicles, and the Character Screen. */
+  playerName?: string;
   totalTiers: number; // 3 (Easy), 5 (Normal), or 7 (Hard) towns per region
   realmLevel: number; // 1..10 ascending difficulty tier
   maxRealmLevels: number; // 10 (Omniking at 10)

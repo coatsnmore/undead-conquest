@@ -19,6 +19,8 @@ export interface ThemedWaveExtras {
   spiders: number;
   snakes: number;
   lumberjacks: number;
+  orcs: number;
+  trolls: number;
   goblins: number;
   ogres: number;
   caveBears: number;
@@ -29,8 +31,11 @@ export interface ThemedWaveExtras {
   bearKings: number;
   raccoonKings: number;
   fireElementals: number;
+  hydras: number;
   polarBears: number;
   yetis: number;
+  gryphons: number;
+  gargoyles: number;
 }
 
 export function isForestAnimalOnlyTheme(theme: TownTheme): boolean {
@@ -186,17 +191,28 @@ export function computeThemedWaveExtras(params: {
       ? Math.max(2, 2 + Math.floor(waveIndex / 2) + (isHard ? 1 : 0))
       : 0;
 
-  // Forest Bear King & Raccoon King mini-bosses!
+  // Forest Bear King, Raccoon King & Large Axe-Wielding Orc Mini-Bosses (accompanied by Axe-Throwing Trolls!)
   const bearKings = theme === 'forest' && waveIndex === 2 ? 1 : 0;
   const raccoonKings =
     theme === 'forest' && (waveIndex === 1 || waveIndex === 3) ? 1 : 0;
+  const orcs =
+    theme === 'forest'
+      ? waveIndex >= 2
+        ? 1 + (isHard && waveIndex >= 3 ? 1 : 0)
+        : 1
+      : 0;
+  // Trolls generally accompany Forest Orcs, hurling spinning throwing axes from range!
+  const trolls =
+    theme === 'forest' && orcs > 0
+      ? Math.max(2, orcs * 2 + (isHard ? 1 : 0))
+      : 0;
 
-  const nonSquirrelForestCount = wolves + spiders + snakes + lumberjacks + bearKings + raccoonKings;
+  const nonSquirrelForestCount = wolves + spiders + snakes + lumberjacks + bearKings + raccoonKings + orcs + trolls;
   const squirrels =
     theme === 'forest'
       ? Math.max(
           nonSquirrelForestCount + 6,
-          16 + tier * 2 + waveIndex * 2 + (isHard ? 4 : isEasy ? -2 : 0)
+          18 + tier * 2 + waveIndex * 2 + (isHard ? 5 : isEasy ? -2 : 0)
         )
       : 0;
 
@@ -244,12 +260,20 @@ export function computeThemedWaveExtras(params: {
   const lightningEagles =
     theme === 'lightning' && (waveIndex === 2 || (isHard && waveIndex === 4)) ? 1 : 0;
 
-  // Fire environment: Hovering Blaze-like Fire Elementals shooting huge slow fireballs!
+  // Fire environment: Hovering Blaze-like Fire Elementals & Multi-Headed Fire-Spitting Hydras!
   const fireElementals =
     theme === 'fire'
       ? Math.max(2, 2 + Math.floor(waveIndex / 2) + (isHard ? 1 : 0))
       : theme === 'omni'
         ? 2
+        : 0;
+  const hydras =
+    theme === 'fire'
+      ? waveIndex >= 2
+        ? 1 + (isHard && waveIndex >= 4 ? 1 : 0)
+        : 1
+      : theme === 'omni' && waveIndex >= 2
+        ? 1
         : 0;
 
   // Ice environment: Aggressive Polar Bears & towering Frost Yeti mini-boss!
@@ -263,6 +287,18 @@ export function computeThemedWaveExtras(params: {
   const yetis =
     theme === 'ice' && (waveIndex === 2 || (isHard && waveIndex === 4)) ? 1 : 0;
 
+  // Mountain environment: Flying Gryphons swooping down from the alpine crags!
+  const gryphons =
+    theme === 'mountain'
+      ? Math.max(2, 2 + Math.floor((tier + waveIndex) / 2) + (isHard ? 1 : 0))
+      : 0;
+
+  // Town defenders: Stone Gargoyles siding with the townspeople across fortified towns & citadels!
+  const gargoyles =
+    theme === 'neutral' || theme === 'temple' || theme === 'lightning' || theme === 'omni'
+      ? Math.max(2, 1 + Math.floor((tier + waveIndex) / 2) + (isHard ? 1 : 0))
+      : 0;
+
   return {
     bats,
     flyingDemons,
@@ -272,6 +308,8 @@ export function computeThemedWaveExtras(params: {
     spiders,
     snakes,
     lumberjacks,
+    orcs,
+    trolls,
     goblins,
     ogres,
     caveBears,
@@ -282,8 +320,11 @@ export function computeThemedWaveExtras(params: {
     bearKings,
     raccoonKings,
     fireElementals,
+    hydras,
     polarBears,
     yetis,
+    gryphons,
+    gargoyles,
   };
 }
 

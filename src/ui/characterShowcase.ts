@@ -1,11 +1,25 @@
 import * as THREE from 'three';
 import { buildUnitRig, PALETTE } from '../art/voxelBuilder';
+import { attachWebGLContextRecovery, disposeAuxiliaryRenderer } from '../scene/webglLifecycle';
 import type { UnitKind, UnitVisualRig } from '../types';
 import {
+  CHARACTER_GRAVEYARD_SCENERY_SPEC,
   CHARACTER_SHOWCASE_CAMERA_BOX,
   clampShowcaseCameraPosition,
+  computeOutsideFenceTrees,
+  computePerimeterGraveyardRuins,
+  computeShowcaseCameraFraming,
+  computeShowcaseHordeFormation,
   type ShowcaseCameraState,
 } from './characterStats';
+import type { HordeHoverTooltipData, ShowcaseRosterEntry } from './hordePreview';
+
+export interface CharacterShowcaseOptions {
+  heroEntry?: ShowcaseRosterEntry;
+  hordeEntries?: ShowcaseRosterEntry[];
+  onHoverChange?: (tooltip: HordeHoverTooltipData | null) => void;
+  interactive?: boolean;
+}
 
 interface AnimatedUnitEntry {
   kind: UnitKind;
@@ -14,6 +28,8 @@ interface AnimatedUnitEntry {
   baseRotY: number;
   phase: number;
   isHero: boolean;
+  scale: number;
+  tooltip?: HordeHoverTooltipData;
 }
 
 interface GraveyardWisp {
@@ -41,27 +57,44 @@ export class CharacterShowcaseRenderer {
   private disposed = false;
   private readonly cleanupListeners: Array<() => void> = [];
 
-  constructor(canvas: HTMLCanvasElement, hordeKinds: UnitKind[]) {
-    const width = 440;
-    const height = 340;
+  constructor(canvas: HTMLCanvasElement, hordeKinds: UnitKind[], options?: CharacterShowcaseOptions) {
+    const getViewportSize = (): { w: number; h: number } => ({
+      w: Math.max(320, canvas.clientWidth || window.innerWidth || 1280),
+      h: Math.max(240, canvas.clientHeight || window.innerHeight || 720),
+    });
+    const initSize = getViewportSize();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(width, height, false);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(initSize.w, initSize.h, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.18;
+    const detachContextRecovery = attachWebGLContextRecovery(canvas, {});
+    this.cleanupListeners.push(detachContextRecovery);
 
+    const { defaultCam } = computeShowcaseCameraFraming(hordeKinds);
+    const fogDensity = Math.max(0.02, 0.056 - Math.max(0, defaultCam.distance - 8.5) * 0.002);
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b1016);
-    this.scene.fog = new THREE.FogExp2(0x0b1016, 0.085);
+    this.scene.fog = new THREE.FogExp2(0x0b1016, fogDensity);
 
-    this.camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 45);
-    this.camera.position.set(0.35, 2.35, 6.2);
-    this.camera.lookAt(0, 1.05, -0.8);
+    this.camera = new THREE.PerspectiveCamera(36, initSize.w / initSize.h, 0.1, 120);
+    this.camera.position.set(0.25, 2.35, 6.8);
+    this.camera.lookAt(0, 1.15, -0.55);
+
+    const onResize = (): void => {
+      if (this.disposed) return;
+      const sz = getViewportSize();
+      this.camera.aspect = sz.w / Math.max(1, sz.h);
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(sz.w, sz.h, false);
+    };
+    window.addEventListener('resize', onResize);
+    this.cleanupListeners.push(() => window.removeEventListener('resize', onResize));
 
     // Moonlit gothic graveyard 3-point lighting
     const hemi = new THREE.HemisphereLight(0x88b4d8, 0x16211c, 0.9);
@@ -109,9 +142,9 @@ export class CharacterShowcaseRenderer {
       return m;
     };
 
-    // Graveyard mossy earth floor & stone crypt path
+    // Graveyard mossy earth floor & stone crypt path (expanded to fit huge late-game hordes!)
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24),
+      new THREE.PlaneGeometry(92, 92),
       new THREE.MeshStandardMaterial({
         color: 0x17201b,
         roughness: 0.96,
@@ -121,51 +154,207 @@ export class CharacterShowcaseRenderer {
     floor.rotation.x = -Math.PI / 2;
     this.scene.add(floor);
 
-    // Cracked necromantic stone dais beneath the Necromancer
+    // Cracked necromantic stone dais beneath the centrally framed Necromancer
     const daisRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.92, 1.15, 28),
+      new THREE.RingGeometry(1.0, 1.26, 32),
       new THREE.MeshBasicMaterial({
         color: PALETTE.necroGlow,
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.42,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     daisRing.rotation.x = -Math.PI / 2;
-    daisRing.position.set(0, 0.02, 0.9);
+    daisRing.position.set(0, 0.02, 1.1);
     this.scene.add(daisRing);
 
-    // Distant gothic iron graveyard fence & stone gate pillars
-    for (let i = -5; i <= 5; i++) {
-      const fx = i * 1.15;
-      addBox(this.scene, 0.07, 1.7, 0.07, fx, 0.85, -5.6, 0x22262e);
-    }
-    addBox(this.scene, 12.2, 0.08, 0.08, 0, 1.45, -5.6, 0x262a33);
-    addBox(this.scene, 12.2, 0.08, 0.08, 0, 0.55, -5.6, 0x262a33);
-    addBox(this.scene, 0.52, 2.5, 0.52, -2.9, 1.25, -5.5, 0x3b3f47);
-    addBox(this.scene, 0.52, 2.5, 0.52, 2.9, 1.25, -5.5, 0x3b3f47);
-    // Lanterns atop gate pillars
-    addBox(this.scene, 0.24, 0.32, 0.24, -2.9, 2.66, -5.5, 0x78e08f, PALETTE.necroGlow, 2.0);
-    addBox(this.scene, 0.24, 0.32, 0.24, 2.9, 2.66, -5.5, 0x78e08f, PALETTE.necroGlow, 2.0);
+    const formations = computeShowcaseHordeFormation(hordeKinds);
+    const deepestRowZ = formations.reduce((minZ, p) => Math.min(minZ, p.z), -3.2);
+    const fenceZ = Math.min(-7.2, deepestRowZ - 2.6);
 
-    // Full crescent moon glow disc in the upper backdrop
+    // Distant gothic iron graveyard fence & stone gate pillars pushed cleanly behind the full army
+    for (let i = -16; i <= 16; i++) {
+      const fx = i * 1.2;
+      addBox(this.scene, 0.07, 1.85, 0.07, fx, 0.92, fenceZ, 0x22262e);
+    }
+    addBox(this.scene, 39.2, 0.09, 0.09, 0, 1.55, fenceZ, 0x262a33);
+    addBox(this.scene, 39.2, 0.09, 0.09, 0, 0.6, fenceZ, 0x262a33);
+    addBox(this.scene, 0.56, 2.75, 0.56, -3.5, 1.38, fenceZ + 0.1, 0x3b3f47);
+    addBox(this.scene, 0.56, 2.75, 0.56, 3.5, 1.38, fenceZ + 0.1, 0x3b3f47);
+    // Lanterns atop gate pillars
+    addBox(this.scene, 0.26, 0.34, 0.26, -3.5, 2.9, fenceZ + 0.1, 0x78e08f, PALETTE.necroGlow, 2.1);
+    addBox(this.scene, 0.26, 0.34, 0.26, 3.5, 2.9, fenceZ + 0.1, 0x78e08f, PALETTE.necroGlow, 2.1);
+
+    // Full glowing moon disc rising behind the dark woodland outside the graveyard fence
     const moonMesh = new THREE.Mesh(
-      new THREE.CircleGeometry(0.95, 24),
+      new THREE.CircleGeometry(1.65, 24),
       new THREE.MeshBasicMaterial({ color: 0xd8ecff, transparent: true, opacity: 0.72 })
     );
-    moonMesh.position.set(-2.9, 4.1, -9.2);
+    moonMesh.position.set(-3.8, 6.4, fenceZ - 12.5);
     this.scene.add(moonMesh);
 
-    // Graveyard gravestones, stone crosses & twisted dead trees framing the scene
+    // 1. Large ancient gnarled tree INSIDE the confines of the graveyard on the foreground left side!
+    {
+      const fgSpec = CHARACTER_GRAVEYARD_SCENERY_SPEC.foregroundTree;
+      const fgTree = new THREE.Group();
+      fgTree.position.set(fgSpec.x, 0, fgSpec.z);
+      fgTree.rotation.y = 0.28;
+      // Buttressed gnarled trunk & flared surface roots gripping the graveyard turf
+      addBox(fgTree, 1.05, fgSpec.trunkHeight, 1.0, 0, fgSpec.trunkHeight * 0.5, 0, 0x2b1f18);
+      addBox(fgTree, 0.72, fgSpec.trunkHeight * 0.62, 0.76, -0.35, fgSpec.trunkHeight * 0.31, 0.25, 0x231914);
+      for (const [rx, rz, ry] of [
+        [-0.85, 0.45, 0.5],
+        [0.9, 0.55, -0.55],
+        [0.45, -0.85, 1.2],
+        [-0.55, -0.75, -1.1],
+      ] as Array<[number, number, number]>) {
+        const root = addBox(fgTree, 1.35, 0.42, 0.44, rx, 0.2, rz, 0x261b15);
+        root.rotation.y = ry;
+      }
+      // Reaching crooked ancient boughs framing the left foreground without obscuring center stage
+      const bough1 = addBox(fgTree, 2.8, 0.38, 0.38, 1.35, 3.85, 0.2, 0x2b1f18);
+      bough1.rotation.z = 0.24;
+      const bough2 = addBox(fgTree, 2.4, 0.34, 0.34, -1.15, 4.2, -0.25, 0x261b15);
+      bough2.rotation.z = -0.3;
+      const bough3 = addBox(fgTree, 0.34, 0.34, 2.2, 0.25, 4.35, 0.95, 0x2b1f18);
+      bough3.rotation.x = 0.22;
+      // Layered dark-fantasy cemetery oak canopy & hanging mossy tendrils
+      addBox(fgTree, 3.9, 1.45, 3.6, 0.15, 5.2, 0.1, 0x1a3020);
+      addBox(fgTree, 3.1, 1.25, 2.8, 1.45, 4.75, 0.35, 0x213b27);
+      addBox(fgTree, 2.6, 1.15, 2.5, -1.15, 5.05, -0.25, 0x16291c);
+      addBox(fgTree, 2.2, 1.05, 2.1, 0.1, 6.25, 0.0, 0x26422c);
+      // Hanging moss vines & eerie lantern tucked in a dark trunk hollow
+      addBox(fgTree, 0.14, 1.35, 0.14, 1.95, 3.85, 0.55, 0x2c5232);
+      addBox(fgTree, 0.12, 1.1, 0.12, 1.2, 3.95, 0.95, 0x25472b);
+      addBox(fgTree, 0.22, 0.32, 0.22, 0.48, 2.1, 0.42, 0x78e08f, PALETTE.necroGlow, 1.9);
+      this.scene.add(fgTree);
+    }
+
+    // 2. Dug-Up Grave right inside the foreground graveyard: open dark pit, ajar wooden coffin, dirt heaps & shovel!
+    {
+      const gSpec = CHARACTER_GRAVEYARD_SCENERY_SPEC.dugUpGrave;
+      const dugGrave = new THREE.Group();
+      dugGrave.position.set(gSpec.x, 0, gSpec.z);
+      dugGrave.rotation.y = gSpec.rotY;
+
+      // Dark excavated rectangular pit floor & stepped soil rim
+      addBox(dugGrave, 1.38, 0.06, 2.24, 0, 0.02, 0, 0x09080a);
+      addBox(dugGrave, 1.56, 0.12, 0.18, 0, 0.06, -1.12, 0x271e17);
+      addBox(dugGrave, 1.56, 0.12, 0.18, 0, 0.06, 1.12, 0x271e17);
+      // Freshly shoveled dark earth mounds heaped beside the excavated pit
+      addBox(dugGrave, 0.68, 0.38, 1.85, 0.98, 0.18, 0.05, 0x2c2119);
+      addBox(dugGrave, 0.48, 0.24, 1.15, 1.04, 0.42, -0.15, 0x36281e);
+      addBox(dugGrave, 0.52, 0.26, 1.45, -0.92, 0.13, 0.18, 0x261c15);
+      // Cracked splintered wooden coffin resting inside the grave with lid pried ajar
+      addBox(dugGrave, 0.86, 0.26, 1.72, -0.04, 0.15, 0.04, 0x422d1e);
+      addBox(dugGrave, 0.72, 0.12, 1.54, -0.04, 0.24, 0.04, 0x141012);
+      const ajarLid = addBox(dugGrave, 0.82, 0.08, 1.66, 0.44, 0.34, 0.16, 0x4f3624);
+      ajarLid.rotation.y = 0.28;
+      ajarLid.rotation.z = -0.32;
+      // Bleached skeletal hand & rib fragments clawing out of the open coffin
+      addBox(dugGrave, 0.12, 0.42, 0.12, -0.18, 0.4, 0.32, PALETTE.bone);
+      addBox(dugGrave, 0.22, 0.1, 0.14, -0.18, 0.62, 0.35, PALETTE.bone, PALETTE.necroGlow, 0.5);
+      addBox(dugGrave, 0.38, 0.09, 0.09, 0.04, 0.31, -0.25, PALETTE.boneDark);
+      // Crooked weathered stone headstone at the head of the dug-up grave
+      const headstone = new THREE.Group();
+      headstone.position.set(0, 0, -1.42);
+      headstone.rotation.z = -0.12;
+      addBox(headstone, 0.86, 1.18, 0.22, 0, 0.59, 0, 0x484b54);
+      addBox(headstone, 0.66, 0.26, 0.22, 0, 1.26, 0, 0x565a64);
+      addBox(headstone, 0.42, 0.08, 0.24, 0, 1.4, 0, 0x2d4d30);
+      dugGrave.add(headstone);
+      // Rusted iron grave-digger's shovel planted diagonally into the freshly turned dirt pile!
+      const shovel = new THREE.Group();
+      shovel.position.set(1.06, 0.38, 0.38);
+      shovel.rotation.z = -0.28;
+      shovel.rotation.x = 0.14;
+      addBox(shovel, 0.24, 0.34, 0.05, 0, 0.14, 0, 0x5c616b);
+      addBox(shovel, 0.07, 1.15, 0.07, 0, 0.84, 0, 0x523a26);
+      addBox(shovel, 0.26, 0.08, 0.08, 0, 1.42, 0, 0x453120);
+      dugGrave.add(shovel);
+
+      this.scene.add(dugGrave);
+    }
+
+    // 3. Background Woodland Trees strictly OUTSIDE the rear iron fence!
+    const outerTrees = computeOutsideFenceTrees(fenceZ);
+    const pineLeafCols = [0x15291c, 0x1b3322, 0x122319, 0x203b27];
+    for (let i = 0; i < outerTrees.length; i++) {
+      const t = outerTrees[i];
+      const tg = new THREE.Group();
+      tg.position.set(t.x, 0, t.z);
+      tg.rotation.y = t.rotY;
+      tg.scale.setScalar(t.scale);
+      addBox(tg, 0.56, t.trunkH, 0.56, 0, t.trunkH * 0.5, 0, 0x241c18);
+      if (t.style === 'pine') {
+        const col = pineLeafCols[i % pineLeafCols.length];
+        addBox(tg, 3.1, 1.5, 3.1, 0, t.trunkH + 0.3, 0, col);
+        addBox(tg, 2.3, 1.4, 2.3, 0, t.trunkH + 1.55, 0, col);
+        addBox(tg, 1.4, 1.35, 1.4, 0, t.trunkH + 2.75, 0, col);
+      } else {
+        // Twisted dead silhouette oak behind the fence
+        const armL = addBox(tg, 2.2, 0.22, 0.22, -0.95, t.trunkH * 0.82, 0.15, 0x261e1a);
+        armL.rotation.z = 0.32;
+        const armR = addBox(tg, 1.9, 0.2, 0.2, 0.9, t.trunkH * 0.92, -0.1, 0x261e1a);
+        armR.rotation.z = -0.28;
+        addBox(tg, 0.22, 1.35, 0.22, -1.7, t.trunkH + 0.35, 0.15, 0x221a17);
+      }
+      this.scene.add(tg);
+    }
+
+    // 4. Weathered Graveyard Ruins encircling near the circumference of the scene!
+    const perimeterRuins = computePerimeterGraveyardRuins(fenceZ);
+    for (let i = 0; i < perimeterRuins.length; i++) {
+      const r = perimeterRuins[i];
+      const rg = new THREE.Group();
+      rg.position.set(r.x, 0, r.z);
+      rg.rotation.y = r.rotY;
+      rg.scale.setScalar(r.scale);
+
+      if (r.style === 'mausoleum') {
+        // Crumbling stone graveyard crypt mausoleum with broken gable roof & mossy steps
+        addBox(rg, 3.6, 0.34, 2.8, 0, 0.17, 0, 0x353942);
+        addBox(rg, 3.0, 2.5, 2.2, 0, 1.55, -0.15, 0x424752);
+        addBox(rg, 1.15, 1.75, 0.25, 0, 1.15, 0.96, 0x101318);
+        const roofSlab = addBox(rg, 3.4, 0.42, 2.55, -0.18, 2.95, -0.12, 0x525763);
+        roofSlab.rotation.z = -0.09;
+        addBox(rg, 2.1, 0.16, 1.6, -0.35, 3.22, -0.1, 0x2a4a2e);
+      } else if (r.style === 'broken_arch') {
+        // Shattered gothic graveyard archway & toppled masonry drum
+        addBox(rg, 0.78, 3.5, 0.78, -1.35, 1.75, 0, 0x454a54);
+        addBox(rg, 0.78, 2.5, 0.78, 1.35, 1.25, 0, 0x40454f);
+        const lintel = addBox(rg, 3.4, 0.58, 0.92, -0.3, 3.58, 0, 0x545966);
+        lintel.rotation.z = -0.14;
+        addBox(rg, 1.3, 0.56, 0.62, 0.75, 0.28, 0.9, 0x4b505c);
+      } else if (r.style === 'crumbled_wall') {
+        // Crumbled stone cemetery wall segment, broken iron pickets & fallen rubble
+        addBox(rg, 3.8, 1.25, 0.68, 0, 0.62, 0, 0x3b3f48);
+        addBox(rg, 1.4, 0.85, 0.72, -1.1, 1.62, 0, 0x494e59);
+        addBox(rg, 0.85, 0.5, 0.75, 1.2, 0.25, 0.75, 0x424650);
+        for (let b = -1; b <= 1; b++) {
+          const bar = addBox(rg, 0.08, 1.2, 0.08, b * 0.55 + 0.55, 1.8, 0, 0x1e2026);
+          bar.rotation.z = b * 0.16;
+        }
+      } else {
+        // Ancient cracked graveyard obelisk with faint necrotic rune glow
+        addBox(rg, 1.6, 0.42, 1.6, 0, 0.21, 0, 0x363942);
+        addBox(rg, 0.92, 3.2, 0.92, 0, 2.0, 0, 0x464b57);
+        addBox(rg, 0.56, 0.72, 0.56, 0, 3.92, 0, 0x585e6c);
+        addBox(rg, 0.22, 1.2, 0.1, 0, 2.15, 0.48, PALETTE.necroGlow, PALETTE.necroGlow, 0.95);
+      }
+      this.scene.add(rg);
+    }
+
+    // Graveyard gravestones & stone crosses scattered around the burial grounds
     const stones: Array<[number, number, number, 'slab' | 'cross']> = [
-      [-2.8, -0.6, 0.14, 'slab'],
-      [2.85, -0.5, -0.18, 'cross'],
-      [-3.5, -2.5, -0.1, 'cross'],
-      [3.4, -2.4, 0.12, 'slab'],
-      [-1.7, -4.1, 0.06, 'slab'],
-      [1.8, -4.2, -0.09, 'slab'],
-      [0.0, -4.5, 0.02, 'cross'],
+      [-3.1, -0.4, 0.14, 'slab'],
+      [3.2, -0.5, -0.18, 'cross'],
+      [-4.2, -2.8, -0.1, 'cross'],
+      [4.1, -2.6, 0.12, 'slab'],
+      [-2.1, -4.6, 0.06, 'slab'],
+      [2.2, -4.8, -0.09, 'slab'],
+      [0.0, -5.2, 0.02, 'cross'],
     ];
     for (const [sx, sz, tilt, style] of stones) {
       const g = new THREE.Group();
@@ -256,59 +445,73 @@ export class CharacterShowcaseRenderer {
       eyeGroups.push({ g: eg, phase: i * 1.4 });
     }
 
-    // Build animated Necromancer hero center-front
+    // Build animated Necromancer hero prominently in central view!
     const animatedUnits: AnimatedUnitEntry[] = [];
-    const heroRig = buildUnitRig('necromancer', 1.18, 'player');
-    heroRig.root.position.set(0, 0, 0.95);
+    const entryById = new Map<string, AnimatedUnitEntry>();
+    const tagUnitMeshes = (rootObj: THREE.Object3D, entryId: string): void => {
+      rootObj.traverse((node) => {
+        node.userData.showcaseEntryId = entryId;
+      });
+    };
+
+    const heroRig = buildUnitRig('necromancer', 1.26, 'player');
+    heroRig.root.position.set(0, 0, 1.1);
     this.scene.add(heroRig.root);
-    animatedUnits.push({
+    const heroAnimated: AnimatedUnitEntry = {
       kind: 'necromancer',
       rig: heroRig,
       baseY: 0,
-      baseRotY: 0.12,
+      baseRotY: 0.1,
       phase: 0,
       isHero: true,
-    });
+      scale: 1.26,
+      tooltip: options?.heroEntry?.tooltip,
+    };
+    if (heroAnimated.tooltip) {
+      tagUnitMeshes(heroRig.root, heroAnimated.tooltip.id);
+      entryById.set(heroAnimated.tooltip.id, heroAnimated);
+    }
+    animatedUnits.push(heroAnimated);
 
-    // Build player's animated undead horde in curved ranks behind the Necromancer!
-    const hordeSlots: Array<[number, number, number]> = [
-      [-1.35, -0.55, 0.25],
-      [1.35, -0.55, -0.25],
-      [-0.68, -1.35, 0.14],
-      [0.72, -1.35, -0.14],
-      [-2.15, -1.75, 0.34],
-      [2.15, -1.75, -0.34],
-      [0.0, -2.25, 0.0],
-      [-1.35, -2.75, 0.2],
-      [1.35, -2.75, -0.2],
-    ];
-
-    const list = hordeKinds.slice(0, hordeSlots.length);
-    for (let i = 0; i < list.length; i++) {
-      const kind = list[i];
-      const [hx, hz, rotY] = hordeSlots[i];
-      const isDragon = kind === 'ally_dragon_fire' || kind === 'ally_dragon_ice' || kind === 'ally_dragon_lightning';
-      const isSqKing = kind === 'ally_squirrel_king';
-      const isZombieKing = kind.startsWith('ally_king') || kind === 'ally_omniking' || kind === 'ally_bear_king' || kind === 'ally_raccoon_king';
-      const isGolem = kind === 'golem_clay' || kind === 'golem_stone' || kind === 'golem_blood';
-      const scale = isDragon ? 1.56 : isSqKing || isZombieKing ? 1.08 : isGolem ? 1.36 : 0.92;
-      const rig = buildUnitRig(kind, scale, 'player');
+    // Build ALL recruited Lieutenants & undead horde ranks fanning across the moonlit graveyard behind the Necromancer!
+    for (let i = 0; i < formations.length; i++) {
+      const slot = formations[i];
+      const rig = buildUnitRig(slot.kind, slot.scale, 'player');
       if (rig.hpBarBg) rig.hpBarBg.visible = false;
-      const baseY = kind === 'skeleton_ghost' ? 0.35 : kind === 'ally_bat' ? 1.15 : 0;
-      // Place giant Dragons (40% larger) & Golems (30% larger) slightly further back so they tower cleanly behind the Necromancer
-      const adjZ = isDragon ? hz - 1.35 : isSqKing || isZombieKing ? hz - 0.85 : isGolem ? hz - 0.45 : hz;
-      rig.root.position.set(hx, baseY, adjZ);
-      rig.body.rotation.y = rotY;
+      rig.root.position.set(slot.x, slot.baseY, slot.z);
+      rig.body.rotation.y = slot.rotY;
       this.scene.add(rig.root);
-      animatedUnits.push({
-        kind,
+      const rosterEntry = options?.hordeEntries?.[slot.sourceIndex];
+      const animEntry: AnimatedUnitEntry = {
+        kind: slot.kind,
         rig,
-        baseY,
-        baseRotY: rotY,
+        baseY: slot.baseY,
+        baseRotY: slot.rotY,
         phase: 0.7 + i * 0.85,
         isHero: false,
-      });
+        scale: slot.scale,
+        tooltip: rosterEntry?.tooltip,
+      };
+      if (animEntry.tooltip) {
+        tagUnitMeshes(rig.root, animEntry.tooltip.id);
+        entryById.set(animEntry.tooltip.id, animEntry);
+      }
+      animatedUnits.push(animEntry);
     }
+
+    // Subtle glowing hover selection ring on the graveyard floor beneath the inspected horde unit
+    const hoverRingMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.necroGlow,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hoverRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.82, 28), hoverRingMat);
+    hoverRing.rotation.x = -Math.PI / 2;
+    hoverRing.position.y = 0.045;
+    hoverRing.visible = false;
+    this.scene.add(hoverRing);
 
     // Floating emerald spectral graveyard mist particles
     const wisps: GraveyardWisp[] = [];
@@ -335,15 +538,8 @@ export class CharacterShowcaseRenderer {
       });
     }
 
-    // Interactive bounded orbit/pan/zoom camera constrained strictly inside CHARACTER_SHOWCASE_CAMERA_BOX!
-    const defaultCam: ShowcaseCameraState = {
-      yaw: 0.06,
-      pitch: 0.24,
-      distance: 7.4,
-      targetX: 0,
-      targetY: 1.15,
-      targetZ: -0.95,
-    };
+    // Dynamic bounded orbit/pan/zoom camera: zooms out automatically as the horde accumulates more character types & Lieutenants!
+    const isInteractive = options?.interactive !== false;
     let camState: ShowcaseCameraState = { ...defaultCam };
     let isDragging = false;
     let dragMode: 'orbit' | 'pan' = 'orbit';
@@ -351,8 +547,85 @@ export class CharacterShowcaseRenderer {
     let lastPtrY = 0;
     let userMovedCamera = false;
 
-    canvas.style.cursor = 'grab';
-    canvas.style.touchAction = 'none';
+    canvas.style.cursor = isInteractive ? 'grab' : 'default';
+    canvas.style.touchAction = isInteractive ? 'none' : 'auto';
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const unitRoots = animatedUnits.map((u) => u.rig.root);
+    const projVec = new THREE.Vector3();
+    let hoveredEntryId: string | null = null;
+    let hoveredEntryRef: AnimatedUnitEntry | null = null;
+
+    const setHoveredEntry = (entry: AnimatedUnitEntry | null): void => {
+      const nextId = entry?.tooltip?.id ?? null;
+      if (nextId === hoveredEntryId) return;
+      hoveredEntryId = nextId;
+      hoveredEntryRef = entry;
+      if (entry && entry.tooltip) {
+        hoverRing.visible = true;
+        const rScale = Math.max(0.85, entry.scale * 0.92);
+        hoverRing.scale.set(rScale, rScale, 1);
+        hoverRing.position.set(entry.rig.root.position.x, 0.045, entry.rig.root.position.z);
+        hoverRingMat.color.set(entry.tooltip.accentColor);
+        if (!isDragging) canvas.style.cursor = 'pointer';
+        options?.onHoverChange?.(entry.tooltip);
+      } else {
+        hoverRing.visible = false;
+        if (!isDragging) canvas.style.cursor = 'grab';
+        options?.onHoverChange?.(null);
+      }
+    };
+
+    const pickHoveredUnit = (clientX: number, clientY: number): AnimatedUnitEntry | null => {
+      if (!options?.onHoverChange || entryById.size === 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+        return null;
+      }
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, this.camera);
+      const hits = raycaster.intersectObjects(unitRoots, true);
+      for (let i = 0; i < hits.length; i++) {
+        let cur: THREE.Object3D | null = hits[i].object;
+        while (cur) {
+          const eid = cur.userData?.showcaseEntryId as string | undefined;
+          if (eid) {
+            const found = entryById.get(eid);
+            if (found) return found;
+          }
+          cur = cur.parent;
+        }
+      }
+
+      // Generous projected screen-space fallback so slim skeletons, bats & ghosts are effortless to hover!
+      let best: AnimatedUnitEntry | null = null;
+      let bestDistSq = Infinity;
+      const localX = clientX - rect.left;
+      const localY = clientY - rect.top;
+      for (let i = 0; i < animatedUnits.length; i++) {
+        const entry = animatedUnits[i];
+        if (!entry.tooltip) continue;
+        projVec.set(
+          entry.rig.root.position.x,
+          entry.rig.root.position.y + 0.78 * entry.scale,
+          entry.rig.root.position.z
+        );
+        projVec.project(this.camera);
+        if (projVec.z < -1 || projVec.z > 1) continue;
+        const sx = (projVec.x * 0.5 + 0.5) * rect.width;
+        const sy = (-projVec.y * 0.5 + 0.5) * rect.height;
+        const hitRadius = Math.max(24, Math.min(64, 28 * entry.scale));
+        const dSq = (localX - sx) * (localX - sx) + (localY - sy) * (localY - sy);
+        if (dSq <= hitRadius * hitRadius && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = entry;
+        }
+      }
+      return best;
+    };
 
     const onPointerDown = (e: PointerEvent): void => {
       isDragging = true;
@@ -360,6 +633,7 @@ export class CharacterShowcaseRenderer {
       dragMode = e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
       lastPtrX = e.clientX;
       lastPtrY = e.clientY;
+      setHoveredEntry(null);
       canvas.style.cursor = 'grabbing';
       try {
         canvas.setPointerCapture(e.pointerId);
@@ -368,7 +642,14 @@ export class CharacterShowcaseRenderer {
       }
     };
     const onPointerMove = (e: PointerEvent): void => {
-      if (!isDragging) return;
+      if (!isDragging) {
+        if (e.target === canvas) {
+          setHoveredEntry(pickHoveredUnit(e.clientX, e.clientY));
+        } else if (hoveredEntryId !== null) {
+          setHoveredEntry(null);
+        }
+        return;
+      }
       const dx = e.clientX - lastPtrX;
       const dy = e.clientY - lastPtrY;
       lastPtrX = e.clientX;
@@ -385,6 +666,11 @@ export class CharacterShowcaseRenderer {
         camState.pitch += dy * 0.0075;
       }
       camState = clampShowcaseCameraPosition(camState).state;
+    };
+    const onPointerLeave = (): void => {
+      if (!isDragging) {
+        setHoveredEntry(null);
+      }
     };
     const onPointerUp = (e: PointerEvent): void => {
       if (!isDragging) return;
@@ -414,20 +700,24 @@ export class CharacterShowcaseRenderer {
       e.preventDefault();
     };
 
-    canvas.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    canvas.addEventListener('dblclick', onDoubleClick);
-    canvas.addEventListener('contextmenu', onContextMenu);
-    this.cleanupListeners.push(() => {
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('wheel', onWheel);
-      canvas.removeEventListener('dblclick', onDoubleClick);
-      canvas.removeEventListener('contextmenu', onContextMenu);
-    });
+    if (isInteractive) {
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointerleave', onPointerLeave);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('wheel', onWheel, { passive: false });
+      canvas.addEventListener('dblclick', onDoubleClick);
+      canvas.addEventListener('contextmenu', onContextMenu);
+      this.cleanupListeners.push(() => {
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('pointerleave', onPointerLeave);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        canvas.removeEventListener('wheel', onWheel);
+        canvas.removeEventListener('dblclick', onDoubleClick);
+        canvas.removeEventListener('contextmenu', onContextMenu);
+      });
+    }
 
     // Live idle animation loop
     let last = performance.now();
@@ -487,6 +777,10 @@ export class CharacterShowcaseRenderer {
         bf.light.intensity = 5.4 + Math.sin(elapsed * 9.8 + bf.phase) * 1.4;
       }
       daisRing.rotation.z = elapsed * 0.45;
+      if (hoverRing.visible && hoveredEntryRef) {
+        hoverRing.rotation.z = -elapsed * 1.8;
+        hoverRingMat.opacity = 0.56 + Math.sin(elapsed * 5.2) * 0.22;
+      }
 
       for (let i = 0; i < wisps.length; i++) {
         const w = wisps[i];
@@ -505,6 +799,7 @@ export class CharacterShowcaseRenderer {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     for (const fn of this.cleanupListeners) fn();
     this.cleanupListeners.length = 0;
@@ -512,6 +807,6 @@ export class CharacterShowcaseRenderer {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    this.renderer.dispose();
+    disposeAuxiliaryRenderer(this.renderer, this.scene);
   }
 }

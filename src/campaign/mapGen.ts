@@ -1,4 +1,8 @@
-import { applyTalentsToCampaignState, createEmptyTalents } from '../core/progression';
+import {
+  applyTalentsToCampaignState,
+  createEmptyTalents,
+  resolvePlayerCharacterName,
+} from '../core/progression';
 import {
   computeBoneShieldMaxHp,
   mapKingElementToAllyZombieKind,
@@ -6,12 +10,14 @@ import {
 } from '../sim/hordeRules';
 import {
   ARCHMAGE_BOSS_NAMES,
+  HILL_GIANT_KING_BOSS_NAMES,
   pickSpecialEventForNode,
   RIVAL_NECRO_BOSS_NAMES,
   shouldRealmHaveDragonLair,
   SPECIAL_EVENT_META,
   SQUIRREL_EVENT_TUNING,
   SQUIRREL_KING_BOSS_NAMES,
+  TWO_HEADED_OGRE_BOSS_NAMES,
 } from '../sim/specialEvents';
 import {
   getSpellDisplayDamage,
@@ -602,6 +608,10 @@ export function generateKingdomMap(
         bossName = pick(RIVAL_NECRO_BOSS_NAMES, seed + tier + idx);
       } else if (evPick.event === 'forest_squirrels') {
         bossName = pick(SQUIRREL_KING_BOSS_NAMES, seed + tier + idx);
+      } else if (evPick.event === 'two_headed_ogre') {
+        bossName = pick(TWO_HEADED_OGRE_BOSS_NAMES, seed + tier + idx);
+      } else if (evPick.event === 'hill_giant_king') {
+        bossName = pick(HILL_GIANT_KING_BOSS_NAMES, seed + tier + idx);
       }
 
       const node: CampaignNode = {
@@ -639,6 +649,7 @@ export function generateKingdomMap(
         n.type !== 'castle' &&
         (n.townTheme === 'temple' ||
           n.townTheme === 'forest' ||
+          n.townTheme === 'cave' ||
           n.townTheme === 'mountain' ||
           n.townTheme === 'fire' ||
           n.townTheme === 'ice' ||
@@ -652,6 +663,12 @@ export function generateKingdomMap(
       } else if (chosen.townTheme === 'forest') {
         chosen.specialEvent = 'forest_squirrels';
         chosen.bossName = pick(SQUIRREL_KING_BOSS_NAMES, seed + chosen.tier + chosen.lane);
+      } else if (chosen.townTheme === 'cave') {
+        chosen.specialEvent = 'two_headed_ogre';
+        chosen.bossName = pick(TWO_HEADED_OGRE_BOSS_NAMES, seed + chosen.tier + chosen.lane);
+      } else if (chosen.townTheme === 'mountain') {
+        chosen.specialEvent = 'hill_giant_king';
+        chosen.bossName = pick(HILL_GIANT_KING_BOSS_NAMES, seed + chosen.tier + chosen.lane);
       } else {
         // Keep Dragon Intrusions rare: fall back to Rival Necromancer instead of forcing a Dragon Event!
         chosen.specialEvent = 'rival_necromancer';
@@ -695,8 +712,10 @@ export function createInitialCampaignState(
   mode: 'campaign' | 'skirmish',
   difficulty: Difficulty = 'standard',
   talents?: TalentRanks,
-  saveSlot = 0
+  saveSlot = 0,
+  playerName?: string
 ): CampaignState {
+  const heroName = resolvePlayerCharacterName(playerName);
   const allSpells: SpellId[] = ['magic_missile', 'firestorm', 'frost_nova', 'chain_lightning'];
   const baseLevels: Record<SpellId, number> = {
     magic_missile: 1,
@@ -710,6 +729,7 @@ export function createInitialCampaignState(
       mode: 'skirmish',
       difficulty: 'standard',
       saveSlot,
+      playerName: heroName,
       totalTiers: 1,
       realmLevel: 1,
       maxRealmLevels: 10,
@@ -778,6 +798,7 @@ export function createInitialCampaignState(
     mode: 'campaign',
     difficulty,
     saveSlot,
+    playerName: heroName,
     totalTiers,
     realmLevel: 1,
     maxRealmLevels: 10,
@@ -1555,6 +1576,118 @@ export function buildNodeRewards(node: CampaignNode, state: CampaignState): Rewa
       },
     };
     return [recruitSquirrelHorde, squirrelSpoils, options[0]].slice(0, 3);
+  }
+
+  if (node.specialEvent === 'two_headed_ogre') {
+    const existingOgre = (state.zombieKings ?? []).find((zk) => zk.kind === 'ally_two_headed_ogre');
+    const recruitOgre: RewardOption = existingOgre
+      ? {
+          id: 'ascend_two_headed_ogre',
+          icon: '👹',
+          title: `Ascend ${existingOgre.name} (+320 HP & +20 DMG)`,
+          description:
+            'Empowers your Zombified Two-Headed Cyclops Ogre Lieutenant with +320 Max HP, +20 Damage, twin-boulder fury, and a full heal!',
+          tag: 'Recruit Ogre Boss',
+          apply: (s) => {
+            if (!s.zombieKings) s.zombieKings = [];
+            const target = s.zombieKings.find((zk) => zk.kind === 'ally_two_headed_ogre');
+            if (target) {
+              target.maxHp += 320;
+              target.hp = target.maxHp;
+              target.damageBonus += 20;
+            }
+          },
+        }
+      : {
+          id: 'recruit_two_headed_ogre',
+          icon: '👹',
+          title: `Raise Two-Headed Ogre: ${node.bossName}`,
+          description:
+            `Bind ${node.bossName} into your permanent horde! Unleashes seismic twin-head smashes and hurls twin boulders at your enemies every battle.`,
+          tag: 'Recruit Ogre Boss',
+          apply: (s) => {
+            if (!s.zombieKings) s.zombieKings = [];
+            s.zombieKings.push({
+              id: `ogre_${Date.now()}_${s.zombieKings.length}`,
+              kind: 'ally_two_headed_ogre',
+              name: node.bossName || 'Grog & Magog, Undead Twins',
+              hp: UNIT_STATS.ally_two_headed_ogre.maxHp,
+              maxHp: UNIT_STATS.ally_two_headed_ogre.maxHp,
+              damageBonus: 0,
+            });
+          },
+        };
+    const ogreCampSpoils: RewardOption = {
+      id: 'ogre_camp_spoils',
+      icon: '💰',
+      title: 'Plunder Cyclops War-Vault (+260g & +5 Cap)',
+      description:
+        'Ransack the Two-Headed Ogre’s goblin camp stash for +260 Stolen Gold, +5 Skeleton Cap (+3 starting skeletons), and +15 Max HP.',
+      tag: 'Goblin Camp Hoard',
+      apply: (s) => {
+        s.stolenGold += 260;
+        s.skeletonCap += 5;
+        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 3);
+        s.maxHpBonus += 15;
+      },
+    };
+    return [recruitOgre, ogreCampSpoils, options[0]].slice(0, 3);
+  }
+
+  if (node.specialEvent === 'hill_giant_king') {
+    const existingGiant = (state.zombieKings ?? []).find((zk) => zk.kind === 'ally_hill_giant_king');
+    const recruitGiant: RewardOption = existingGiant
+      ? {
+          id: 'ascend_hill_giant_king',
+          icon: '🏔',
+          title: `Ascend ${existingGiant.name} (+380 HP & +24 DMG)`,
+          description:
+            'Empowers your Zombified Hill Giant King Lieutenant with +380 Max HP, +24 Damage, heavier cone-sweeping greatclub blows, and a full heal!',
+          tag: 'Recruit Giant King',
+          apply: (s) => {
+            if (!s.zombieKings) s.zombieKings = [];
+            const target = s.zombieKings.find((zk) => zk.kind === 'ally_hill_giant_king');
+            if (target) {
+              target.maxHp += 380;
+              target.hp = target.maxHp;
+              target.damageBonus += 24;
+            }
+          },
+        }
+      : {
+          id: 'recruit_hill_giant_king',
+          icon: '🏔',
+          title: `Raise Hill Giant King: ${node.bossName}`,
+          description:
+            `Bind colossal ${node.bossName} into your permanent horde! Swings an enormous war-club in a sweeping frontal cone dealing massive area damage & knockback.`,
+          tag: 'Recruit Giant King',
+          apply: (s) => {
+            if (!s.zombieKings) s.zombieKings = [];
+            s.zombieKings.push({
+              id: `giant_king_${Date.now()}_${s.zombieKings.length}`,
+              kind: 'ally_hill_giant_king',
+              name: node.bossName || 'King Kragmoor, Undead Titan',
+              hp: UNIT_STATS.ally_hill_giant_king.maxHp,
+              maxHp: UNIT_STATS.ally_hill_giant_king.maxHp,
+              damageBonus: 0,
+            });
+          },
+        };
+    const cragTribute: RewardOption = {
+      id: 'hill_giant_tribute',
+      icon: '⛰',
+      title: "Crag King's Tribute (+45 Max HP, +2 Armor & +150g)",
+      description:
+        'Claim the Hill Giant King’s mountain relics for +45 Max HP, +2 Armor, +50 Bone Shield HP, and +150 Stolen Gold.',
+      tag: 'Mountain Spoils',
+      apply: (s) => {
+        s.maxHpBonus += 45;
+        s.armorBonus += 2;
+        s.shieldHpBonus += 50;
+        s.stolenGold += 150;
+      },
+    };
+    return [recruitGiant, cragTribute, options[0]].slice(0, 3);
   }
 
   if (node.specialEvent === 'rival_necromancer') {

@@ -2,13 +2,14 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
-- 
 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
-- Create initial atomic Git checkpoints for the completed gameplay & software-factory batches — Blocked: writing `.git/index.lock` requires unsandboxed permission or manual commit sign-off.
 
 ## Complex Problems to think about
+
+- Think about the 3rd person gameplay and the camera movement associated. Take WoW as an inspiration as well as Diablo 2 and Poe II.
+- thinkg about changing to procedural maps instead of fixed central circles.  the player should move through the level to find the king's room with a locked door. the player cannot open the door until the last wave. the map could be like POE2 stle or Diablo II. Keep it simpler than those and shorter. Mostly linear but with offshoots that terminate into dead ends or miniboss locations. Add treasure chests that that appear randomly on some maps. one chest max per king's domain. These treasure chests awards special runes and other items. Runes are added as artifacts that the player carries as tattoos etched on their bodies. show these runes in the character screen and on the player model itself. These should also show on the HUD. Each rune carries with it a free skill on the skill tree.  All graveyards can have sarcophagi that can raise special spirits as part of your horde. these should look like ghosts. Spirits can have various power levels, visual appearance, and attack patterns depending on the environment the graveyard is in and any elemental associate to their level environment. Also, there would be impacts to the 
 
 - **[Done] Parallelize new ideas for faster agent execution:**
   - *Root cause:* Mega-files (`src/sim/engine.ts`, `src/ui/overlays.ts`, `src/campaign/mapGen.ts`) create merge-conflict gravity when multiple agents run concurrently.
@@ -27,6 +28,27 @@ Section Note: Queue any deferred open loops here for developer review — includ
 
 ## Done
 
+- put the skeletons behind the player and the special character types.  the back for the scene in the character menu. scatter them a little so it looks more natural. add a large tree within the confines of the graveyard on the side in the foreground. add a dug up grave. add trees in the background outside of the fence. add more graveyard ruins around near the circumference of the scene.
+- when displaying the character horde in the character menu scene, add the number of skeletons of the potential player horde. it should include one of all types basic types of player horde, and all raised bosses, dragons raised, etc. (with correction: include one of all basic horde character types, fill potential horde max with basic skeletons + a couple ghosts, plus all raised bosses/dragons)
+- the background of the map menu scene should look similar to that of the character screen.
+- keyboard letter 'p' should trigger the skill tree menu, 'm' for map, 'c' for character screen
+- a hover tooltip for the horde characters in the character menu that is similar to the in-game tooltip for enemies. show health, mana, armor, resistance, spells, and special traits. for undead bosses or anyone with an aura, provide an interesting backstory related to their name and environment.
+- the horde in the menu should reflect the horde with all the luitenants in it as well. as the horde accumulates more character types, it should zoom out to accomodate them all, thus granting a sense of achievement.
+- Create initial atomic Git checkpoints for the completed gameplay & software-factory batches (Resolved: developer manages Git commits manually)
+- the main menu title font should be glowing, but the black outline of the font should not be moving. it looks like its changing sizes
+- add hydras that spit fire to the fire levels
+- each forest levels have a single large  hollowed out ancient tree and makes for interesting geometry. they can be used in the level design to create choke points or natural barriers. the tree should be mostly transparent when inside. the forest ironically should be feel like one of the harder environments since its the necromancer vs all other living creatures. this demonstrates that the forest is powerful with life.
+- add orcs to the forest that have large axes. they can be minibosses, but they are large. they have tusks coming from their bottom lip. they are generally accompanied by trolls that that throw axes.
+- make all the menus more similar to the main menu. all the menu boxes should look like gravestones. the font for the game title should look like glowing, pulsing runestones. the skill tree box outline should look like a gravestone fence. the map screen should have the horde in the background, it should be outside, the fire should be from a campfire, not a hearth. no chairs. the map icons for towns should look like gravestones, but font should be glowing the color of the elemental type e.g. orange for fire, blue for ice, etc.- when the player hovers over an enemy, show a small preview of that characters name, portrait, health, mana, armor, resistance, and any special traits.
+- make the character screen look more like the pause menu. horde in the background. the necrmomancer in central view. Put the stats on a gravestone. make the spells individually smaller gravestones next to the player gravestone.
+- in the pause menu show the king and their horde from the current level instead of only the king floating. style it similar to the player character menu landscape. move the display off the runestone and into the background.
+- add a small minimap map on the HUD, but not for mobile. the minimap should power the player in the center and corpses, enemies, bosses, and horde characters colored dots. horde shold be minimap should look like a basic compass. friendly horde should be grey dots, enemies should be red dots, bosses should be bigger red dots. corpses should be black dots. enemy necromancy horde should be purple dots.
+- allow the player to name the player character; make sure to change all the dialogue and player name references in the game. make sure to display it in the character screen.
+- for special events, make the font larger and more readable. make it look like etched in stone. make the box around the dialogue appear as a stone tablet to nod to the graveyard aesthetic.
+- add gargoyles to the town who are on the townspeople side
+- add gryphons the mountain who can fly
+- add hill giant kings to the mountains as a special event; they can also become part of the horde as a chosen reward. they should be huge, with big clubs that do area damage across a large space as they swing their clubs in a cone shape.
+- add two headed one eyed ogre bosses to the goblin camp as a special event; they can also become part of the horde as a chosen reward
 - endless skirmish level should be random everytime.
 - fix teleportation streak line alignment so it follows the dashed particle trail collinearly and renders lighter (`opacity: 0.18`).
 - the teleportation line currentl shows a line and a trail. only show the dashed trail, not the line. the line was not in line with the trail anyways.

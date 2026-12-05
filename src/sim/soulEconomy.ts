@@ -116,6 +116,8 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'champion' ||
     kind === 'squirrel_king' ||
     kind === 'goblin_king' ||
+    kind === 'two_headed_ogre' ||
+    kind === 'hill_giant_king' ||
     kind === 'arcane_archmage' ||
     kind === 'dragon_fire' ||
     kind === 'dragon_ice' ||
@@ -135,6 +137,8 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'lightning_eagle' ||
     kind === 'yeti' ||
     kind === 'ogre' ||
+    kind === 'orc' ||
+    kind === 'hydra' ||
     kind === 'rival_necromancer'
   ) {
     return 'miniboss';
@@ -148,7 +152,10 @@ export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier 
     kind === 'flying_demon' ||
     kind === 'fire_elemental' ||
     kind === 'polar_bear' ||
-    kind === 'spider'
+    kind === 'spider' ||
+    kind === 'troll' ||
+    kind === 'gryphon' ||
+    kind === 'gargoyle'
   ) {
     return 'elite';
   }
@@ -174,7 +181,7 @@ export function getEnemySoulDropSpec(kind: UnitKind, isBoss = false): EnemySoulD
     tier === 'boss' ? 1.62 : tier === 'miniboss' ? 1.36 : tier === 'elite' ? 1.12 : 0.86;
 
   // Character-thematic color palette layered onto the tier identity!
-  if (kind === 'king_fire' || kind === 'dragon_fire' || kind === 'fire_elemental' || kind === 'flying_demon' || kind === 'imp') {
+  if (kind === 'king_fire' || kind === 'dragon_fire' || kind === 'fire_elemental' || kind === 'hydra' || kind === 'flying_demon' || kind === 'imp') {
     return { tier, value, shape, primaryHex: 0xff6b24, secondaryHex: 0xffd166, cssColor: '#ff8a47', scale };
   }
   if (kind === 'king_ice' || kind === 'dragon_ice' || kind === 'yeti' || kind === 'polar_bear') {
@@ -183,10 +190,16 @@ export function getEnemySoulDropSpec(kind: UnitKind, isBoss = false): EnemySoulD
   if (kind === 'king_lightning' || kind === 'dragon_lightning' || kind === 'lightning_eagle') {
     return { tier, value, shape, primaryHex: 0xb78cff, secondaryHex: 0x8af0ff, cssColor: '#cfa6ff', scale };
   }
-  if (kind === 'goblin_king' || kind === 'ogre' || kind === 'goblin') {
-    return { tier, value, shape, primaryHex: tier === 'boss' ? 0xffd147 : 0x76b843, secondaryHex: 0xffd166, cssColor: tier === 'boss' ? '#ffd166' : '#8fd458', scale };
+  if (kind === 'goblin_king' || kind === 'ogre' || kind === 'two_headed_ogre' || kind === 'goblin') {
+    return { tier, value, shape, primaryHex: kind === 'two_headed_ogre' ? 0xff7c38 : tier === 'boss' ? 0xffd147 : 0x76b843, secondaryHex: 0xffd166, cssColor: kind === 'two_headed_ogre' ? '#ff9457' : tier === 'boss' ? '#ffd166' : '#8fd458', scale };
   }
-  if (kind === 'squirrel_king' || kind === 'bear_king' || kind === 'raccoon_king' || kind === 'bear' || kind === 'wolf' || kind === 'squirrel' || kind === 'snake' || kind === 'spider' || kind === 'lumberjack') {
+  if (kind === 'hill_giant_king' || kind === 'gryphon') {
+    return { tier, value, shape, primaryHex: kind === 'hill_giant_king' ? 0xd8be8c : 0xd69e46, secondaryHex: 0xf7e7c4, cssColor: kind === 'hill_giant_king' ? '#e2cba0' : '#f0c06d', scale };
+  }
+  if (kind === 'gargoyle') {
+    return { tier, value, shape, primaryHex: 0x9ca4b4, secondaryHex: 0xffb84d, cssColor: '#c7d0e0', scale };
+  }
+  if (kind === 'squirrel_king' || kind === 'bear_king' || kind === 'raccoon_king' || kind === 'orc' || kind === 'troll' || kind === 'bear' || kind === 'wolf' || kind === 'squirrel' || kind === 'snake' || kind === 'spider' || kind === 'lumberjack') {
     return { tier, value, shape, primaryHex: tier === 'basic' ? 0x78e08f : kind === 'spider' ? 0x52d681 : 0xffc83d, secondaryHex: 0x8df078, cssColor: tier === 'basic' ? '#78e08f' : '#ffd166', scale };
   }
   if (kind === 'rival_necromancer') {

@@ -1,3 +1,4 @@
+import { resolvePlayerCharacterName } from '../core/progression';
 import type { Faction, TownTheme, UnitKind } from '../types';
 
 export const DEATH_REPLAY_CONFIG = {
@@ -71,6 +72,7 @@ export interface DeathHitEvent {
 }
 
 export interface DeathReplayData {
+  playerName?: string;
   townName: string;
   townTheme: TownTheme;
   waveLabel: string;
@@ -120,6 +122,8 @@ const UNIT_KIND_LABELS: Record<UnitKind, string> = {
   ally_omniking: 'Zombified Omniking',
   ally_bear_king: 'Zombified Bear King',
   ally_raccoon_king: 'Zombified Raccoon King',
+  ally_two_headed_ogre: 'Zombified Two-Headed Ogre',
+  ally_hill_giant_king: 'Zombified Hill Giant King',
   militia: 'Town Militia',
   archer: 'Town Archer',
   crossbowman: 'Crossbowman',
@@ -143,6 +147,13 @@ const UNIT_KIND_LABELS: Record<UnitKind, string> = {
   lumberjack: 'Forest Lumberjack',
   goblin: 'Cave Goblin',
   ogre: 'Cave Ogre Mini-Boss',
+  orc: 'Forest Orc Warlord',
+  troll: 'Axe-Throwing Troll',
+  hydra: 'Flame-Spitting Hydra',
+  two_headed_ogre: 'Two-Headed Cyclops Ogre',
+  hill_giant_king: 'Hill Giant King',
+  gryphon: 'Mountain Gryphon',
+  gargoyle: 'Town Stone Gargoyle',
   goblin_king: 'Goblin King',
   chicken: 'Village Chicken',
   cleric: 'Town Cleric',
@@ -225,6 +236,7 @@ export class DeathReplayRecorder {
   }
 
   public finalize(meta: {
+    playerName?: string;
     deathTimeSec: number;
     townName: string;
     townTheme: TownTheme;
@@ -273,6 +285,7 @@ export class DeathReplayRecorder {
       fatalHit?.sourceLabel ?? meta.fallbackKiller ?? 'Enemy Forces';
 
     return {
+      playerName: meta.playerName,
       townName: meta.townName,
       townTheme: meta.townTheme,
       waveLabel: meta.waveLabel,
@@ -293,6 +306,7 @@ export class DeathReplayRecorder {
  * including headline, concise summary paragraph, and timestamped play-by-play hit log.
  */
 export function buildDeathNarrative(replay: DeathReplayData): DeathNarrative {
+  const hero = resolvePlayerCharacterName(replay.playerName);
   const hits = replay.hits;
   const totalDamageTaken = hits.reduce((sum, h) => sum + h.damage, 0);
   const totalBlocked = hits.reduce((sum, h) => sum + h.blocked, 0);
@@ -304,18 +318,18 @@ export function buildDeathNarrative(replay: DeathReplayData): DeathNarrative {
 
   let headline: string;
   if (isRoyalCrusade) {
-    headline = `Overwhelmed by the Royal Crusade (100% Royal Gold Pool) in ${replay.townName}`;
+    headline = `${hero} was overwhelmed by the Royal Crusade (100% Royal Gold Pool) in ${replay.townName}`;
   } else if (fatalHit && fatalHit.damage > 0) {
-    headline = `Slain by ${fatalHit.sourceLabel} for ${fatalHit.damage} damage`;
+    headline = `${hero} was slain by ${fatalHit.sourceLabel} for ${fatalHit.damage} damage`;
   } else {
-    headline = `Fallen to ${replay.killerLabel} in ${replay.townName}`;
+    headline = `${hero} fell to ${replay.killerLabel} in ${replay.townName}`;
   }
 
   let summary: string;
   if (isRoyalCrusade) {
-    summary = `In ${replay.townName} (${replay.waveLabel}), the Crown's Royal Gold Pool reached 100%, funding an unstoppable Crusade that swept away your remaining ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'}.`;
+    summary = `In ${replay.townName} (${replay.waveLabel}), the Crown's Royal Gold Pool reached 100%, funding an unstoppable Crusade that swept away ${hero}'s remaining ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'}.`;
   } else if (hits.length === 0) {
-    summary = `Your Necromancer fell in ${replay.townName} (${replay.waveLabel}) against ${replay.killerLabel} with ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'} remaining.`;
+    summary = `${hero} fell in ${replay.townName} (${replay.waveLabel}) against ${replay.killerLabel} with ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'} remaining.`;
   } else {
     const spanSec = Math.max(0.2, Math.abs(hits[0].relSec));
     const priorSources = Array.from(
@@ -336,9 +350,9 @@ export function buildDeathNarrative(replay: DeathReplayData): DeathNarrative {
     const skelClause =
       replay.skeletonsRemaining > 0
         ? `while ${replay.skeletonsRemaining} skeleton${replay.skeletonsRemaining === 1 ? '' : 's'} still fought on`
-        : 'after your skeleton guard collapsed';
+        : 'after their skeleton guard collapsed';
 
-    summary = `In ${replay.townName} (${replay.waveLabel}), you suffered ${totalDamageTaken} damage across ${hits.length} hit${hits.length === 1 ? '' : 's'} over the final ${spanSec.toFixed(1)}s${shieldClause}.${weakenClause} ${replay.killerLabel} delivered the fatal blow (-${finishingDmg} HP) ${skelClause}.`;
+    summary = `In ${replay.townName} (${replay.waveLabel}), ${hero} suffered ${totalDamageTaken} damage across ${hits.length} hit${hits.length === 1 ? '' : 's'} over the final ${spanSec.toFixed(1)}s${shieldClause}.${weakenClause} ${replay.killerLabel} delivered the fatal blow (-${finishingDmg} HP) ${skelClause}.`;
   }
 
   const hitLines: string[] = hits.map((h) => {

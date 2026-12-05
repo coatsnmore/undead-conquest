@@ -313,3 +313,115 @@ export function sampleTerrainChannelWaypoints(
   }
   return pts;
 }
+
+export interface AncientForestTreeSpec {
+  /** World center (x, z) positioned inside the playable Forest arena yet clear of the (0, 0) spawn graveyard. */
+  centerX: number;
+  centerZ: number;
+  /** Outer solid trunk barrier radius (m). */
+  outerRadius: number;
+  /** Inner hollowed-out walkable cavity radius (m). */
+  innerRadius: number;
+  /** Distance from center within which the tree turns mostly transparent so the player sees inside clearly. */
+  canopyFadeRadius: number;
+  /** Opacity when the player is inside the hollowed ancient tree (mostly transparent!). */
+  insideOpacity: number;
+  /** Center angles (radians) of the two opposite wide arched root-doorways forming tactical choke points. */
+  doorwayAngles: readonly [number, number];
+  /** Half-width angular opening of each doorway (radians). */
+  doorwayHalfAngleRad: number;
+}
+
+/**
+ * Single colossal hollowed-out Ancient Tree present in every Forest level:
+ * - Solid gnarled bark walls act as physical barriers & tactical choke points
+ * - Two wide arched root-openings let units & the Necromancer enter and fight inside the hollow trunk
+ * - Becomes mostly transparent (opacity 0.18) whenever the player steps inside!
+ */
+export const FOREST_ANCIENT_TREE_SPEC: AncientForestTreeSpec = {
+  centerX: -8.0,
+  centerZ: -6.0,
+  outerRadius: 6.4,
+  innerRadius: 3.9,
+  canopyFadeRadius: 7.2,
+  insideOpacity: 0.18,
+  doorwayAngles: [0.75, 0.75 - Math.PI],
+  doorwayHalfAngleRad: 0.56,
+};
+
+function wrapAngleRad(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+/**
+ * True when world point `(x, z)` lies inside one of the Ancient Tree's two hollow arched doorways.
+ */
+export function isAngleInAncientTreeDoorway(angleRad: number, spec: AncientForestTreeSpec = FOREST_ANCIENT_TREE_SPEC): boolean {
+  const d0 = Math.abs(wrapAngleRad(angleRad - spec.doorwayAngles[0]));
+  const d1 = Math.abs(wrapAngleRad(angleRad - spec.doorwayAngles[1]));
+  return Math.min(d0, d1) <= spec.doorwayHalfAngleRad;
+}
+
+/**
+ * True when the player is inside (or directly beneath) the hollowed Ancient Forest Tree
+ * so its trunk walls and canopy smoothly fade to mostly transparent.
+ */
+export function isPointInsideAncientTree(
+  theme: SceneThemeId,
+  x: number,
+  z: number,
+  spec: AncientForestTreeSpec = FOREST_ANCIENT_TREE_SPEC
+): boolean {
+  if (theme !== 'forest') return false;
+  return Math.hypot(x - spec.centerX, z - spec.centerZ) <= spec.canopyFadeRadius;
+}
+
+/**
+ * Pure barrier collision resolver for the Hollowed-Out Ancient Forest Tree:
+ * - Non-flying units are blocked by the solid curved bark walls (`innerRadius..outerRadius`), creating natural choke points
+ * - Units pass freely into and out of the hollow trunk cavity through the two arched doorways
+ * - Flying units soar cleanly overhead without colliding
+ */
+export function resolveAncientTreeCollision(
+  theme: SceneThemeId,
+  x: number,
+  z: number,
+  unitRadius: number,
+  isFlying = false,
+  spec: AncientForestTreeSpec = FOREST_ANCIENT_TREE_SPEC
+): { x: number; z: number; collided: boolean } {
+  if (theme !== 'forest' || isFlying) {
+    return { x, z, collided: false };
+  }
+
+  const dx = x - spec.centerX;
+  const dz = z - spec.centerZ;
+  const dist = Math.hypot(dx, dz);
+
+  const minWall = spec.innerRadius - unitRadius;
+  const maxWall = spec.outerRadius + unitRadius;
+  if (dist <= minWall || dist >= maxWall) {
+    return { x, z, collided: false };
+  }
+
+  const angle = Math.atan2(dz, dx);
+  const angularPad = Math.min(0.18, unitRadius / Math.max(1.5, dist));
+  const d0 = Math.abs(wrapAngleRad(angle - spec.doorwayAngles[0]));
+  const d1 = Math.abs(wrapAngleRad(angle - spec.doorwayAngles[1]));
+  if (Math.min(d0, d1) <= spec.doorwayHalfAngleRad - angularPad) {
+    return { x, z, collided: false };
+  }
+
+  // Push smoothly to whichever side (hollow interior or outer forest) is closer
+  const midWall = (spec.innerRadius + spec.outerRadius) * 0.5;
+  const targetDist = dist < midWall ? minWall : maxWall;
+  const safeDist = Math.max(0.001, dist);
+  return {
+    x: spec.centerX + (dx / safeDist) * targetDist,
+    z: spec.centerZ + (dz / safeDist) * targetDist,
+    collided: true,
+  };
+}

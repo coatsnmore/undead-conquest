@@ -1,3 +1,4 @@
+import { resolvePlayerCharacterName } from '../core/progression';
 import type { Difficulty, Faction, KingElement, SkeletonKind, UnitKind, ZombieKingAllyKind } from '../types';
 
 export interface SkeletonBreakdown {
@@ -136,6 +137,9 @@ export function computeBossKillGoldReward(kind: UnitKind): number {
   }
   if (kind === 'dragon_fire' || kind === 'dragon_ice' || kind === 'dragon_lightning') {
     return 55;
+  }
+  if (kind === 'two_headed_ogre' || kind === 'hill_giant_king') {
+    return 75;
   }
   return BOSS_KILL_MIN_GOLD;
 }
@@ -307,6 +311,28 @@ export function computeUnitScaling(params: {
   };
 }
 
+export const FOREST_VITALITY_SCALING = {
+  /** Forest is teeming with living creatures resisting undeath — making it one of the hardest biomes! */
+  hpMult: 1.24,
+  dmgMult: 1.14,
+  bonusArmor: 1,
+} as const;
+
+export function getBiomeEnemyScaling(theme?: string | null): {
+  hpMult: number;
+  dmgMult: number;
+  bonusArmor: number;
+} {
+  if (theme === 'forest') {
+    return {
+      hpMult: FOREST_VITALITY_SCALING.hpMult,
+      dmgMult: FOREST_VITALITY_SCALING.dmgMult,
+      bonusArmor: FOREST_VITALITY_SCALING.bonusArmor,
+    };
+  }
+  return { hpMult: 1, dmgMult: 1, bonusArmor: 0 };
+}
+
 export const HORDE_RESILIENCE_TUNING = {
   /** Player horde minions take 22% reduced incoming damage so packs survive skirmishes & AoEs */
   incomingDamageMult: 0.78,
@@ -375,89 +401,104 @@ export function applyHordeIncomingDamageMitigation(
   return Math.min(mitigated, maxSingleHit);
 }
 
-export function getBossDialogue(kind: UnitKind, bossName: string): BossDialogueInfo {
+export function getBossDialogue(kind: UnitKind, bossName: string, playerName?: string): BossDialogueInfo {
+  const hero = resolvePlayerCharacterName(playerName);
   switch (kind) {
     case 'dragon_fire':
       return {
         role: 'Fire Dragon Boss',
-        quote: `"Kneel before ${bossName}, little bone-mage — your legion shall be cinders before dawn!"`,
+        quote: `"Kneel before ${bossName}, ${hero} — your legion shall be cinders before dawn!"`,
         colorHex: 0xff6b24,
         colorCss: '#ff8a47',
       };
     case 'dragon_ice':
       return {
         role: 'Ice Dragon Boss',
-        quote: `"Centuries of frost sleep beneath my wings. Let your dead bones shatter in eternal winter!"`,
+        quote: `"Centuries of frost sleep beneath my wings, ${hero}. Let your dead bones shatter in eternal winter!"`,
         colorHex: 0x6ec9f0,
         colorCss: '#7ce8ff',
       };
     case 'dragon_lightning':
       return {
         role: 'Storm Dragon Boss',
-        quote: `"The sky obeys my voice, necromancer! Come taste the wrath of a thousand storms!"`,
+        quote: `"The sky obeys my voice, ${hero}! Come taste the wrath of a thousand storms!"`,
         colorHex: 0xc094ff,
         colorCss: '#cfa6ff',
       };
     case 'king_fire':
       return {
         role: 'Fire Sovereign',
-        quote: `"My crown was forged in hellfire! I shall burn every last skeleton back into ash!"`,
+        quote: `"My crown was forged in hellfire, ${hero}! I shall burn every last skeleton back into ash!"`,
         colorHex: 0xff5a24,
         colorCss: '#ff7b47',
       };
     case 'king_ice':
       return {
         role: 'Frost Sovereign',
-        quote: `"No grave-born rabble breaches my frozen citadel. Witness the stillness of absolute cold!"`,
+        quote: `"No grave-born rabble breaches my frozen citadel, ${hero}. Witness the stillness of absolute cold!"`,
         colorHex: 0x6ec9f0,
         colorCss: '#7ce8ff',
       };
     case 'king_lightning':
       return {
         role: 'Storm Sovereign',
-        quote: `"You dare challenge the Storm Throne? My thunder will unmake your dark craft!"`,
+        quote: `"You dare challenge the Storm Throne, ${hero}? My thunder will unmake your dark craft!"`,
         colorHex: 0xb78cff,
         colorCss: '#cfa6ff',
       };
     case 'omniking':
       return {
         role: 'Final Boss · Level 10',
-        quote: `"Ten realms have burned, yet Fire, Ice, and Storm all bow to ME. Face the Omniking!"`,
+        quote: `"Ten realms have burned, ${hero}, yet Fire, Ice, and Storm all bow to ME. Face the Omniking!"`,
         colorHex: 0xffe07a,
         colorCss: '#ffe07a',
       };
     case 'arcane_archmage':
       return {
         role: 'Rare Temple Archmage · Uprising',
-        quote: `"Your own dead shall tear you apart, usurper! Rise against your master — UPRISING!"`,
+        quote: `"Your own dead shall tear you apart, ${hero}! Rise against your master — UPRISING!"`,
         colorHex: 0xdf58ff,
         colorCss: '#df78ff',
       };
     case 'rival_necromancer':
       return {
         role: 'Rival Necromancer · Special Boss',
-        quote: `"There is room for only one Sovereign of Bones! My crimson legion and forbidden spells shall unmake you, ${bossName} commands it!"`,
+        quote: `"There is room for only one Sovereign of Bones, ${hero}! My crimson legion and forbidden spells shall unmake you — ${bossName} commands it!"`,
         colorHex: 0xff3864,
         colorCss: '#ff4d6d',
       };
     case 'squirrel_king':
       return {
         role: 'Squirrel King · Canopy Sovereign',
-        quote: `"CHITTER! The canopy belongs to ${bossName}! As long as I draw breath, a thousand claws shall rain from the boughs!"`,
+        quote: `"CHITTER! The canopy belongs to ${bossName}, ${hero}! As long as I draw breath, a thousand claws shall rain from the boughs!"`,
         colorHex: 0xffb824,
         colorCss: '#ffd166',
       };
     case 'goblin_king':
       return {
         role: 'Goblin King · Cavern Warchief',
-        quote: `"GRAAAH! Touch one coin of ${bossName}'s cave hoard and my giant war-axe splits your skull in two!"`,
+        quote: `"GRAAAH! Touch one coin of ${bossName}'s cave hoard, ${hero}, and my giant war-axe splits your skull in two!"`,
         colorHex: 0xd9a441,
         colorCss: '#ffd166',
+      };
+    case 'two_headed_ogre':
+      return {
+        role: 'Two-Headed Cyclops Ogre · Special Boss',
+        quote: `"ONE EYE ON LEFT, ONE EYE ON RIGHT — ${bossName} SMASHES ${hero} BOTH WAYS AT ONCE!"`,
+        colorHex: 0xff7c38,
+        colorCss: '#ff9457',
+      };
+    case 'hill_giant_king':
+      return {
+        role: 'Hill Giant King · Mountain Monarch',
+        quote: `"BOW BEFORE THE CRAG CROWN, ${hero}! ${bossName}'s greatclub sweeps armies off this mountain!"`,
+        colorHex: 0xd8be8c,
+        colorCss: '#e2cba0',
       };
     default:
       return {
         role: 'Town Champion',
-        quote: `"This town will not fall to the dead! By steel and oath, ${bossName} ends your march here!"`,
+        quote: `"This town will not fall to ${hero}! By steel and oath, ${bossName} ends your march here!"`,
         colorHex: 0xf2c14e,
         colorCss: '#f2c14e',
       };
@@ -588,8 +629,48 @@ export function isAllyZombieKingKind(kind: UnitKind): kind is ZombieKingAllyKind
     kind === 'ally_king_lightning' ||
     kind === 'ally_omniking' ||
     kind === 'ally_bear_king' ||
-    kind === 'ally_raccoon_king'
+    kind === 'ally_raccoon_king' ||
+    kind === 'ally_two_headed_ogre' ||
+    kind === 'ally_hill_giant_king'
   );
+}
+
+/**
+ * Tuning & geometry rules for the Hill Giant King's sweeping cone-shaped area club swing
+ * (shared by both the enemy Mountain Special Event boss and the recruited allied Giant King!).
+ */
+export const HILL_GIANT_CLUB_CONE = {
+  range: 8.8,
+  allyRange: 7.8,
+  halfAngleRad: Math.PI * 0.42, // ~151° wide sweeping cone!
+  damageMult: 1.35,
+  knockback: 4.8,
+  cooldownSec: 4.5,
+  allyCooldownSec: 5.2,
+} as const;
+
+export function isTargetInClubCone(
+  originX: number,
+  originZ: number,
+  facingRad: number,
+  targetX: number,
+  targetZ: number,
+  targetRadius: number,
+  range: number = HILL_GIANT_CLUB_CONE.range,
+  halfAngleRad: number = HILL_GIANT_CLUB_CONE.halfAngleRad
+): boolean {
+  const dx = targetX - originX;
+  const dz = targetZ - originZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist > range + targetRadius) return false;
+  if (dist <= Math.max(0.9, targetRadius + 0.45)) return true;
+  const dirX = Math.sin(facingRad);
+  const dirZ = Math.cos(facingRad);
+  const dot = (dx * dirX + dz * dirZ) / dist;
+  const clampedDot = Math.max(-1, Math.min(1, dot));
+  const angle = Math.acos(clampedDot);
+  const radiusSlack = Math.atan2(targetRadius, Math.max(0.5, dist));
+  return angle <= halfAngleRad + radiusSlack;
 }
 
 /**
@@ -616,6 +697,10 @@ export function mapDefeatedKingToAllyKind(
       return 'ally_raccoon_king';
     case 'squirrel_king':
       return 'ally_squirrel_king';
+    case 'two_headed_ogre':
+      return 'ally_two_headed_ogre';
+    case 'hill_giant_king':
+      return 'ally_hill_giant_king';
     default:
       return null;
   }
@@ -673,6 +758,8 @@ export function isLumberingUndeadKind(kind: UnitKind): boolean {
     kind === 'ally_omniking' ||
     kind === 'ally_bear_king' ||
     kind === 'ally_raccoon_king' ||
+    kind === 'ally_two_headed_ogre' ||
+    kind === 'ally_hill_giant_king' ||
     kind === 'ally_squirrel_king'
   );
 }
@@ -946,6 +1033,9 @@ export function computeChainLightningManaRefund(hitsDone: number): number {
 export const BOSS_UNIT_KINDS: ReadonlySet<UnitKind> = new Set([
   'champion',
   'squirrel_king',
+  'goblin_king',
+  'two_headed_ogre',
+  'hill_giant_king',
   'arcane_archmage',
   'rival_necromancer',
   'dragon_fire',
@@ -1118,6 +1208,14 @@ export const BOSS_CROWN_SPECS: Readonly<
     bandHeight: 0.13,
     spireCount: 3,
     maxSpireHeight: 0.26,
+  },
+  hill_giant_king: {
+    tier: 'sovereign',
+    crownScale: 1.68,
+    bandWidth: 0.66,
+    bandHeight: 0.22,
+    spireCount: 5,
+    maxSpireHeight: 0.56,
   },
   rival_necromancer: {
     tier: 'coronet',

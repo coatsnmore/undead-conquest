@@ -1,3 +1,4 @@
+import { resolvePlayerCharacterName } from '../core/progression';
 import type { Difficulty, DragonElement, NodeType, SpecialEventId, SpellId, TownTheme } from '../types';
 
 export interface SpecialEventMeta {
@@ -56,7 +57,50 @@ export const SPECIAL_EVENT_META: Record<SpecialEventId, SpecialEventMeta> = {
     rewardHint: 'Rival Grimoire · Spell Tier & Horde',
     eligibleThemes: ['neutral', 'mountain', 'forest', 'temple', 'fire', 'ice', 'lightning'],
   },
+  two_headed_ogre: {
+    id: 'two_headed_ogre',
+    label: 'Two-Headed Cyclops Ogre',
+    shortBadge: '👹 Twin-Head Ogre',
+    icon: '👹',
+    accentColor: '#ff9457',
+    description:
+      'A monstrous Two-Headed, One-Eyed Ogre boss rules this Goblin Camp! Defeat the twin cyclops brutes to choose whether to bind them into your undead horde.',
+    rewardHint: 'Recruit Two-Headed Ogre · Cave Hoard',
+    eligibleThemes: ['cave'],
+  },
+  hill_giant_king: {
+    id: 'hill_giant_king',
+    label: 'Hill Giant King',
+    shortBadge: '🏔 Giant King',
+    icon: '🏔',
+    accentColor: '#e2cba0',
+    description:
+      'A colossal Hill Giant King descends from the crags, swinging a massive war-club across a huge frontal cone! Slay him to choose whether to raise him into your horde.',
+    rewardHint: 'Recruit Hill Giant King · Crag Spoils',
+    eligibleThemes: ['mountain'],
+  },
 };
+
+export const SPECIAL_EVENT_TABLET_STYLE = {
+  isStoneTablet: true,
+  engravedStyle: 'etched-stone',
+  minSpeakerFontPx: 26,
+  minQuoteFontPx: 20,
+} as const;
+
+export const TWO_HEADED_OGRE_BOSS_NAMES = [
+  'Grog & Magog, Twin-Eye Tyrants',
+  'Krull-Brug, Cyclops Twins',
+  'Basha & Smash, Cavern Terrors',
+  'Morg-Gorg, Two-Headed Crusher',
+];
+
+export const HILL_GIANT_KING_BOSS_NAMES = [
+  'King Kragmoor the Mountain-Breaker',
+  'High Chief Bouldercrown',
+  'Sovereign Grond, Hill Giant King',
+  'King Cragjaw the Club-Lord',
+];
 
 export const ARCHMAGE_BOSS_NAMES = [
   'Archmage Malvezar the Usurper',
@@ -250,13 +294,16 @@ export function getSpecialEventCutscene(
     bossName?: string;
     turnedCount?: number;
     turnedLieutenants?: number;
+    playerName?: string;
   }
 ): SpecialEventCutsceneInfo {
+  const hero = resolvePlayerCharacterName(opts?.playerName);
+
   if (event === 'royal_retinue') {
     return {
       speaker: opts?.bossName ?? ROYAL_RETINUE_BOSS_NAMES[0],
       role: '👑 Special Event · 100% Royal Gold Retinue',
-      quote: `"The Crown's vaults overflow at 100% Royal Gold! By sovereign warrant, my Royal Retinue marches to collect your head — break our gilded shields if you dare claim our 500G war-chest!"`,
+      quote: `"The Crown's vaults overflow at 100% Royal Gold! By sovereign warrant, my Royal Retinue marches to collect ${hero}'s head — break our gilded shields if you dare claim our 500G war-chest!"`,
       accentColor: '#ffd166',
       spotlightHex: 0xffc83d,
       durationSec: 5.8,
@@ -272,7 +319,7 @@ export function getSpecialEventCutscene(
     return {
       speaker: opts?.bossName ?? `Rogue ${elLabel} Wyrm`,
       role: `🥚 Special Event · 3-Way Dragon Intrusion`,
-      quote: `"The sky splits as a wild ${elLabel} Wyrm swoops down to guard its egg — neither your dead nor the town shall be spared!"`,
+      quote: `"The sky splits as a wild ${elLabel} Wyrm swoops down to guard its egg — neither ${hero}'s dead nor the town shall be spared!"`,
       accentColor,
       spotlightHex,
       durationSec: 5.6,
@@ -295,7 +342,7 @@ export function getSpecialEventCutscene(
     return {
       speaker: opts?.bossName ?? 'Rare Temple Archmage',
       role: '👁 Special Event · Arcane Uprising',
-      quote: `"Kneel before forbidden arcana! By shattered sigil, your own horde turns upon its master — UPRISING!${turnedClause}"`,
+      quote: `"Kneel before forbidden arcana, ${hero}! By shattered sigil, your own horde turns upon its master — UPRISING!${turnedClause}"`,
       accentColor: '#df78ff',
       spotlightHex: 0xff2e68,
       durationSec: 5.6,
@@ -307,7 +354,7 @@ export function getSpecialEventCutscene(
     return {
       speaker: opts?.bossName ?? 'Vexor the Bone Usurper',
       role: '💀 Special Event · Rival Necromancer',
-      quote: `"You dare claim these graves as yours?! My legion rises in crimson fire — let our hordes decide the true Sovereign of the Dead!"`,
+      quote: `"You dare claim these graves as yours, ${hero}?! My legion rises in crimson fire — let our hordes decide the true Sovereign of the Dead!"`,
       accentColor: '#ff4d6d',
       spotlightHex: 0xff3864,
       durationSec: 5.8,
@@ -315,10 +362,34 @@ export function getSpecialEventCutscene(
     };
   }
 
+  if (event === 'two_headed_ogre') {
+    return {
+      speaker: opts?.bossName ?? TWO_HEADED_OGRE_BOSS_NAMES[0],
+      role: '👹 Special Event · Two-Headed Cyclops Ogre',
+      quote: `"LEFT HEAD SEES BONES! — RIGHT HEAD SMASHES BONES! Both of our single eyes lock upon you, ${hero} — our goblin camp eats tonight!"`,
+      accentColor: '#ff9457',
+      spotlightHex: 0xff7c38,
+      durationSec: 5.8,
+      zoomFrustum: 14.2,
+    };
+  }
+
+  if (event === 'hill_giant_king') {
+    return {
+      speaker: opts?.bossName ?? HILL_GIANT_KING_BOSS_NAMES[0],
+      role: '🏔 Special Event · Hill Giant King',
+      quote: `"${hero} MARCHES ON MY MOUNTAIN?! One sweep of my greatclub flattens your whole army into gravel — tremble before the Hill Giant King!"`,
+      accentColor: '#e2cba0',
+      spotlightHex: 0xd8be8c,
+      durationSec: 5.8,
+      zoomFrustum: 14.6,
+    };
+  }
+
   return {
     speaker: 'The Canopy Swarm',
     role: '🐿 Special Event · Woodland Squirrel Ambush',
-    quote: `"Hundreds of glowing amber eyes gleam from the towering boughs — feral woodland squirrels rain from the trees!"`,
+    quote: `"Hundreds of glowing amber eyes gleam from the towering boughs as feral woodland squirrels rain down upon ${hero}!"`,
     accentColor: '#8df078',
     spotlightHex: 0xffb824,
     durationSec: 5.4,
@@ -397,8 +468,35 @@ export function pickSpecialEventForNode(params: {
     return {};
   }
 
+  if (townTheme === 'cave') {
+    if (hash < 52) {
+      return { event: 'two_headed_ogre' };
+    }
+    return {};
+  }
+
+  if (townTheme === 'mountain') {
+    // Dragon Intrusions stay rare (10%, Realm 2+); Hill Giant King is the signature Mountain Special Event!
+    if (
+      realmLevel >= DRAGON_ENCOUNTER_RARITY.minRealmLevel &&
+      hash < DRAGON_ENCOUNTER_RARITY.intrusionHashThreshold
+    ) {
+      const elements: DragonElement[] = ['fire', 'ice', 'lightning'];
+      return {
+        event: 'dragon_intrusion',
+        dragonElement: elements[(seed + tier + realmLevel) % elements.length],
+      };
+    }
+    if (hash < 54) {
+      return { event: 'hill_giant_king' };
+    }
+    if (hash < 70) {
+      return { event: 'rival_necromancer' };
+    }
+    return {};
+  }
+
   if (
-    townTheme === 'mountain' ||
     townTheme === 'fire' ||
     townTheme === 'ice' ||
     townTheme === 'lightning'

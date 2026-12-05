@@ -50,11 +50,32 @@ export interface MenuGamepadEvent {
 
 const SQRT2_INV = Math.SQRT1_2;
 
+export type MenuShortcutAction = 'pause' | 'skill_tree' | 'map' | 'character';
+
+export const MENU_SHORTCUT_KEYS = {
+  pause: 'Escape',
+  skillTree: 'KeyP',
+  map: 'KeyM',
+  character: 'KeyC',
+} as const;
+
+export function resolveMenuShortcutAction(
+  code: string,
+  mods?: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }
+): MenuShortcutAction | null {
+  if (code === MENU_SHORTCUT_KEYS.pause) return 'pause';
+  if (mods?.ctrlKey || mods?.metaKey || mods?.altKey) return null;
+  if (code === MENU_SHORTCUT_KEYS.skillTree) return 'skill_tree';
+  if (code === MENU_SHORTCUT_KEYS.map) return 'map';
+  if (code === MENU_SHORTCUT_KEYS.character) return 'character';
+  return null;
+}
+
 /**
  * Unified Web Gamepad API (Primary) + Keyboard/Mouse fallback.
  * - Right Click (RMB) & Right Bumper (RB): Teleport
  * - Middle Mouse Button (MMB), Shift & Left Trigger (LT): Bone Shield
- * - Escape & Gamepad Start: Pause Menu with Run Progress Map
+ * - P: Skill Tree · M: Map · C: Character Screen · Escape / Start: Pause Menu
  */
 export class InputManager {
   private readonly keys = new Set<string>();
@@ -78,8 +99,10 @@ export class InputManager {
   private zoomPinchTarget: number | null = null;
   private zoomResetQueued = false;
 
-  // External pause, character sheet & telemetry bookmark callbacks (Escape/P/Start, C & F8)
+  // External menu & telemetry bookmark callbacks (Escape/Start=Pause, P=Skill Tree, M=Map, C=Character, F8=Bookmark)
   public onPauseToggle: (() => void) | null = null;
+  public onSkillTreeToggle: (() => void) | null = null;
+  public onMapToggle: (() => void) | null = null;
   public onCharacterToggle: (() => void) | null = null;
   public onBookmarkPressed: (() => void) | null = null;
 
@@ -395,18 +418,18 @@ export class InputManager {
     }
     const code = e.code;
 
-    if (code === 'Escape' || code === 'KeyP') {
+    const menuAction = resolveMenuShortcutAction(code, {
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+    });
+    if (menuAction) {
       e.preventDefault();
-      if (!e.repeat && this.onPauseToggle) {
-        this.onPauseToggle();
-      }
-      return;
-    }
-
-    if (code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      if (!e.repeat && this.onCharacterToggle) {
-        this.onCharacterToggle();
+      if (!e.repeat) {
+        if (menuAction === 'pause') this.onPauseToggle?.();
+        else if (menuAction === 'skill_tree') this.onSkillTreeToggle?.();
+        else if (menuAction === 'map') this.onMapToggle?.();
+        else if (menuAction === 'character') this.onCharacterToggle?.();
       }
       return;
     }

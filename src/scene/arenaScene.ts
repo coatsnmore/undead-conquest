@@ -10,8 +10,10 @@ import { AmbientNpcSystem } from './ambientNpcs';
 import {
   BIOME_GROUND_TEXTURE_SPECS,
   CASTLE_RUINS_SET_SPEC,
+  FOREST_ANCIENT_TREE_SPEC,
   getHarmfulTerrainChannelSpec,
   ICE_LIGHT_SNOW_SPEC,
+  isAngleInAncientTreeDoorway,
   sampleTerrainChannelWaypoints,
 } from './biomeSetSpec';
 import {
@@ -19,6 +21,12 @@ import {
   computeStartingGraveyardLayout,
   STARTING_GRAVEYARD_SPEC,
 } from './startingGraveyardSpec';
+import {
+  attachWebGLContextRecovery,
+  disposeObject3DResources,
+  markSceneResourcesForContextRestore,
+  markSharedThreeResource,
+} from './webglLifecycle';
 import type { SpecialEventId, TownTheme } from '../types';
 
 export type ArenaTheme = 'default' | TownTheme;
@@ -53,7 +61,7 @@ interface FloatingCrystalAnim {
   phase: number;
 }
 
-const sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+const sharedBoxGeo = markSharedThreeResource(new THREE.BoxGeometry(1, 1, 1));
 
 function addThemeBox(
   parent: THREE.Object3D,
@@ -126,6 +134,8 @@ export class ArenaScene {
   private floatingCrystals: FloatingCrystalAnim[] = [];
   private graveyardEyes: Array<{ group: THREE.Group; phase: number }> = [];
   private channelFlowMeshes: Array<{ mesh: THREE.Mesh; baseOpacity: number; phase: number; isMagma: boolean }> = [];
+  private ancientTreeFadeMats: THREE.MeshStandardMaterial[] = [];
+  private ancientTreeOpacity = 1.0;
   private stormFlashTimer = 2.2;
   private ambientBoltLine: THREE.Line | null = null;
   private ambientBoltLife = 0;
@@ -152,6 +162,8 @@ export class ArenaScene {
   private readonly windmillRotors: THREE.Object3D[];
   private readonly ambientNpcs: AmbientNpcSystem;
   private elapsed = 0;
+  private contextLost = false;
+  private readonly detachContextRecovery: () => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -420,6 +432,19 @@ export class ArenaScene {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
     window.visualViewport?.addEventListener('resize', this.handleResize);
+    this.detachContextRecovery = attachWebGLContextRecovery(canvas, {
+      onLost: () => {
+        this.contextLost = true;
+        console.warn('[ArenaScene] WebGL context lost — waiting for automatic restore.');
+      },
+      onRestored: () => {
+        this.contextLost = false;
+        markSceneResourcesForContextRestore(this.scene, Object.values(this.themeTextures));
+        this.handleResize();
+        this.renderer.render(this.scene, this.camera);
+        console.info('[ArenaScene] WebGL context restored cleanly.');
+      },
+    });
     this.handleResize();
   }
 
@@ -775,7 +800,7 @@ export class ArenaScene {
       scatterSpecks(125, 2, 5, ['#2f3d2b', '#38343d', '#100e12', '#70685b'], 0.34);
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
+    const tex = markSharedThreeResource(new THREE.CanvasTexture(canvas));
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(22, 22);
@@ -798,11 +823,15 @@ export class ArenaScene {
     this.currentThemeKey = key;
 
     while (this.themeGroup.children.length > 0) {
-      this.themeGroup.remove(this.themeGroup.children[0]);
+      const child = this.themeGroup.children[0];
+      this.themeGroup.remove(child);
+      disposeObject3DResources(child);
     }
     this.firePillars = [];
     this.fireLights = [];
     this.stormClouds = [];
+    this.ancientTreeFadeMats = [];
+    this.ancientTreeOpacity = 1.0;
     this.ambientFlakes = [];
     this.floatingCrystals = [];
     this.graveyardEyes = [];
@@ -1935,6 +1964,40 @@ export class ArenaScene {
         this.themeGroup.add(spire);
       }
       this.buildAmbientParticles('arcane', 44);
+    } else if (event === 'two_headed_ogre') {
+      // Goblin Camp Special Event Scenery: Twin-Skull Cyclops Ogre Totem Pillars & Blazing War-Pits!
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.25;
+        const r = this.arenaRadius + 3.4;
+        const totem = new THREE.Group();
+        totem.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        totem.lookAt(0, 0, 0);
+        addThemeBox(totem, 2.4, 0.9, 2.4, 0, 0.45, 0, 0x3b2c20);
+        addThemeBox(totem, 1.0, 5.2, 1.0, 0, 3.2, 0, 0x523925);
+        // Twin carved cyclops skulls crowning each war totem
+        for (const sx of [-0.65, 0.65]) {
+          addThemeBox(totem, 0.9, 0.9, 0.9, sx, 5.8, 0.15, PALETTE.bone);
+          addThemeBox(totem, 0.34, 0.28, 0.14, sx, 5.85, 0.62, 0xff6b24, 0xff6b24, 2.3);
+        }
+        this.themeGroup.add(totem);
+      }
+      this.buildAmbientParticles('ember', 34);
+    } else if (event === 'hill_giant_king') {
+      // Mountain Special Event Scenery: Towering Giant Crag Monoliths & Planted Greatclub War-Cairns!
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.5;
+        const r = this.arenaRadius + 4.2;
+        const cairn = new THREE.Group();
+        cairn.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+        cairn.lookAt(0, 0, 0);
+        addThemeBox(cairn, 4.2, 2.4, 3.6, 0, 1.2, 0, 0x5a616d);
+        addThemeBox(cairn, 2.8, 5.4 + (i % 2) * 1.8, 2.6, 0, 4.4, -0.2, 0x6f7683);
+        // Giant timber war-club planted into the cairn
+        addThemeBox(cairn, 0.6, 4.8, 0.6, 1.3, 3.2, 0.6, 0x593d24);
+        addThemeBox(cairn, 1.3, 2.0, 1.3, 1.3, 5.8, 0.6, 0x6c4c2f);
+        this.themeGroup.add(cairn);
+      }
+      this.buildAmbientParticles('snow', 40);
     }
   }
 
@@ -2150,8 +2213,159 @@ export class ArenaScene {
       this.themeGroup.add(rock);
     }
 
+    // Single colossal Hollowed-Out Ancient Tree inside the Forest arena (physical barriers + choke points, mostly transparent when inside!)
+    this.buildForestHollowAncientTree();
+
     // Unique Forest Set: Overgrown Old Temple Ruins (mossy broken columns, ruined archways & ancient sanctuary slabs)
     this.buildForestOldTempleRuins();
+  }
+
+  /**
+   * Builds the colossal Hollowed-Out Ancient Forest Tree at FOREST_ANCIENT_TREE_SPEC:
+   * - Thick gnarled curved bark walls creating real choke points & barriers
+   * - Two wide arched root-openings allowing units & the player to enter the hollow trunk cavity
+   * - Towering ancient boughs & canopy whose materials fade smoothly to mostly transparent (0.18) when the player steps inside!
+   */
+  private buildForestHollowAncientTree(): void {
+    const spec = FOREST_ANCIENT_TREE_SPEC;
+    const g = new THREE.Group();
+    g.position.set(spec.centerX, 0, spec.centerZ);
+
+    const makeFadeMat = (color: number, roughness = 0.92, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial => {
+      const m = new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness: 0.05,
+        flatShading: true,
+        emissive,
+        emissiveIntensity,
+        transparent: false,
+        opacity: 1,
+      });
+      this.ancientTreeFadeMats.push(m);
+      return m;
+    };
+
+    const barkMat = makeFadeMat(0x3a281c);
+    const barkDarkMat = makeFadeMat(0x281b12);
+    const mossMat = makeFadeMat(0x2d5430);
+    const leafDarkMat = makeFadeMat(0x1e3f23);
+    const leafMidMat = makeFadeMat(0x2b562f);
+    const leafBrightMat = makeFadeMat(0x386e39);
+
+    // Mossy hollowed interior floor clearing inside the ancient trunk
+    const hollowFloor = new THREE.Mesh(
+      new THREE.CircleGeometry(spec.innerRadius + 0.35, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x223321,
+        roughness: 0.96,
+        flatShading: true,
+      })
+    );
+    hollowFloor.rotation.x = -Math.PI / 2;
+    hollowFloor.position.y = 0.03;
+    g.add(hollowFloor);
+
+    // Subtle glowing emerald life-rune ring inside the hollow trunk sanctuary
+    const lifeRing = new THREE.Mesh(
+      new THREE.RingGeometry(spec.innerRadius - 0.55, spec.innerRadius - 0.28, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x6ce882,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    lifeRing.rotation.x = -Math.PI / 2;
+    lifeRing.position.y = 0.04;
+    g.add(lifeRing);
+
+    const addTreePart = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.MeshStandardMaterial,
+      rotY = 0
+    ): void => {
+      const m = new THREE.Mesh(sharedBoxGeo, mat);
+      m.scale.set(w, h, d);
+      m.position.set(x, y, z);
+      m.rotation.y = rotY;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    };
+
+    // Build curved ring of massive trunk wall segments, leaving two wide arched choke-point doorways open!
+    const segCount = 24;
+    const midR = (spec.innerRadius + spec.outerRadius) * 0.5;
+    const wallThick = spec.outerRadius - spec.innerRadius;
+    const segArcLen = (Math.PI * 2 * midR) / segCount + 0.45;
+    for (let i = 0; i < segCount; i++) {
+      const ang = (i / segCount) * Math.PI * 2 - Math.PI;
+      const inDoorway = isAngleInAncientTreeDoorway(ang, spec);
+      const sx = Math.cos(ang) * midR;
+      const sz = Math.sin(ang) * midR;
+
+      if (inDoorway) {
+        // High arched overhead wooden lintel above each hollow entryway so it looks unmistakably hollowed out!
+        addTreePart(wallThick * 0.95, 2.2, segArcLen, sx, 4.9, sz, barkDarkMat, -ang);
+        addTreePart(wallThick * 0.72, 0.55, segArcLen * 0.9, sx, 6.1, sz, mossMat, -ang);
+      } else {
+        // Solid full-height gnarled ancient bark wall segment + flared outer root buttresses!
+        const wallH = 6.2 + (i % 3) * 0.45;
+        addTreePart(wallThick, wallH, segArcLen, sx, wallH * 0.5, sz, i % 2 === 0 ? barkMat : barkDarkMat, -ang);
+        // Mossy patch hugging the bark
+        addTreePart(wallThick + 0.25, 0.85, segArcLen * 0.65, sx, 1.4 + (i % 2) * 1.1, sz, mossMat, -ang);
+        // Flared outer root buttress anchoring the barrier
+        if (i % 2 === 0) {
+          const rx = Math.cos(ang) * (spec.outerRadius + 0.65);
+          const rz = Math.sin(ang) * (spec.outerRadius + 0.65);
+          addTreePart(1.85, 1.35, 1.15, rx, 0.65, rz, barkDarkMat, -ang);
+        }
+      }
+    }
+
+    // Towering ancient canopy boughs & lush layered foliage crown (all fade smoothly to transparent when inside!)
+    for (let b = 0; b < 6; b++) {
+      const ba = (b / 6) * Math.PI * 2 + 0.25;
+      const bx = Math.cos(ba) * (spec.outerRadius * 0.78);
+      const bz = Math.sin(ba) * (spec.outerRadius * 0.78);
+      addTreePart(4.6, 1.05, 1.35, bx, 6.3, bz, barkMat, -ba);
+      addTreePart(5.6, 2.4, 5.2, Math.cos(ba) * (spec.outerRadius * 0.95), 7.6 + (b % 2) * 0.7, Math.sin(ba) * (spec.outerRadius * 0.95), b % 2 === 0 ? leafMidMat : leafDarkMat, ba);
+    }
+    // Central towering ancient crown
+    addTreePart(9.8, 2.8, 9.6, 0, 8.6, 0, leafDarkMat, 0.3);
+    addTreePart(7.4, 2.4, 7.2, 0.4, 10.6, -0.3, leafMidMat, -0.2);
+    addTreePart(4.8, 1.9, 4.6, -0.3, 12.2, 0.2, leafBrightMat, 0.45);
+
+    this.themeGroup.add(g);
+  }
+
+  /**
+   * Smoothly fades the Hollowed-Out Ancient Forest Tree to mostly transparent (0.18) when the player
+   * steps inside it, and back to solid opaque (1.0) once outside!
+   */
+  public updateAncientTreeTransparency(inside: boolean, dt: number): void {
+    if (this.ancientTreeFadeMats.length === 0) return;
+    const target = inside ? FOREST_ANCIENT_TREE_SPEC.insideOpacity : 1.0;
+    const rate = Math.min(1, Math.max(0.05, dt * 8.5));
+    const next = this.ancientTreeOpacity + (target - this.ancientTreeOpacity) * rate;
+    if (Math.abs(next - this.ancientTreeOpacity) < 0.002 && Math.abs(target - next) < 0.004) {
+      return;
+    }
+    this.ancientTreeOpacity = Math.abs(target - next) < 0.005 ? target : next;
+    const isTrans = this.ancientTreeOpacity < 0.99;
+    for (let i = 0; i < this.ancientTreeFadeMats.length; i++) {
+      const m = this.ancientTreeFadeMats[i];
+      m.opacity = this.ancientTreeOpacity;
+      m.transparent = isTrans;
+      m.depthWrite = !isTrans;
+    }
   }
 
   private buildForestOldTempleRuins(): void {
@@ -3050,8 +3264,22 @@ export class ArenaScene {
     return { x: hit.x, z: hit.z };
   }
 
+  public isContextLost(): boolean {
+    if (this.contextLost) return true;
+    const gl = this.renderer.getContext?.();
+    return Boolean(gl && typeof gl.isContextLost === 'function' && gl.isContextLost());
+  }
+
   public render(): void {
+    if (this.isContextLost()) return;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  public dispose(): void {
+    this.detachContextRecovery();
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
   }
 
   public handleResize = (): void => {

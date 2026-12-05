@@ -167,6 +167,8 @@ export const MAX_TOTAL_TALENT_POINTS = TALENT_ORDER.reduce(
 export interface SaveSlotData {
   slotIndex: number;
   label: string;
+  /** Custom player character name used in all in-game dialogue, chronicles, and the Character Screen. */
+  characterName: string;
   /** True once the player has explicitly named this save slot via the creation/rename dialogue. */
   named: boolean;
   updatedAt: string;
@@ -204,10 +206,14 @@ export function createEmptyTalents(): TalentRanks {
   };
 }
 
+export const DEFAULT_CHARACTER_NAME = 'The Necromancer';
+export const CHARACTER_NAME_MAX_LEN = 24;
+
 export function createEmptySaveSlot(slotIndex: number): SaveSlotData {
   return {
     slotIndex,
     label: `Crypt Slot ${slotIndex + 1}`,
+    characterName: DEFAULT_CHARACTER_NAME,
     named: false,
     updatedAt: new Date().toISOString(),
     talentPoints: 1, // Free starting talent point!
@@ -236,6 +242,25 @@ export function sanitizeSaveSlotName(raw: string): string {
 }
 
 /**
+ * Sanitizes a player character name (trims whitespace, collapses spaces, strips HTML brackets, caps length).
+ */
+export function sanitizeCharacterName(raw: string): string {
+  return raw
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, CHARACTER_NAME_MAX_LEN);
+}
+
+/**
+ * Resolves a safe, non-empty display name for the player's Necromancer character.
+ */
+export function resolvePlayerCharacterName(name?: string | null): string {
+  const clean = typeof name === 'string' ? sanitizeCharacterName(name) : '';
+  return clean || DEFAULT_CHARACTER_NAME;
+}
+
+/**
  * True when a save slot has not yet been given a custom name by the player (new or freshly reset slot).
  */
 export function needsSaveSlotNaming(slot: SaveSlotData): boolean {
@@ -243,16 +268,48 @@ export function needsSaveSlotNaming(slot: SaveSlotData): boolean {
 }
 
 /**
- * Assigns a custom player name to a save slot and persists the store.
- * Returns false if the sanitized name is empty.
+ * Assigns a custom name to a save slot (and optionally sets the player character name) and persists the store.
+ * Returns false if the sanitized slot name is empty.
  */
-export function renameSaveSlot(store: SaveStore, slotIndex: number, rawName: string): boolean {
+export function renameSaveSlot(
+  store: SaveStore,
+  slotIndex: number,
+  rawName: string,
+  rawCharacterName?: string
+): boolean {
   const clean = sanitizeSaveSlotName(rawName);
   if (!clean) return false;
   const idx = Math.max(0, Math.min(2, slotIndex));
   const slot = store.slots[idx];
   slot.label = clean;
+  const cleanChar = rawCharacterName !== undefined ? sanitizeCharacterName(rawCharacterName) : '';
+  if (cleanChar) {
+    slot.characterName = cleanChar;
+  } else if (!slot.characterName || slot.characterName === DEFAULT_CHARACTER_NAME) {
+    slot.characterName = clean;
+  }
+  if (slot.savedRun) {
+    slot.savedRun.playerName = resolvePlayerCharacterName(slot.characterName);
+  }
   slot.named = true;
+  slot.updatedAt = new Date().toISOString();
+  saveStore(store);
+  return true;
+}
+
+/**
+ * Assigns a custom player character name to the specified save slot (updating any active saved run) and persists.
+ * Returns false if the sanitized character name is empty.
+ */
+export function setCharacterName(store: SaveStore, slotIndex: number, rawName: string): boolean {
+  const clean = sanitizeCharacterName(rawName);
+  if (!clean) return false;
+  const idx = Math.max(0, Math.min(2, slotIndex));
+  const slot = store.slots[idx];
+  slot.characterName = clean;
+  if (slot.savedRun) {
+    slot.savedRun.playerName = clean;
+  }
   slot.updatedAt = new Date().toISOString();
   saveStore(store);
   return true;
@@ -307,10 +364,17 @@ export function loadSaveStore(): SaveStore {
         typeof s?.named === 'boolean'
           ? s.named
           : hasLegacyProgress || (typeof s?.label === 'string' && s.label !== `Crypt Slot ${idx + 1}`);
+      const hydratedCharName =
+        typeof s?.characterName === 'string' && sanitizeCharacterName(s.characterName)
+          ? sanitizeCharacterName(s.characterName)
+          : named && typeof s?.label === 'string' && sanitizeCharacterName(s.label)
+            ? sanitizeCharacterName(s.label)
+            : DEFAULT_CHARACTER_NAME;
       return {
         ...createEmptySaveSlot(idx),
         ...s,
         slotIndex: idx,
+        characterName: hydratedCharName,
         named,
         talents: { ...createEmptyTalents(), ...(s?.talents ?? {}) },
         highScores: Array.isArray(s?.highScores) ? s.highScores : [],

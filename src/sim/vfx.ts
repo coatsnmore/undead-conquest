@@ -659,6 +659,96 @@ export class VfxSystem {
     }
   }
 
+  /**
+   * Wide sweeping cone-shaped shockwave VFX for the Hill Giant King's colossal greatclub swing!
+   * Renders a glowing ground-hugging cone sector wedge oriented along `facingRad` plus sweeping dust & rock arcs.
+   */
+  public spawnClubSweepConeVfx(
+    x: number,
+    z: number,
+    facingRad: number,
+    range: number,
+    halfAngleRad: number,
+    primaryHex = 0xe2cba0,
+    dustHex = 0x8b7d6b
+  ): void {
+    const sweepSpan = halfAngleRad * 2;
+    // CircleGeometry lies in XY; rotateX(-PI/2) maps local +X -> world +X and local +Y -> world -Z.
+    // Facing dir is (sin(facing), cos(facing)), which corresponds to angle atan2(-cos(facing), sin(facing)) = facing - PI/2 in XY!
+    const centerTheta = Math.atan2(-Math.cos(facingRad), Math.sin(facingRad));
+    const coneGeo = new THREE.CircleGeometry(range, 22, centerTheta - halfAngleRad, sweepSpan);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: 0.44,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+    coneMesh.position.set(x, 0.08, z);
+    this.scene.add(coneMesh);
+    this.transients.push({ mesh: coneMesh, life: 0.52, maxLife: 0.52, baseOpacity: 0.44 });
+
+    // Outer sweeping shockwave arc rim
+    const arcGeo = new THREE.RingGeometry(
+      Math.max(0.4, range - 0.75),
+      range + 0.15,
+      22,
+      1,
+      centerTheta - halfAngleRad,
+      sweepSpan
+    );
+    arcGeo.rotateX(-Math.PI / 2);
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: 0xffe4a3,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+    arcMesh.position.set(x, 0.12, z);
+    this.scene.add(arcMesh);
+    this.transients.push({ mesh: arcMesh, life: 0.46, maxLife: 0.46, baseOpacity: 0.72 });
+
+    // Sweeping boulders & dust clods blasting across the cone arc
+    const clodCount = 18;
+    for (let i = 0; i < clodCount; i++) {
+      const t = i / Math.max(1, clodCount - 1);
+      const a = facingRad - halfAngleRad + t * sweepSpan;
+      const dist = range * (0.35 + Math.random() * 0.65);
+      const px = x + Math.sin(a) * dist;
+      const pz = z + Math.cos(a) * dist;
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? primaryHex : dustHex,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const mesh = new THREE.Mesh(bloodChunkGeo, mat);
+      mesh.position.set(px, 0.3, pz);
+      mesh.scale.setScalar(1.25 + Math.random() * 0.9);
+      this.scene.add(mesh);
+      const life = 0.55 + Math.random() * 0.35;
+      this.particles.push({
+        x: px,
+        y: 0.3,
+        z: pz,
+        vx: Math.sin(a) * (3.2 + Math.random() * 3.8),
+        vy: 3.4 + Math.random() * 3.8,
+        vz: Math.cos(a) * (3.2 + Math.random() * 3.8),
+        life,
+        maxLife: life,
+        mesh,
+        gravity: 13.5,
+        spinX: (Math.random() - 0.5) * 10,
+        spinY: (Math.random() - 0.5) * 10,
+        bounce: true,
+        fadeOpacity: true,
+      });
+    }
+  }
+
   public spawnFloatText(x: number, y: number, z: number, text: string, color: string): void {
     if (this.floatingTexts.length > 42) return;
     const el = document.createElement('div');

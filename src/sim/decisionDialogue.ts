@@ -1,3 +1,4 @@
+import { resolvePlayerCharacterName } from '../core/progression';
 import type { CampaignNode, DragonElement, TownTheme, UnitKind } from '../types';
 
 export type DecisionDialogueKind =
@@ -6,7 +7,9 @@ export type DecisionDialogueKind =
   | 'omniking_decision'
   | 'rival_decision'
   | 'archmage_decision'
-  | 'squirrel_decision';
+  | 'squirrel_decision'
+  | 'ogre_decision'
+  | 'hill_giant_decision';
 
 export interface DecisionDialogueBeat {
   speaker: string;
@@ -78,6 +81,8 @@ export function resolveDecisionDialogueKind(
   if (node.specialEvent === 'rival_necromancer') return 'rival_decision';
   if (node.specialEvent === 'arcane_uprising') return 'archmage_decision';
   if (node.specialEvent === 'forest_squirrels') return 'squirrel_decision';
+  if (node.specialEvent === 'two_headed_ogre') return 'ogre_decision';
+  if (node.specialEvent === 'hill_giant_king') return 'hill_giant_decision';
   return null;
 }
 
@@ -87,9 +92,11 @@ export function buildDecisionDialogueScript(params: {
   bossKind: UnitKind;
   townTheme: TownTheme;
   dragonElement?: DragonElement;
+  playerName?: string;
 }): DecisionDialogueScript {
-  const { kind, bossName, bossKind, townTheme, dragonElement } = params;
+  const { kind, bossName, bossKind, townTheme, dragonElement, playerName } = params;
   const name = bossName || 'Fallen Sovereign';
+  const hero = resolvePlayerCharacterName(playerName);
 
   if (kind === 'dragon_decision') {
     const el: DragonElement =
@@ -110,12 +117,12 @@ export function buildDecisionDialogueScript(params: {
         {
           speaker: name,
           role: '🐉 Dragon Parley · Fate Awaits',
-          quote: `"My wings are broken, Necromancer... Bind my ${elWord} soul to fly beside your horde, or tear out my heart for raw power. Choose!"`,
+          quote: `"My wings are broken, ${hero}... Bind my ${elWord} soul to fly beside your horde, or tear out my heart for raw power. Choose!"`,
           speakerSide: 'boss',
           accentColor: accent,
         },
         {
-          speaker: 'The Necromancer',
+          speaker: hero,
           role: '💀 Sovereign of the Dead · Your Decision',
           quote: `"An ancient ${elWord} wyrm kneeling at my feet... Shall you soar as my Undead Dragon Lieutenant, or fuel my grimoire in ash?"`,
           speakerSide: 'player',
@@ -137,12 +144,12 @@ export function buildDecisionDialogueScript(params: {
         {
           speaker: name,
           role: '👑 The Eternal Throne · Final Parley',
-          quote: `"Fire, Frost, Storm, and Arcana... even all four bent before your legion. Take the Omnicrown — ten realms now kneel to undeath."`,
+          quote: `"Fire, Frost, Storm, and Arcana... even all four bent before ${hero}'s legion. Take the Omnicrown — ten realms now kneel to undeath."`,
           speakerSide: 'boss',
           accentColor: '#ffe07a',
         },
         {
-          speaker: 'The Necromancer',
+          speaker: hero,
           role: '💀 Eternal Conqueror',
           quote: `"Your throne of gold fades to bone and starlight, Aurelius. Every soul across all ten realms answers to me now."`,
           speakerSide: 'player',
@@ -180,12 +187,12 @@ export function buildDecisionDialogueScript(params: {
         {
           speaker: name,
           role: '👑 Dethroned Sovereign · Crown Parley',
-          quote: `"My banners lie in ruin and my guard is dust... Claim whichever Sovereign Boon of my crown you deem worthy, conqueror."`,
+          quote: `"My banners lie in ruin and my guard is dust... Claim whichever Sovereign Boon of my crown you deem worthy, ${hero}."`,
           speakerSide: 'boss',
           accentColor: accent,
         },
         {
-          speaker: 'The Necromancer',
+          speaker: hero,
           role: '💀 Sovereign of the Dead · Choose Your Boon',
           quote: `"Your kingdom falls, yet your magic endures within my grasp. Let your royal boon forge my path to the next realm!"`,
           speakerSide: 'player',
@@ -207,12 +214,12 @@ export function buildDecisionDialogueScript(params: {
         {
           speaker: name,
           role: '💀 Fallen Rival · Necrotic Parley',
-          quote: `"Impossible... your dead overpowered my crimson legion! My grimoire and phylactery are yours — wield my dark magic well."`,
+          quote: `"Impossible... ${hero}'s dead overpowered my crimson legion! My grimoire and phylactery are yours — wield my dark magic well."`,
           speakerSide: 'boss',
           accentColor: '#ff4d6d',
         },
         {
-          speaker: 'The Necromancer',
+          speaker: hero,
           role: '💀 True Lord of the Dead',
           quote: `"There can be only one Sovereign of the Grave. Your forbidden pages will strengthen my own undead dominion."`,
           speakerSide: 'player',
@@ -234,14 +241,68 @@ export function buildDecisionDialogueScript(params: {
         {
           speaker: name,
           role: '👁 Defeated Archmage · Sanctum Parley',
-          quote: `"Even my Uprising curse could not break your hold over the grave... Take my Archmage Grimoire from the sanctum vault."`,
+          quote: `"Even my Uprising curse could not break ${hero}'s hold over the grave... Take my Archmage Grimoire from the sanctum vault."`,
           speakerSide: 'boss',
           accentColor: '#df78ff',
         },
         {
-          speaker: 'The Necromancer',
+          speaker: hero,
           role: '💀 Sovereign of the Dead',
           quote: `"No mortal sigil commands my horde. Your arcane mastery now serves the march of undeath!"`,
+          speakerSide: 'player',
+          accentColor: '#78e08f',
+        },
+      ],
+    };
+  }
+
+  if (kind === 'ogre_decision') {
+    return {
+      kind: 'ogre_decision',
+      durationSec: DECISION_DIALOGUE_DURATION_SEC,
+      beatSplitSec: DECISION_DIALOGUE_SPLIT_SEC,
+      bossKind: 'two_headed_ogre',
+      townTheme,
+      spotlightHex: 0xff7c38,
+      beats: [
+        {
+          speaker: name,
+          role: '👹 Two-Headed Cyclops Ogre · Goblin Camp Parley',
+          quote: `"LEFT HEAD: Ouch, ${hero} strong! — RIGHT HEAD: If you raise us back up, we smash YOUR enemies instead! Choose!"`,
+          speakerSide: 'boss',
+          accentColor: '#ff9457',
+        },
+        {
+          speaker: hero,
+          role: '💀 Sovereign of the Dead',
+          quote: `"Two brute skulls and double the fury... Shall I bind you into my horde, or strip this goblin camp to the bone?"`,
+          speakerSide: 'player',
+          accentColor: '#78e08f',
+        },
+      ],
+    };
+  }
+
+  if (kind === 'hill_giant_decision') {
+    return {
+      kind: 'hill_giant_decision',
+      durationSec: DECISION_DIALOGUE_DURATION_SEC,
+      beatSplitSec: DECISION_DIALOGUE_SPLIT_SEC,
+      bossKind: 'hill_giant_king',
+      townTheme,
+      spotlightHex: 0xd8be8c,
+      beats: [
+        {
+          speaker: name,
+          role: '🏔 Hill Giant King · Mountain Crown Parley',
+          quote: `"*CRASH!* My greatclub yields to ${hero}... Bind my giant frame to your legion, and no army shall stand before our sweep!"`,
+          speakerSide: 'boss',
+          accentColor: '#e2cba0',
+        },
+        {
+          speaker: hero,
+          role: '💀 Sovereign of the Dead',
+          quote: `"A towering titan of the crags swinging ruin across the battlefield... Decide your fate — serve in undeath, or surrender your mountain spoils."`,
           speakerSide: 'player',
           accentColor: '#78e08f',
         },
@@ -260,12 +321,12 @@ export function buildDecisionDialogueScript(params: {
       {
         speaker: name,
         role: '🐿 Crowned Squirrel King · Forest Parley',
-        quote: `"*Chitter-chitter!* Your bones outlasted the entire canopy swarm! Take our Golden Acorn Hoard, dread lord — the woods yield!"`,
+        quote: `"*Chitter-chitter!* ${hero}'s bones outlasted the entire canopy swarm! Take our Golden Acorn Hoard, ${hero} — the woods yield!"`,
         speakerSide: 'boss',
         accentColor: '#ffd166',
       },
       {
-        speaker: 'The Necromancer',
+        speaker: hero,
         role: '💀 Sovereign of the Dead',
         quote: `"Fierce little monarch of the boughs... Your golden spoils will hasten my legion across the frontier."`,
         speakerSide: 'player',

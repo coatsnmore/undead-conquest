@@ -201,6 +201,42 @@ export function resolveBossSoulSpec(
     };
   }
 
+  if (bossKind === 'two_headed_ogre') {
+    return {
+      theme: 'fire',
+      explosionKind: 'fire',
+      label: 'Twin-Cyclops Ogre Soul',
+      pickupToast: 'TWIN-HEADED OGRE SOUL CLAIMED!',
+      primaryHex: 0xff7c38,
+      secondaryHex: 0x8fd458,
+      cssColor: '#ff9457',
+      orbScale: 1.18,
+      pickupRadius: 2.2,
+      magnetRadius: 4.2,
+      autoAbsorbStream: false,
+      isKingSoul: false,
+      neverDespawns: true,
+    };
+  }
+
+  if (bossKind === 'hill_giant_king') {
+    return {
+      theme: 'champion',
+      explosionKind: 'warlord',
+      label: 'Hill Giant King Crag-Soul',
+      pickupToast: 'HILL GIANT KING SOUL CLAIMED!',
+      primaryHex: 0xd8be8c,
+      secondaryHex: 0xffe4a3,
+      cssColor: '#e2cba0',
+      orbScale: 1.24,
+      pickupRadius: 2.25,
+      magnetRadius: 4.3,
+      autoAbsorbStream: false,
+      isKingSoul: false,
+      neverDespawns: true,
+    };
+  }
+
   // Town Champions / Standard Kings inherit elemental fire/ice/lightning town flavor if present
   if (townTheme === 'fire') {
     return {

@@ -5,8 +5,9 @@ import {
   type ShopMarketActorKind,
   type ShopTownThemeConfig,
 } from './shopSceneLayout';
+import { markSharedThreeResource } from './webglLifecycle';
 
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const boxGeo = markSharedThreeResource(new THREE.BoxGeometry(1, 1, 1));
 
 function addBox(
   parent: THREE.Object3D,

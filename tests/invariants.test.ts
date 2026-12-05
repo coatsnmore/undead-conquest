@@ -646,7 +646,7 @@ describe('Mountain Town & Special Events Invariants', () => {
   });
 
   it('Region maps guarantee labeled Special Events with matching themes, rewards & Dragon Egg option', () => {
-    assert.equal(Object.keys(SPECIAL_EVENT_META).length, 4);
+    assert.equal(Object.keys(SPECIAL_EVENT_META).length, 6);
     for (const tiers of [3, 5, 7] as const) {
       const nodes = generateKingdomMap('fire', 'King Test', 1, tiers);
       const eventNodes = nodes.filter((n) => Boolean(n.specialEvent));
@@ -1132,10 +1132,12 @@ describe('Mountain Town & Special Events Invariants', () => {
       'Compass rose must fit strictly within the parchment map'
     );
 
-    const warRoomSvg = buildWarRoomBackgroundSvg();
-    assert.ok(warRoomSvg.includes('warroom-floor'), 'War-room background must include a floor beneath the table');
-    assert.ok(warRoomSvg.includes('warroom-chair'), 'War-room background must include a chair nearby');
-    assert.ok(warRoomSvg.includes('warroom-roaring-fire'), 'War-room background must include a roaring fireplace');
+    const warRoomSvg = buildWarRoomBackgroundSvg({ skeletons: 12, golems: 1, dragons: 1, zombieKings: 1 });
+    assert.ok(warRoomSvg.includes('outdoor-camp-ground'), 'Map background must be an outdoor moonlit camp clearing');
+    assert.ok(warRoomSvg.includes('outdoor-campfire'), 'Map fire must come from an outdoor campfire, not a hearth');
+    assert.ok(warRoomSvg.includes('outdoor-horde'), 'Map screen must display the player undead horde in the background');
+    assert.equal(warRoomSvg.toLowerCase().includes('chair'), false, 'Outdoor map camp must have no chairs');
+    assert.equal(warRoomSvg.toLowerCase().includes('hearth'), false, 'Outdoor map camp must use a campfire, not a hearth');
 
     // 14. Talent Tree graveyard backdrop includes buried skeleton, buried treasure chest, graveyard gates & abandoned shovel
     const undergroundSvg = buildTalentTreeUndergroundArtSvg(TALENT_TREE_CANVAS.soilY);

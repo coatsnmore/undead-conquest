@@ -11,8 +11,9 @@ import {
   type ShopTownThemeConfig,
 } from './shopSceneLayout';
 import { ShopMarketCrowd } from './shopMarketCrowd';
+import { disposeObject3DResources, markSharedThreeResource } from './webglLifecycle';
 
-const sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+const sharedBoxGeo = markSharedThreeResource(new THREE.BoxGeometry(1, 1, 1));
 
 function addBox(
   parent: THREE.Object3D,
@@ -826,5 +827,6 @@ export class ShopScene3D {
 
   public dispose(): void {
     this.scene.remove(this.root);
+    disposeObject3DResources(this.root);
   }
 }

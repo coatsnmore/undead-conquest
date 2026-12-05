@@ -713,136 +713,232 @@ export function buildParchmentCartographySvg(params: {
   `;
 }
 
+export interface OutdoorCampHordeOptions {
+  skeletons?: number;
+  golems?: number;
+  dragons?: number;
+  zombieKings?: number;
+}
+
+export const ELEMENTAL_MAP_GLOW_COLORS: Record<string, string> = {
+  fire: '#ff8c38',
+  ice: '#6ec9f0',
+  lightning: '#c792ff',
+  forest: '#78e08f',
+  temple: '#e07aff',
+  cave: '#f2be54',
+  mountain: '#a8d4f5',
+  neutral: '#f0d8a8',
+  omni: '#ffe07a',
+};
+
+export function getElementalMapGlowColor(theme: string): string {
+  return ELEMENTAL_MAP_GLOW_COLORS[theme] ?? ELEMENTAL_MAP_GLOW_COLORS.neutral;
+}
+
 /**
- * Generates the atmospheric War-Room Study SVG scene behind the wooden war table:
- * - Stone castle study wall + roaring hearth fireplace with animated flames & embers in the background
- * - Perspective stone flagstone floor + crimson-gold study rug underneath the table
- * - Carved dark-oak gothic chair angled nearby on the floor
+ * Generates the outdoor moonlit Necromancer War-Camp SVG scene behind the map table:
+ * - Open starry night sky, crescent moon, distant hills, gnarled dead trees & hillside tombstones
+ * - Natural dark outdoor earth & grass clearing (NO indoor walls, NO hearth, NO chairs)
+ * - Crackling outdoor stone-ringed CAMPFIRE with stacked charred logs, flickering flames & rising sparks
+ * - The player's Undead Horde (Skeleton Warriors/Archers, Golems, Undead Dragons & Zombified Kings with glowing emerald eyes)
+ *   gathered in the background around the campfire!
  */
-export function buildWarRoomBackgroundSvg(): string {
+export function buildWarRoomBackgroundSvg(horde?: OutdoorCampHordeOptions): string {
+  const skelCount = Math.max(6, Math.min(12, Math.round((horde?.skeletons ?? 10) * 0.6)));
+  const golemCount = Math.max(0, Math.min(2, horde?.golems ?? 0));
+  const dragonCount = Math.max(0, Math.min(2, horde?.dragons ?? 0));
+  const zKingCount = Math.max(0, Math.min(2, horde?.zombieKings ?? 0));
+
+  const skelCoords: Array<[number, number, number]> = [
+    [230, 295, 0.96],
+    [340, 272, 0.88],
+    [455, 286, 0.94],
+    [560, 266, 0.86],
+    [645, 290, 0.92],
+    [960, 288, 0.92],
+    [1050, 266, 0.86],
+    [1155, 284, 0.95],
+    [1265, 270, 0.88],
+    [1375, 296, 0.96],
+    [155, 320, 1.02],
+    [1445, 322, 1.02],
+  ];
+  const skeletonSvgs = skelCoords
+    .slice(0, skelCount)
+    .map(([sx, sy, sc], idx) => {
+      const spearSide = idx % 2 === 0 ? 22 : -22;
+      return `
+        <g class="camp-horde-unit" transform="translate(${sx}, ${sy}) scale(${sc.toFixed(2)})">
+          <ellipse cx="0" cy="46" rx="18" ry="6" fill="#05080a" opacity="0.65" />
+          <path d="M -14 44 L -11 8 L 0 -6 L 11 8 L 14 44 Z" fill="#182024" stroke="#2c3a3e" stroke-width="1.5" />
+          <circle cx="0" cy="-16" r="10" fill="#232c30" stroke="#3c4c4f" stroke-width="1.5" />
+          <circle cx="-3.6" cy="-16" r="2.1" fill="#78e08f" />
+          <circle cx="3.6" cy="-16" r="2.1" fill="#78e08f" />
+          <line x1="${spearSide}" y1="-44" x2="${spearSide}" y2="44" stroke="#2d383b" stroke-width="3" />
+          <polygon points="${spearSide},-54 ${spearSide - 5},-40 ${spearSide + 5},-40" fill="#5e7872" />
+        </g>
+      `;
+    })
+    .join('');
+
+  const golemPositions: Array<[number, number]> = [
+    [405, 245],
+    [1195, 245],
+  ];
+  const golemSvgs = golemPositions
+    .slice(0, Math.max(1, golemCount))
+    .map(
+      ([gx, gy]) => `
+        <g class="camp-horde-golem" transform="translate(${gx}, ${gy})">
+          <ellipse cx="0" cy="54" rx="34" ry="10" fill="#05080a" opacity="0.7" />
+          <path d="M -28 52 L -34 -8 L -14 -30 L 14 -30 L 34 -8 L 28 52 Z" fill="#1d2226" stroke="#3b444a" stroke-width="2" />
+          <rect x="-13" y="-44" width="26" height="20" rx="4" fill="#252c31" stroke="#455158" stroke-width="1.5" />
+          <circle cx="-5" cy="-34" r="2.6" fill="#62e688" />
+          <circle cx="5" cy="-34" r="2.6" fill="#62e688" />
+          <circle cx="0" cy="-8" r="5" fill="#78e08f" opacity="0.75" />
+        </g>
+      `
+    )
+    .join('');
+
+  const dragonPositions: Array<[number, number, number]> = [
+    [265, 196, 1],
+    [1335, 196, -1],
+  ];
+  const dragonSvgs = dragonPositions
+    .slice(0, dragonCount)
+    .map(
+      ([dx, dy, flip]) => `
+        <g class="camp-horde-dragon" transform="translate(${dx}, ${dy}) scale(${flip}, 1)">
+          <path d="M -110 -34 Q -68 -88 -16 -36 L -6 -10 Q -48 -18 -96 14 Z" fill="#13191e" stroke="#365947" stroke-width="2" />
+          <path d="M 110 -34 Q 68 -88 16 -36 L 6 -10 Q 48 -18 96 14 Z" fill="#13191e" stroke="#365947" stroke-width="2" />
+          <path d="M -22 40 L -14 -28 L 0 -52 L 14 -28 L 22 40 Z" fill="#182126" stroke="#44735a" stroke-width="1.8" />
+          <circle cx="-5" cy="-36" r="2.6" fill="#78e08f" />
+          <circle cx="5" cy="-36" r="2.6" fill="#78e08f" />
+        </g>
+      `
+    )
+    .join('');
+
+  const zKingSvgs =
+    zKingCount > 0
+      ? `
+        <g class="camp-horde-zking" transform="translate(1095, 252)">
+          <path d="M -24 44 L -20 -6 L 20 -6 L 24 44 Z" fill="#192124" stroke="#3c5c4a" stroke-width="1.6" />
+          <path d="M -12 -32 L -8 -44 L 0 -36 L 8 -44 L 12 -32 Z" fill="#d4b36c" opacity="0.82" />
+          <circle cx="-4" cy="-24" r="2.2" fill="#78e08f" />
+          <circle cx="4" cy="-24" r="2.2" fill="#78e08f" />
+        </g>
+      `
+      : '';
+
   return `
-    <svg class="warroom-scene-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <svg class="warroom-scene-svg" id="outdoor-camp-scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
-        <radialGradient id="hearthGlow" cx="50%" cy="18%" r="54%">
-          <stop offset="0%" stop-color="#ff8a2b" stop-opacity="0.44" />
-          <stop offset="40%" stop-color="#b84214" stop-opacity="0.2" />
-          <stop offset="100%" stop-color="#0d0a0c" stop-opacity="0" />
+        <linearGradient id="nightSkyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#070a12" />
+          <stop offset="55%" stop-color="#111926" />
+          <stop offset="100%" stop-color="#1b242c" />
+        </linearGradient>
+        <linearGradient id="campGroundGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#151c17" />
+          <stop offset="45%" stop-color="#101512" />
+          <stop offset="100%" stop-color="#090c0b" />
+        </linearGradient>
+        <radialGradient id="campfireGlow" cx="50%" cy="32%" r="48%">
+          <stop offset="0%" stop-color="#ff9436" stop-opacity="0.54" />
+          <stop offset="35%" stop-color="#d94f18" stop-opacity="0.24" />
+          <stop offset="72%" stop-color="#5c210e" stop-opacity="0.08" />
+          <stop offset="100%" stop-color="#090c0b" stop-opacity="0" />
         </radialGradient>
-        <linearGradient id="studyWallGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="#191418" />
-          <stop offset="100%" stop-color="#261c19" />
-        </linearGradient>
-        <linearGradient id="studyFloorGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="#1e1715" />
-          <stop offset="100%" stop-color="#0f0c0d" />
-        </linearGradient>
-        <radialGradient id="floorFireReflect" cx="50%" cy="0%" r="72%">
-          <stop offset="0%" stop-color="#ff7b24" stop-opacity="0.22" />
-          <stop offset="55%" stop-color="#7a2c10" stop-opacity="0.08" />
-          <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+        <radialGradient id="moonHaloGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#d8ecff" stop-opacity="0.45" />
+          <stop offset="45%" stop-color="#7fa8cc" stop-opacity="0.14" />
+          <stop offset="100%" stop-color="#070a12" stop-opacity="0" />
         </radialGradient>
       </defs>
 
-      <!-- Back Stone Castle Study Wall -->
-      <rect x="0" y="0" width="1600" height="250" fill="url(#studyWallGrad)" />
-      <g stroke="#0e0b0d" stroke-width="2" opacity="0.45">
-        <line x1="0" y1="62" x2="1600" y2="62" />
-        <line x1="0" y1="126" x2="1600" y2="126" />
-        <line x1="0" y1="190" x2="1600" y2="190" />
-        <line x1="160" y1="0" x2="160" y2="62" />
-        <line x1="360" y1="62" x2="360" y2="126" />
-        <line x1="210" y1="126" x2="210" y2="190" />
-        <line x1="1240" y1="0" x2="1240" y2="62" />
-        <line x1="1380" y1="62" x2="1380" y2="126" />
-        <line x1="1180" y1="126" x2="1180" y2="190" />
+      <!-- Open Moonlit Starry Night Sky (Outside) -->
+      <rect x="0" y="0" width="1600" height="320" fill="url(#nightSkyGrad)" />
+      <g fill="#e4f0ff" opacity="0.72">
+        <circle cx="95" cy="48" r="1.4" /><circle cx="188" cy="84" r="1.8" /><circle cx="290" cy="42" r="1.2" />
+        <circle cx="430" cy="64" r="1.6" /><circle cx="540" cy="34" r="1.3" /><circle cx="675" cy="72" r="1.5" />
+        <circle cx="920" cy="46" r="1.6" /><circle cx="1040" cy="78" r="1.2" /><circle cx="1170" cy="36" r="1.7" />
+        <circle cx="1310" cy="68" r="1.4" /><circle cx="1460" cy="44" r="1.8" /><circle cx="1520" cy="96" r="1.3" />
       </g>
 
-      <!-- Stone Flagstone Floor & Perspective Grout Lines -->
-      <g id="warroom-floor">
-        <rect x="0" y="248" width="1600" height="652" fill="url(#studyFloorGrad)" />
-        <rect x="0" y="248" width="1600" height="652" fill="url(#floorFireReflect)" />
-        <g stroke="#362c28" stroke-width="1.6" opacity="0.34">
-          <line x1="0" y1="310" x2="1600" y2="310" />
-          <line x1="0" y1="400" x2="1600" y2="400" />
-          <line x1="0" y1="515" x2="1600" y2="515" />
-          <line x1="0" y1="655" x2="1600" y2="655" />
-          <line x1="0" y1="815" x2="1600" y2="815" />
-          <line x1="320" y1="248" x2="40" y2="900" />
-          <line x1="560" y1="248" x2="340" y2="900" />
-          <line x1="800" y1="248" x2="800" y2="900" />
-          <line x1="1040" y1="248" x2="1260" y2="900" />
-          <line x1="1280" y1="248" x2="1560" y2="900" />
+      <!-- Crescent Moon & Halo -->
+      <circle cx="210" cy="96" r="105" fill="url(#moonHaloGrad)" />
+      <circle cx="210" cy="96" r="34" fill="#dcecff" opacity="0.88" />
+      <circle cx="222" cy="88" r="29" fill="#0d1420" />
+
+      <!-- Distant Rolling Dark Hills, Dead Graveyard Trees & Gravestone Ridge -->
+      <path d="M 0 262 Q 220 176 480 232 Q 760 190 1050 236 Q 1340 172 1600 248 L 1600 320 L 0 320 Z" fill="#10171b" />
+      <g fill="#0c1114" stroke="#182226" stroke-width="2">
+        <path d="M 88 265 L 88 148 M 88 188 L 52 152 M 88 174 L 122 144 M 88 214 L 124 196" stroke="#10181b" stroke-width="9" stroke-linecap="round" />
+        <path d="M 1510 268 L 1510 142 M 1510 184 L 1472 148 M 1510 170 L 1546 138 M 1510 212 L 1474 192" stroke="#10181b" stroke-width="9" stroke-linecap="round" />
+        <path d="M 164 252 L 164 218 Q 178 202 192 218 L 192 252 Z" />
+        <path d="M 1404 254 L 1404 216 Q 1418 200 1432 216 L 1432 254 Z" />
+        <rect x="605" y="218" width="8" height="36" /><rect x="594" y="226" width="30" height="7" />
+        <rect x="988" y="218" width="8" height="36" /><rect x="977" y="226" width="30" height="7" />
+      </g>
+
+      <!-- Outdoor Earth, Grass & Mossy Camp Clearing -->
+      <g id="outdoor-camp-ground">
+        <rect x="0" y="256" width="1600" height="644" fill="url(#campGroundGrad)" />
+        <ellipse class="warroom-fire-glow" cx="800" cy="272" rx="680" ry="270" fill="url(#campfireGlow)" />
+        <g stroke="#243326" stroke-width="2.2" fill="none" opacity="0.55">
+          <path d="M 110 350 L 104 334 M 114 350 L 116 332 M 118 350 L 126 336" />
+          <path d="M 290 365 L 284 348 M 294 365 L 296 346 M 298 365 L 306 350" />
+          <path d="M 1310 360 L 1304 344 M 1314 360 L 1316 342 M 1318 360 L 1326 346" />
+          <path d="M 1480 348 L 1474 332 M 1484 348 L 1486 330 M 1488 348 L 1496 334" />
         </g>
-        <!-- Woven Crimson & Gold War-Room Rug Resting on the Stone Floor Under the Table -->
-        <polygon points="150,285 1450,285 1545,870 55,870" fill="#2c1317" opacity="0.72" stroke="#78512b" stroke-width="4" />
-        <polygon points="176,304 1424,304 1508,846 92,846" fill="none" stroke="#b5833d" stroke-width="2" stroke-dasharray="14,8" opacity="0.45" />
       </g>
 
-      <!-- ROARING STONE FIREPLACE HEARTH IN THE BACKGROUND -->
-      <g id="warroom-roaring-fire" transform="translate(800, 102)">
-        <!-- Warm flickering radial hearthlight -->
-        <ellipse class="warroom-fire-glow" cx="0" cy="24" rx="520" ry="230" fill="url(#hearthGlow)" />
-        <!-- Heavy Carved Stone Chimney Mantle & Side Pillars -->
-        <rect x="-210" y="-128" width="420" height="248" fill="#2b2528" stroke="#473f45" stroke-width="3" />
-        <rect x="-232" y="-76" width="464" height="26" rx="3" fill="#3b3338" stroke="#594e54" stroke-width="2" />
-        <!-- Dark Arched Firebox Recess -->
-        <path d="M -138 120 L -138 6 Q 0 -64 138 6 L 138 120 Z" fill="#120908" stroke="#4a3a35" stroke-width="4" />
-        <!-- Glowing Ember Bed & Charred Firewood Logs -->
-        <ellipse cx="0" cy="108" rx="118" ry="18" fill="#c93b12" opacity="0.88" />
-        <ellipse cx="0" cy="106" rx="86" ry="12" fill="#ff9436" opacity="0.9" />
-        <rect x="-88" y="88" width="120" height="18" rx="6" transform="rotate(9 -28 97)" fill="#2e1912" stroke="#4d2618" stroke-width="2" />
-        <rect x="-32" y="86" width="124" height="18" rx="6" transform="rotate(-11 30 95)" fill="#26140f" stroke="#4d2618" stroke-width="2" />
-        <!-- Animated Multi-Layer Roaring Flames -->
+      <!-- Player's Undead Horde Gathered in the Outdoor Background Around the Campfire -->
+      <g id="outdoor-horde">
+        ${dragonSvgs}
+        ${golemSvgs}
+        ${zKingSvgs}
+        ${skeletonSvgs}
+      </g>
+
+      <!-- Crackling Outdoor Stone-Ringed Campfire -->
+      <g id="outdoor-campfire" transform="translate(800, 232)">
+        <ellipse cx="0" cy="48" rx="116" ry="24" fill="#4f180b" opacity="0.88" />
+        <ellipse cx="0" cy="46" rx="82" ry="15" fill="#d94514" opacity="0.92" />
+        <ellipse cx="0" cy="45" rx="54" ry="10" fill="#ff9e38" opacity="0.94" />
+        <g fill="#3a3d42" stroke="#181a1e" stroke-width="2.2">
+          <ellipse cx="-92" cy="48" rx="22" ry="12" />
+          <ellipse cx="-62" cy="58" rx="24" ry="13" />
+          <ellipse cx="-24" cy="63" rx="25" ry="13" />
+          <ellipse cx="22" cy="63" rx="25" ry="13" />
+          <ellipse cx="62" cy="58" rx="24" ry="13" />
+          <ellipse cx="92" cy="48" rx="22" ry="12" />
+          <ellipse cx="-78" cy="38" rx="18" ry="10" />
+          <ellipse cx="78" cy="38" rx="18" ry="10" />
+        </g>
+        <rect x="-78" y="28" width="128" height="17" rx="7" transform="rotate(14 -14 36)" fill="#2d1810" stroke="#522a19" stroke-width="2" />
+        <rect x="-46" y="26" width="128" height="17" rx="7" transform="rotate(-15 18 35)" fill="#24130d" stroke="#522a19" stroke-width="2" />
+        <rect x="-64" y="34" width="118" height="14" rx="6" transform="rotate(-3 -5 41)" fill="#361c12" stroke="#63311b" stroke-width="1.8" />
         <g class="warroom-flame-outer">
-          <path d="M -96 104 Q -108 32 -54 -4 Q -46 38 -20 -34 Q 10 -66 36 -18 Q 58 -40 82 14 Q 104 48 92 104 Z" fill="#e84514" opacity="0.92" />
+          <path d="M -72 40 Q -84 -18 -40 -52 Q -32 -14 -8 -86 Q 18 -114 34 -56 Q 58 -76 66 -22 Q 86 6 70 40 Z" fill="#e84514" opacity="0.93" />
         </g>
         <g class="warroom-flame-mid">
-          <path d="M -70 104 Q -76 48 -36 18 Q -22 46 2 -20 Q 26 -38 42 16 Q 66 44 64 104 Z" fill="#ff8c24" opacity="0.94" />
+          <path d="M -52 40 Q -56 -4 -24 -30 Q -14 -2 4 -64 Q 24 -78 36 -26 Q 54 -4 50 40 Z" fill="#ff8c24" opacity="0.95" />
         </g>
         <g class="warroom-flame-core">
-          <path d="M -40 104 Q -36 62 -10 38 Q 2 52 14 14 Q 30 48 36 104 Z" fill="#ffe478" opacity="0.96" />
+          <path d="M -30 40 Q -26 6 -6 -14 Q 4 2 14 -34 Q 26 2 28 40 Z" fill="#ffe678" opacity="0.97" />
         </g>
-        <!-- Floating Rising Hearth Embers -->
-        <circle class="warroom-ember" cx="-52" cy="10" r="3.5" fill="#ffd166" />
-        <circle class="warroom-ember" cx="28" cy="-14" r="3" fill="#ff9436" />
-        <circle class="warroom-ember" cx="-10" cy="-28" r="2.8" fill="#ffe899" />
-        <circle class="warroom-ember" cx="62" cy="22" r="3.2" fill="#ff7b24" />
-        <!-- Stone Hearth Apron -->
-        <rect x="-224" y="118" width="448" height="22" fill="#362e33" stroke="#52474e" stroke-width="2" />
-      </g>
-
-      <!-- CARVED DARK-OAK GOTHIC CHAIR NEARBY ON THE FLOOR (left side of the war table) -->
-      <g id="warroom-chair" transform="translate(86, 610) rotate(-14)">
-        <!-- Cast Shadow on the Stone Floor -->
-        <ellipse cx="14" cy="156" rx="78" ry="26" fill="#070506" opacity="0.72" />
-        <!-- Turned Oak Chair Legs -->
-        <rect x="-54" y="74" width="14" height="84" rx="2" fill="#2b1a12" stroke="#140c08" stroke-width="2" />
-        <rect x="44" y="74" width="14" height="84" rx="2" fill="#2b1a12" stroke="#140c08" stroke-width="2" />
-        <rect x="-42" y="96" width="12" height="58" rx="2" fill="#1f120c" />
-        <rect x="32" y="96" width="12" height="58" rx="2" fill="#1f120c" />
-        <!-- High Carved Gothic Chair Backrest & Brass Finials -->
-        <rect x="-56" y="-86" width="16" height="170" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
-        <rect x="44" y="-86" width="16" height="170" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
-        <circle cx="-48" cy="-94" r="9" fill="#9c7538" stroke="#36230d" stroke-width="1.5" />
-        <circle cx="52" cy="-94" r="9" fill="#9c7538" stroke="#36230d" stroke-width="1.5" />
-        <rect x="-42" y="-76" width="88" height="132" rx="4" fill="#4f181f" stroke="#291214" stroke-width="2" />
-        <rect x="-32" y="-64" width="68" height="108" fill="none" stroke="#b5833d" stroke-width="1.5" opacity="0.55" />
-        <!-- Padded Velvet Seat Cushion & Wooden Armrests -->
-        <polygon points="-60,56 64,56 76,94 -70,94" fill="#5e1b24" stroke="#2c1215" stroke-width="2" />
-        <rect x="-68" y="34" width="18" height="44" rx="4" fill="#452a1c" stroke="#1f120c" stroke-width="2" />
-        <rect x="54" y="34" width="18" height="44" rx="4" fill="#452a1c" stroke="#1f120c" stroke-width="2" />
-      </g>
-
-      <!-- Second Companion Stool / Chair Corner Visible on Right Side of Table -->
-      <g transform="translate(1518, 632) rotate(12)" opacity="0.88">
-        <ellipse cx="-8" cy="146" rx="70" ry="22" fill="#070506" opacity="0.68" />
-        <rect x="-50" y="68" width="14" height="82" rx="2" fill="#2b1a12" />
-        <rect x="38" y="68" width="14" height="82" rx="2" fill="#2b1a12" />
-        <rect x="-52" y="-78" width="16" height="160" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
-        <rect x="38" y="-78" width="16" height="160" rx="3" fill="#3b2418" stroke="#1c100a" stroke-width="2" />
-        <rect x="-38" y="-68" width="78" height="122" rx="4" fill="#4f181f" stroke="#291214" stroke-width="2" />
-        <polygon points="-56,54 58,54 68,88 -64,88" fill="#5e1b24" stroke="#2c1215" stroke-width="2" />
+        <circle class="warroom-ember" cx="-44" cy="-38" r="3.4" fill="#ffd166" />
+        <circle class="warroom-ember" cx="26" cy="-58" r="3.1" fill="#ff9436" />
+        <circle class="warroom-ember" cx="-10" cy="-76" r="2.8" fill="#ffe899" />
+        <circle class="warroom-ember" cx="56" cy="-24" r="3.2" fill="#ff7b24" />
+        <circle class="warroom-ember" cx="-62" cy="-16" r="2.5" fill="#ffaa4c" />
       </g>
     </svg>
   `;
 }
+
+

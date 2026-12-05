@@ -5,6 +5,16 @@ import {
   TOUCH_CONTROL_TUNING,
 } from '../core/mobileControls';
 import {
+  buildEnemyPortraitSvg,
+  type EnemyHoverPreviewData,
+} from './enemyPreview';
+import {
+  MINIMAP_CONFIG,
+  renderMinimapCanvas,
+  shouldShowMinimap,
+  type MinimapSnapshot,
+} from './minimap';
+import {
   getSpellDisplayDamage,
   getSpellTierSpec,
   ROMAN_TIER,
@@ -20,6 +30,7 @@ export interface CutsceneBannerState {
   role: string;
   quote: string;
   accentColor: string;
+  isSpecialEvent?: boolean;
 }
 
 export interface HudSnapshot {
@@ -78,6 +89,8 @@ export interface HudSnapshot {
   soulsHealingPlayer: boolean;
   droppedSoulCount: number;
   cutscene: CutsceneBannerState;
+  minimap?: MinimapSnapshot;
+  hoveredEnemy?: EnemyHoverPreviewData | null;
 }
 
 export interface HudCallbacks {
@@ -143,6 +156,21 @@ export class HudView {
   private cutsceneSpeakerEl!: HTMLElement;
   private cutsceneRoleEl!: HTMLElement;
   private cutsceneQuoteEl!: HTMLElement;
+  private minimapWrapEl: HTMLElement | null = null;
+  private minimapCtx: CanvasRenderingContext2D | null = null;
+  private enemyPreviewEl!: HTMLElement;
+  private enemyPreviewPortraitEl!: HTMLElement;
+  private enemyPreviewNameEl!: HTMLElement;
+  private enemyPreviewRoleEl!: HTMLElement;
+  private enemyPreviewHpFillEl!: HTMLElement;
+  private enemyPreviewHpValEl!: HTMLElement;
+  private enemyPreviewManaFillEl!: HTMLElement;
+  private enemyPreviewManaValEl!: HTMLElement;
+  private enemyPreviewArmorEl!: HTMLElement;
+  private enemyPreviewResEl!: HTMLElement;
+  private enemyPreviewTraitsEl!: HTMLElement;
+  private lastEnemyPortraitKey = '';
+  private lastEnemyTraitsKey = '';
 
   // Mobile twin-stick touch controls DOM & pointer tracking
   private touchControlsEl!: HTMLElement;
@@ -210,9 +238,42 @@ export class HudView {
             <button class="hud-pill" id="hud-debug-pill" tabindex="-1" title="Toggle Spatial Hash & AI Target Overlay (H)">AI Grid [H]</button>
             <button class="hud-pill" id="hud-music-pill" tabindex="-1" title="Toggle Background Music">Music: On</button>
             <button class="hud-pill" id="hud-mute-pill" tabindex="-1" title="Toggle All Audio">Audio: On</button>
-            <button class="hud-pill" id="hud-pause-pill" tabindex="-1" title="Pause & View Progress Map (Esc or P)">Pause [Esc/P]</button>
+            <button class="hud-pill" id="hud-pause-pill" tabindex="-1" title="Pause Menu (Esc)">Pause [Esc]</button>
+          </div>
+          ${shouldShowMinimap(this.isMobileDevice)
+      ? `<div class="hud-minimap" id="hud-minimap" aria-label="Compass Minimap" title="Compass Minimap · Grey: Friendly Horde · Red: Enemies · Big Red: Bosses · Black: Corpses · Purple: Enemy Necromancy Horde">
+                <canvas class="hud-minimap-canvas" id="hud-minimap-canvas" width="${MINIMAP_CONFIG.sizePx}" height="${MINIMAP_CONFIG.sizePx}"></canvas>
+              </div>`
+      : ''
+    }
+        </div>
+      </div>
+
+      <div class="gothic-panel hud-enemy-preview" id="hud-enemy-preview" aria-live="polite">
+        <div class="enemy-preview-head">
+          <div class="enemy-preview-portrait" id="hud-ep-portrait"></div>
+          <div class="enemy-preview-ident">
+            <div class="enemy-preview-role" id="hud-ep-role">Hostile</div>
+            <div class="enemy-preview-name" id="hud-ep-name">Enemy</div>
           </div>
         </div>
+        <div class="enemy-preview-bars">
+          <div class="enemy-preview-bar-row">
+            <span class="enemy-preview-bar-lbl">HP</span>
+            <div class="enemy-preview-track"><div class="enemy-preview-fill hp" id="hud-ep-hp-fill" style="width:100%"></div></div>
+            <span class="enemy-preview-bar-val" id="hud-ep-hp-val">100 / 100</span>
+          </div>
+          <div class="enemy-preview-bar-row">
+            <span class="enemy-preview-bar-lbl">MP</span>
+            <div class="enemy-preview-track"><div class="enemy-preview-fill mp" id="hud-ep-mp-fill" style="width:0%"></div></div>
+            <span class="enemy-preview-bar-val" id="hud-ep-mp-val">—</span>
+          </div>
+        </div>
+        <div class="enemy-preview-defenses">
+          <span class="enemy-preview-def-item">🛡 Armor: <strong id="hud-ep-armor">0</strong></span>
+          <span class="enemy-preview-def-item">✦ Res: <strong id="hud-ep-res">None</strong></span>
+        </div>
+        <div class="enemy-preview-traits" id="hud-ep-traits"></div>
       </div>
 
       <div class="gothic-panel boss-bar-wrap" id="hud-boss-wrap">
@@ -236,7 +297,7 @@ export class HudView {
       <div class="gothic-panel controls-hint" id="hud-controls-hint">
         <b>WASD</b> Move • <b>1-4 / LMB</b> Cast Spells • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>C</b> Character • <b>Esc</b> Pause
+        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>P</b> Skills • <b>M</b> Map • <b>C</b> Character • <b>Esc</b> Pause
       </div>
 
       <div class="hud-bottom">
@@ -394,6 +455,32 @@ export class HudView {
     this.cutsceneRoleEl = root.querySelector('#hud-cutscene-role')!;
     this.cutsceneQuoteEl = root.querySelector('#hud-cutscene-quote')!;
     this.toastEl = root.querySelector('#hud-banner-toast')!;
+
+    this.enemyPreviewEl = root.querySelector('#hud-enemy-preview')!;
+    this.enemyPreviewPortraitEl = root.querySelector('#hud-ep-portrait')!;
+    this.enemyPreviewNameEl = root.querySelector('#hud-ep-name')!;
+    this.enemyPreviewRoleEl = root.querySelector('#hud-ep-role')!;
+    this.enemyPreviewHpFillEl = root.querySelector('#hud-ep-hp-fill')!;
+    this.enemyPreviewHpValEl = root.querySelector('#hud-ep-hp-val')!;
+    this.enemyPreviewManaFillEl = root.querySelector('#hud-ep-mp-fill')!;
+    this.enemyPreviewManaValEl = root.querySelector('#hud-ep-mp-val')!;
+    this.enemyPreviewArmorEl = root.querySelector('#hud-ep-armor')!;
+    this.enemyPreviewResEl = root.querySelector('#hud-ep-res')!;
+    this.enemyPreviewTraitsEl = root.querySelector('#hud-ep-traits')!;
+
+    this.minimapWrapEl = root.querySelector('#hud-minimap');
+    const minimapCanvas = root.querySelector('#hud-minimap-canvas') as HTMLCanvasElement | null;
+    if (minimapCanvas && shouldShowMinimap(this.isMobileDevice)) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const sz = MINIMAP_CONFIG.sizePx;
+      minimapCanvas.width = Math.round(sz * dpr);
+      minimapCanvas.height = Math.round(sz * dpr);
+      const ctx = minimapCanvas.getContext('2d');
+      if (ctx) {
+        ctx.scale(dpr, dpr);
+        this.minimapCtx = ctx;
+      }
+    }
 
     this.touchControlsEl = root.querySelector('#hud-touch-controls')!;
     this.touchMoveZoneEl = root.querySelector('#touch-move-zone')!;
@@ -745,6 +832,48 @@ export class HudView {
       this.bossWrapEl.classList.remove('visible');
     }
 
+    // Enemy Hover Preview Card (name, portrait, HP, Mana, Armor, Resistances & Special Traits)
+    const hovered = s.cutscene.mode === 'none' ? s.hoveredEnemy ?? null : null;
+    if (hovered) {
+      this.enemyPreviewEl.classList.add('visible');
+      this.enemyPreviewEl.style.borderLeftColor = hovered.accentColor;
+      this.enemyPreviewNameEl.textContent = hovered.name;
+      this.enemyPreviewRoleEl.textContent = hovered.roleTag;
+      this.enemyPreviewRoleEl.style.color = hovered.accentColor;
+
+      const pKey = `${hovered.kind}|${hovered.accentColor}`;
+      if (pKey !== this.lastEnemyPortraitKey) {
+        this.lastEnemyPortraitKey = pKey;
+        this.enemyPreviewPortraitEl.innerHTML = buildEnemyPortraitSvg(hovered.kind, hovered.accentColor);
+      }
+
+      const hpPct = Math.max(0, Math.min(100, (hovered.hp / Math.max(1, hovered.maxHp)) * 100));
+      this.enemyPreviewHpFillEl.style.width = `${hpPct.toFixed(1)}%`;
+      this.enemyPreviewHpValEl.textContent = `${hovered.hp} / ${hovered.maxHp}`;
+
+      if (hovered.maxMana > 0) {
+        const mpPct = Math.max(0, Math.min(100, (hovered.mana / hovered.maxMana) * 100));
+        this.enemyPreviewManaFillEl.style.width = `${mpPct.toFixed(1)}%`;
+        this.enemyPreviewManaValEl.textContent = `${hovered.mana} / ${hovered.maxMana}`;
+      } else {
+        this.enemyPreviewManaFillEl.style.width = '0%';
+        this.enemyPreviewManaValEl.textContent = '0 / 0';
+      }
+
+      this.enemyPreviewArmorEl.textContent = `${hovered.armor}`;
+      this.enemyPreviewResEl.textContent = hovered.resistances.join(' · ');
+
+      const traitsKey = hovered.traits.join('|');
+      if (traitsKey !== this.lastEnemyTraitsKey) {
+        this.lastEnemyTraitsKey = traitsKey;
+        this.enemyPreviewTraitsEl.innerHTML = hovered.traits
+          .map((t) => `<span class="enemy-preview-trait">${t}</span>`)
+          .join('');
+      }
+    } else {
+      this.enemyPreviewEl.classList.remove('visible');
+    }
+
     this.hpValEl.textContent = `${Math.ceil(s.hp)}`;
     this.hpFillEl.style.height = `${Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100)}%`;
 
@@ -867,20 +996,28 @@ export class HudView {
     if (stanceIcon) stanceIcon.textContent = s.stance === 'aggressive' ? '⚔' : '🛡';
     if (stanceLbl) stanceLbl.textContent = s.stance === 'aggressive' ? 'Swarm' : 'Guard';
 
-    // Cutscene Dialogue Box (Boss Intro & King Ascension)
+    // Cutscene Dialogue Box (Boss Intro, King Ascension & Graveyard Stone Tablet for Special Events!)
     const inCutscene = s.cutscene.mode !== 'none';
+    const isStoneTablet = Boolean(s.cutscene.isSpecialEvent || s.cutscene.mode === 'special_event');
     this.cutsceneEl.classList.toggle('visible', inCutscene);
+    this.cutsceneEl.classList.toggle('stone-tablet', isStoneTablet);
     if (inCutscene) {
-      this.cutsceneEl.style.borderColor = s.cutscene.accentColor;
+      this.cutsceneEl.style.borderColor = isStoneTablet ? '' : s.cutscene.accentColor;
       this.cutsceneSpeakerEl.textContent = s.cutscene.speaker;
-      this.cutsceneSpeakerEl.style.color = s.cutscene.accentColor;
+      this.cutsceneSpeakerEl.style.color = isStoneTablet ? '' : s.cutscene.accentColor;
       this.cutsceneRoleEl.textContent = s.cutscene.role;
       this.cutsceneQuoteEl.textContent = s.cutscene.quote;
     }
 
-    // Hide bottom deck & touch sticks cleanly during cutscene dialogue so the screen looks cinematic
+    // Hide bottom deck, minimap & touch sticks cleanly during cutscene dialogue so the screen looks cinematic
     const bottomDeck = this.root.querySelector('.hud-bottom') as HTMLElement | null;
     if (bottomDeck) bottomDeck.style.opacity = inCutscene ? '0.08' : '1';
+    if (this.minimapWrapEl) {
+      this.minimapWrapEl.style.opacity = inCutscene ? '0.08' : '1';
+      if (this.minimapCtx && s.minimap) {
+        renderMinimapCanvas(this.minimapCtx, s.minimap, MINIMAP_CONFIG.sizePx);
+      }
+    }
     this.touchControlsEl.style.opacity = inCutscene ? '0' : '1';
     this.touchControlsEl.style.pointerEvents = inCutscene ? 'none' : '';
 
@@ -936,7 +1073,7 @@ export class HudView {
       this.controlsHintEl.innerHTML = `
         <b>WASD</b> Move • <b>1-4 / LMB</b> Cast Spells • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>C</b> Character • <b>Esc</b> Pause
+        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>P</b> Skills • <b>M</b> Map • <b>C</b> Character • <b>Esc</b> Pause
       `;
     }
   }

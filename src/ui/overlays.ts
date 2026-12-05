@@ -12,9 +12,9 @@ import {
 import {
   buildLocationTerrainSvg,
   buildParchmentCartographySvg,
-  buildWarRoomBackgroundSvg,
   computeAtlasMapLayout,
   computeRegionMapLayout,
+  getElementalMapGlowColor,
   getMapParchmentPalette,
 } from '../campaign/mapLayout';
 import { buildUniqueTownSceneSvg } from '../campaign/townArt';
@@ -26,13 +26,16 @@ import {
 } from '../core/mobileControls';
 import { buildRewardItemArtSvg } from './rewardArt';
 import {
+  CHARACTER_NAME_MAX_LEN,
   getActiveSlot,
   getDifficultyMeta,
   getSpentTalentPoints,
   getTalentMaxRank,
   MAX_TALENT_RANK,
   MAX_TOTAL_TALENT_POINTS,
+  resolvePlayerCharacterName,
   SAVE_SLOT_NAME_MAX_LEN,
+  sanitizeCharacterName,
   sanitizeSaveSlotName,
   TALENT_DEFS,
   type SaveSlotData,
@@ -52,7 +55,13 @@ import {
 import { KingPortraitRenderer } from './kingPortrait';
 import { CharacterShowcaseRenderer } from './characterShowcase';
 import {
+  buildCharacterShowcaseRoster,
+  renderHordeTooltipHtml,
+  type HordeHoverTooltipData,
+} from './hordePreview';
+import {
   buildCharacterStatsSummary,
+  buildFullHordeShowcaseKinds,
   resolveCharacterReturnLabel,
   type CharacterReturnTarget,
   type CharacterRuntimeSnapshot,
@@ -81,8 +90,11 @@ import {
   type RewardOption,
   type TalentId,
   type TownTheme,
+  type UnitKind,
 } from '../types';
 import { APP_VERSION_LABEL } from '../version';
+
+export type TalentReturnTarget = 'title' | 'world' | 'region' | 'battle' | 'pause';
 
 export interface OverlayCallbacks {
   onStartCampaign: (difficulty: Difficulty) => void;
@@ -92,9 +104,10 @@ export interface OverlayCallbacks {
   onRenameSaveSlot: (slotIndex: number, name: string) => void;
   onRequestRenameSlot: (slotIndex: number) => void;
   onDeleteSaveSlot: (slotIndex: number) => void;
-  onOpenTalents: (returnTo: 'title' | 'world' | 'region') => void;
-  onUnlockTalent: (talentId: TalentId, returnTo: 'title' | 'world' | 'region') => void;
-  onCloseTalents: (returnTo: 'title' | 'world' | 'region') => void;
+  onOpenTalents: (returnTo: TalentReturnTarget) => void;
+  onUnlockTalent: (talentId: TalentId, returnTo: TalentReturnTarget) => void;
+  onCloseTalents: (returnTo: TalentReturnTarget) => void;
+  onCloseBattleMap?: (returnTo: 'battle' | 'pause') => void;
   onOpenMusic: () => void;
   onPreviewMusic: (theme: MusicThemeId, mood: MusicMood) => void;
   onPreviewBossCue: (cue: 'horn' | 'dragon' | 'uprising' | 'rival' | 'ascension' | 'squirrel') => void;
@@ -118,6 +131,7 @@ export interface OverlayCallbacks {
   onSaveGame: () => void;
   onLoadGame: () => void;
   onOpenCharacter: (returnTo: CharacterReturnTarget) => void;
+  onRenameCharacter: (cleanName: string, returnTo: CharacterReturnTarget) => void;
   onCloseCharacter: (returnTo: CharacterReturnTarget) => void;
   onExportTelemetry: () => void;
   onResumePause: () => void;
@@ -153,6 +167,9 @@ export class OverlayManager {
   public isPauseOpen = false;
   public isCharacterOpen = false;
   public characterReturnTo: CharacterReturnTarget = 'battle';
+  public isTalentTreeOpen = false;
+  public talentReturnTo: TalentReturnTarget = 'title';
+  public battleMapReturnTo: 'battle' | 'pause' | null = null;
   public activeSceneScreen: 'none' | 'title' | 'world' | 'region' = 'none';
   private openedAt = 0;
   private focusIndex = 0;
@@ -249,6 +266,8 @@ export class OverlayManager {
     this.isOpen = true;
     this.isPauseOpen = isPause;
     this.isCharacterOpen = false;
+    this.isTalentTreeOpen = false;
+    this.battleMapReturnTo = null;
     this.activeSceneScreen = 'none';
     this.openedAt = performance.now();
     this.focusIndex = 0;
@@ -264,6 +283,8 @@ export class OverlayManager {
     this.isOpen = false;
     this.isPauseOpen = false;
     this.isCharacterOpen = false;
+    this.isTalentTreeOpen = false;
+    this.battleMapReturnTo = null;
     this.activeSceneScreen = 'none';
     this.padStatusEl = null;
     this.root.innerHTML = '';
@@ -423,17 +444,19 @@ export class OverlayManager {
    * Escape Pause Menu showing the live Run Progress Map (current Region towns + 20-Realm progress).
    */
   /**
-   * Clean, minimalist Escape Pause Menu showing ONLY:
-   * - Animated etched Pause title
-   * - Live animated 3D Current King portrait
-   * - Animated elemental-themed menu items (each a distinct element)
+   * Pause Menu with Full-Background King & Level Horde Landscape:
+   * - Full-viewport animated 3D landscape background showing the Sovereign King & their level horde
+   * - Floating Royal Crest banner over the open landscape
+   * - Clean single-column carved runestone holding ONLY the etched PAUSED title & elemental menu buttons
    */
   public showPauseMenu(
     state: CampaignState,
-    _activeNode: CampaignNode | null,
+    activeNode: CampaignNode | null,
     musicMuted: boolean,
     audioMuted: boolean,
-    hasSavedRun = false
+    hasSavedRun = false,
+    liveEnemyKinds?: readonly UnitKind[],
+    activeTownTheme?: TownTheme
   ): void {
     this.markOpened(true);
     this.padStatusEl = null;
@@ -447,49 +470,55 @@ export class OverlayManager {
           : state.activeKingElement === 'lightning'
             ? 'el-font-lightning'
             : 'el-font-gold';
+    const levelLabel = activeNode
+      ? `${escapeHtml(activeNode.name)} · ${TOWN_THEME_META[activeNode.townTheme]?.label ?? 'Frontier'}`
+      : state.mode === 'skirmish'
+        ? 'Endless Skirmish'
+        : escapeHtml(state.activeRegionName);
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
+      <div class="overlay-backdrop pause-backdrop">
+        <canvas class="pause-bg-canvas" id="pause-king-canvas" aria-label="Sovereign King and Level Horde Diorama"></canvas>
+        <div class="pause-bg-vignette" aria-hidden="true"></div>
+
+        <div class="pause-king-banner el-${state.activeKingElement}">
+          <div class="pause-king-eyebrow">${kingMeta.icon} ${kingMeta.label} · Realm ${state.realmLevel}</div>
+          <div class="pause-king-title elem-font ${kingFontClass}">${escapeHtml(state.activeKingName)}</div>
+          <div class="pause-king-sub">Commanding the Forces of ${levelLabel}</div>
+        </div>
+
         <div class="gothic-panel pause-modal pause-simple gravestone-panel">
           <div class="gravestone-cracks" aria-hidden="true"></div>
           <h2 class="gravestone-title pause-etched-title">Paused</h2>
 
-          <div class="pause-simple-body">
-            <div class="king-portrait-card el-${state.activeKingElement}">
-              <div class="king-portrait-frame">
-                <canvas class="king-portrait-canvas" id="pause-king-canvas" width="200" height="220"></canvas>
-              </div>
-              <div class="king-portrait-name elem-font ${kingFontClass}">${state.activeKingName}</div>
-              <div class="king-portrait-badge elem-font ${kingFontClass}">
-                ${kingMeta.icon} ${kingMeta.label} · Realm ${state.realmLevel}
-              </div>
-            </div>
-
-            <div class="pause-menu-stack">
-              <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-pause-resume">Resume</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-character">Character</button>
-              ${state.mode === 'campaign'
+          <div class="pause-menu-stack">
+            <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-pause-resume">Resume</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-character">Character</button>
+            ${state.mode === 'campaign'
         ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-pause-save">Save Game</button>
-                     <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-pause-load" ${hasSavedRun ? '' : 'disabled'}>Load Game</button>`
+                   <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-pause-load" ${hasSavedRun ? '' : 'disabled'}>Load Game</button>`
         : ''
       }
-              <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-pause-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-pause-audio-settings">Audio Settings</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-fire" id="btn-pause-music">Music: ${musicMuted ? 'Off' : 'On'}</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-pause-mute">Audio: ${audioMuted ? 'Off' : 'On'}</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-telemetry">Export Telemetry</button>
-              <button class="gothic-btn menu-item-btn elem-font el-font-blood" id="btn-pause-title">Main Menu</button>
-            </div>
+            <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-pause-fullscreen" data-fullscreen-btn>Display: ${this.isFullscreen() ? 'Fullscreen' : 'Windowed'}</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-pause-audio-settings">Audio Settings</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-fire" id="btn-pause-music">Music: ${musicMuted ? 'Off' : 'On'}</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-pause-mute">Audio: ${audioMuted ? 'Off' : 'On'}</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-telemetry">Export Telemetry</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-blood" id="btn-pause-title">Main Menu</button>
           </div>
           <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
         </div>
       </div>
     `;
 
-    // Spin up live animated 3D closeup King portrait!
+    // Spin up full-background animated 3D King & current level horde landscape!
     const portraitCanvas = this.root.querySelector('#pause-king-canvas') as HTMLCanvasElement | null;
     if (portraitCanvas) {
-      this.portraitRenderer = new KingPortraitRenderer(portraitCanvas, state.activeKingElement);
+      this.portraitRenderer = new KingPortraitRenderer(portraitCanvas, state.activeKingElement, {
+        townTheme: activeTownTheme ?? activeNode?.townTheme,
+        specialEvent: activeNode?.specialEvent,
+        liveEnemyKinds,
+      });
     }
 
     this.root.querySelector('#btn-pause-resume')!.addEventListener('click', () => {
@@ -549,7 +578,8 @@ export class OverlayManager {
     state: CampaignState,
     returnTo: CharacterReturnTarget,
     runtime?: CharacterRuntimeSnapshot,
-    slotName?: string
+    slotName?: string,
+    characterName?: string
   ): void {
     this.markOpened(false);
     this.isCharacterOpen = true;
@@ -559,7 +589,9 @@ export class OverlayManager {
 
     const summary = buildCharacterStatsSummary(state, runtime);
     const diffMeta = getDifficultyMeta(state.difficulty);
-    const titleLabel = slotName ? escapeHtml(slotName) : 'Sovereign of the Grave';
+    const resolvedHero = resolvePlayerCharacterName(characterName ?? state.playerName);
+    const titleLabel = escapeHtml(resolvedHero);
+    const cryptLabel = slotName ? ` · Crypt: ${escapeHtml(slotName)}` : '';
 
     const renderRows = (rows: Array<{ label: string; value: string; accent?: string }>): string =>
       rows
@@ -573,20 +605,29 @@ export class OverlayManager {
         )
         .join('');
 
+    const spellAccentClass: Record<string, string> = {
+      magic_missile: 'spell-stone-necro',
+      firestorm: 'spell-stone-fire',
+      frost_nova: 'spell-stone-ice',
+      chain_lightning: 'spell-stone-lightning',
+    };
+
     const spellsHtml = summary.spells
       .map(
         (sp) => `
-        <div class="char-spell-chip">
-          <div class="char-spell-head">
-            <span>${sp.icon} <strong>${sp.name}</strong></span>
-            <span class="char-spell-tier">Tier ${sp.tierRoman}</span>
+        <div class="gothic-panel gravestone-panel char-spell-gravestone ${spellAccentClass[sp.id] ?? 'spell-stone-necro'}">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
+          <div class="char-spell-stone-tier">Tier ${sp.tierRoman}</div>
+          <div class="char-spell-stone-head">
+            <span class="char-spell-stone-icon">${sp.icon}</span>
+            <strong class="char-spell-stone-name">${sp.name}</strong>
           </div>
           <div class="char-spell-meta">
-            <span>⚔ ${sp.damage} DMG</span>
-            <span>💧 ${sp.manaCost} Mana</span>
-            <span>⏱ ${sp.cooldownSec}s CD</span>
+            <span>⚔ ${sp.damage}</span>
+            <span>💧 ${sp.manaCost}</span>
+            <span>⏱ ${sp.cooldownSec}s</span>
           </div>
-          <div class="char-spell-summary" style="font-size:11px;color:#b8b0a2;margin-top:4px;line-height:1.3">${escapeHtml(sp.summary)}</div>
+          <div class="char-spell-summary">${escapeHtml(sp.summary)}</div>
         </div>
       `
       )
@@ -595,66 +636,155 @@ export class OverlayManager {
     const closeLabel = resolveCharacterReturnLabel(returnTo);
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel character-modal">
-          <div class="character-header">
-            <div>
+      <div class="overlay-backdrop character-backdrop">
+        <canvas class="character-bg-canvas" id="character-showcase-canvas" aria-label="Moonlit Graveyard Necromancer and Undead Horde Diorama"></canvas>
+        <div class="character-bg-vignette" aria-hidden="true"></div>
+
+        <div class="character-top-bar">
+          <div class="character-hero-banner">
+            <div class="character-identity-block">
               <div class="title-eyebrow" style="margin-bottom:2px;color:#78e08f">
-                Playable Class: Necromancer · ${diffMeta.label} · Realm ${state.realmLevel}/${state.maxRealmLevels}
+                Playable Class: Necromancer${cryptLabel} · ${diffMeta.label} · Realm ${state.realmLevel}/${state.maxRealmLevels}
               </div>
-              <h2 class="character-title">${titleLabel}</h2>
+              <div class="character-name-row" id="char-name-display-row">
+                <h2 class="character-title">${titleLabel}</h2>
+                <button type="button" class="gothic-btn char-rename-btn" id="btn-char-rename" title="Rename Player Character">✏ Rename</button>
+              </div>
+              <form class="char-rename-form" id="form-char-rename" style="display:none" autocomplete="off">
+                <input
+                  type="text"
+                  id="input-char-name"
+                  class="naming-input char-rename-input"
+                  maxlength="${CHARACTER_NAME_MAX_LEN}"
+                  value="${titleLabel}"
+                  placeholder="Enter character name..."
+                  required
+                />
+                <button type="submit" class="gothic-btn primary char-rename-save-btn" id="btn-char-rename-save">Save</button>
+                <button type="button" class="gothic-btn char-rename-cancel-btn" id="btn-char-rename-cancel">Cancel</button>
+              </form>
+              <div class="character-banner-meta">
+                <span>Kills: <strong>${formatNumber(state.totalKills)}</strong> · Raised: <strong>${formatNumber(state.corpsesRaised)}</strong></span>
+                <span class="character-cam-hint">⚰ Hover Horde to Inspect · Drag to Orbit · Scroll to Zoom · Shift/RMB Pan · Dbl-Click Reset</span>
+              </div>
             </div>
-            <button class="gothic-btn primary" id="btn-char-close">${closeLabel}</button>
           </div>
 
-          <div class="character-layout">
-            <div class="character-diorama-col">
-              <div class="character-diorama-frame">
-                <canvas class="character-diorama-canvas" id="character-showcase-canvas" width="440" height="340"></canvas>
-                <div class="character-diorama-caption">
-                  <span>⚰ Moonlit Graveyard · Drag to Orbit · Scroll to Zoom · Shift/RMB Pan</span>
-                  <span>Kills: <strong>${formatNumber(state.totalKills)}</strong> · Raised: <strong>${formatNumber(state.corpsesRaised)}</strong></span>
-                </div>
-              </div>
+          <button class="gothic-btn primary character-close-btn" id="btn-char-close">${closeLabel}</button>
+        </div>
 
-              <div class="char-spells-section">
-                <div class="char-section-title">Grimoire Spells</div>
-                <div class="char-spell-grid">${spellsHtml}</div>
-              </div>
-            </div>
+        <div class="gothic-panel char-horde-tooltip" id="char-horde-tooltip" aria-live="polite"></div>
 
-            <div class="character-stats-col">
-              <div class="char-stat-card">
+        <div class="character-gravestone-cluster">
+          <div class="char-spell-gravestones" aria-label="Grimoire Spell Gravestones">
+            ${spellsHtml}
+          </div>
+
+          <div class="gothic-panel gravestone-panel char-stats-gravestone">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
+            <div class="gravestone-rune-divider" aria-hidden="true">✦ ☠ ✦</div>
+            <h3 class="gravestone-title char-gravestone-title">${titleLabel}</h3>
+            <div class="char-gravestone-sub">Necromancer Stats</div>
+
+            <div class="char-gravestone-scroll">
+              <div class="char-stat-group">
                 <div class="char-section-title" style="color:#ff8f8f">Vitals &amp; Defense</div>
                 ${renderRows(summary.vitals)}
               </div>
 
-              <div class="char-stat-card">
+              <div class="char-stat-group">
                 <div class="char-section-title" style="color:#8af0ff">Arcane &amp; Offense</div>
                 ${renderRows(summary.offense)}
               </div>
 
-              <div class="char-stat-card">
+              <div class="char-stat-group">
                 <div class="char-section-title" style="color:#78e08f">Undead Horde &amp; Spoils</div>
                 ${renderRows(summary.horde)}
               </div>
             </div>
-          </div>
 
-          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
+            <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
+          </div>
         </div>
       </div>
     `;
 
     const canvasEl = this.root.querySelector('#character-showcase-canvas') as HTMLCanvasElement | null;
+    const tooltipEl = this.root.querySelector('#char-horde-tooltip') as HTMLElement | null;
     if (canvasEl) {
-      this.characterShowcase = new CharacterShowcaseRenderer(canvasEl, summary.hordeShowcaseKinds);
+      const roster = buildCharacterShowcaseRoster(state, runtime, characterName);
+      let lastTooltipId: string | null = null;
+      this.characterShowcase = new CharacterShowcaseRenderer(canvasEl, summary.hordeShowcaseKinds, {
+        heroEntry: roster.hero,
+        hordeEntries: roster.horde,
+        onHoverChange: (tooltip: HordeHoverTooltipData | null) => {
+          if (!tooltipEl) return;
+          if (!tooltip) {
+            lastTooltipId = null;
+            tooltipEl.classList.remove('visible');
+            return;
+          }
+          if (tooltip.id !== lastTooltipId) {
+            lastTooltipId = tooltip.id;
+            tooltipEl.style.borderLeftColor = tooltip.accentColor;
+            tooltipEl.innerHTML = renderHordeTooltipHtml(tooltip);
+          }
+          tooltipEl.classList.add('visible');
+        },
+      });
     }
 
     this.root.querySelector('#btn-char-close')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onCloseCharacter(returnTo);
     });
+
+    const displayRow = this.root.querySelector('#char-name-display-row') as HTMLElement | null;
+    const renameBtn = this.root.querySelector('#btn-char-rename') as HTMLButtonElement | null;
+    const renameForm = this.root.querySelector('#form-char-rename') as HTMLFormElement | null;
+    const renameInput = this.root.querySelector('#input-char-name') as HTMLInputElement | null;
+    const renameSaveBtn = this.root.querySelector('#btn-char-rename-save') as HTMLButtonElement | null;
+    const renameCancelBtn = this.root.querySelector('#btn-char-rename-cancel') as HTMLButtonElement | null;
+
+    if (displayRow && renameBtn && renameForm && renameInput && renameSaveBtn && renameCancelBtn) {
+      const openRename = (): void => {
+        displayRow.style.display = 'none';
+        renameForm.style.display = 'flex';
+        renameInput.value = resolvedHero;
+        renameSaveBtn.disabled = sanitizeCharacterName(renameInput.value).length === 0;
+        window.setTimeout(() => {
+          renameInput.focus();
+          renameInput.select();
+        }, 20);
+      };
+      const cancelRename = (): void => {
+        renameForm.style.display = 'none';
+        displayRow.style.display = 'flex';
+      };
+      renameBtn.addEventListener('click', () => {
+        if (!this.canInteract()) return;
+        openRename();
+      });
+      renameInput.addEventListener('input', () => {
+        renameSaveBtn.disabled = sanitizeCharacterName(renameInput.value).length === 0;
+      });
+      renameInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          cancelRename();
+        }
+      });
+      renameCancelBtn.addEventListener('click', cancelRename);
+      renameForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const clean = sanitizeCharacterName(renameInput.value);
+        if (!clean) {
+          renameInput.focus();
+          return;
+        }
+        this.callbacks.onRenameCharacter(clean, returnTo);
+      });
+    }
   }
 
   private buildTitleEmbersHtml(): string {
@@ -718,8 +848,8 @@ export class OverlayManager {
         ${this.buildTitleEmbersHtml()}
         <div class="gothic-panel title-card title-gravestone gravestone-panel">
           <div class="gravestone-cracks" aria-hidden="true"></div>
-          <div class="gravestone-rune-divider" aria-hidden="true">✦ ☠ ✦</div>
-          <h1 class="gravestone-title">Undead Conquest</h1>
+          <div class="gravestone-rune-divider" aria-hidden="true">ᛟ ✦ ☠ ✦ ᛟ</div>
+          <h1 class="gravestone-title runestone-title">Undead Conquest</h1>
           <p class="gravestone-tagline"><em>You are the Undead and you must Conquer the world...</em></p>
 
           <div class="save-slots-row" id="title-save-slots">
@@ -738,9 +868,9 @@ export class OverlayManager {
         : ''
       }
             <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-open-talents">
-              Talent Tree (${activeSlot.talentPoints > 0 ? `${activeSlot.talentPoints} Pt` : `${spent}/${MAX_TOTAL_TALENT_POINTS}`})
+              Skill Tree [P] (${activeSlot.talentPoints > 0 ? `${activeSlot.talentPoints} Pt` : `${spent}/${MAX_TOTAL_TALENT_POINTS}`})
             </button>
-            <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-open-character">Character</button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-open-character">Character [C] · ${escapeHtml(resolvePlayerCharacterName(activeSlot.characterName))}</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-start-skirmish">Endless Skirmish</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-open-music">Music</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-open-audio-settings">Audio Settings</button>
@@ -831,19 +961,20 @@ export class OverlayManager {
     slot: SaveSlotData,
     opts: {
       isCreation: boolean;
-      onConfirm: (cleanName: string) => void;
+      onConfirm: (cleanSlotName: string, cleanCharacterName?: string) => void;
       onCancel: () => void;
     }
   ): void {
     this.markOpened(false);
     this.padStatusEl = null;
-    const prefill = slot.named ? slot.label : '';
+    const prefillSlot = slot.named ? slot.label : '';
+    const prefillChar = slot.named ? resolvePlayerCharacterName(slot.characterName) : '';
     const heading = opts.isCreation
-      ? `Name New Save Slot ${slot.slotIndex + 1}`
-      : `Rename Save Slot ${slot.slotIndex + 1}`;
+      ? `Name Your Necromancer · Slot ${slot.slotIndex + 1}`
+      : `Rename Crypt & Character · Slot ${slot.slotIndex + 1}`;
     const subtitle = opts.isCreation
-      ? 'Carve your Necromancer’s name into this crypt slot before beginning your conquest.'
-      : 'Enter a new custom name for this save slot.';
+      ? 'Carve your player character’s name and crypt slot before beginning your conquest.'
+      : 'Update your player character name (spoken by bosses and kings) and crypt save slot.';
 
     this.root.innerHTML = `
       <div class="overlay-backdrop title-fire">
@@ -851,22 +982,33 @@ export class OverlayManager {
         <div class="gothic-panel naming-modal gravestone-panel">
           <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="title-eyebrow" style="color:#ffd166">⚰ Crypt Registry · Slot ${slot.slotIndex + 1}</div>
-          <h2 class="gravestone-title" style="font-size:28px;margin-bottom:6px">${heading}</h2>
+          <h2 class="gravestone-title" style="font-size:26px;margin-bottom:6px">${heading}</h2>
           <p class="naming-sub">${subtitle}</p>
           <form id="form-slot-naming" class="naming-form" autocomplete="off">
+            <label class="naming-field-label" for="input-character-name">Player Character Name</label>
+            <input
+              type="text"
+              id="input-character-name"
+              class="naming-input"
+              maxlength="${CHARACTER_NAME_MAX_LEN}"
+              placeholder="e.g. Malakor the Undying"
+              value="${escapeHtml(prefillChar)}"
+              required
+            />
+            <label class="naming-field-label" for="input-slot-name">Crypt Save Slot Name</label>
             <input
               type="text"
               id="input-slot-name"
               class="naming-input"
               maxlength="${SAVE_SLOT_NAME_MAX_LEN}"
-              placeholder="e.g. Malakor the Undying"
-              value="${escapeHtml(prefill)}"
+              placeholder="e.g. Malakor's Crypt"
+              value="${escapeHtml(prefillSlot)}"
               required
             />
             <div class="naming-error" id="naming-error" aria-live="polite"></div>
             <div class="naming-actions">
-              <button type="submit" class="gothic-btn primary" id="btn-confirm-slot-name" ${sanitizeSaveSlotName(prefill) ? '' : 'disabled'}>
-                ${opts.isCreation ? 'Carve Name & Continue' : 'Save Name'}
+              <button type="submit" class="gothic-btn primary" id="btn-confirm-slot-name" ${sanitizeSaveSlotName(prefillSlot) && sanitizeCharacterName(prefillChar) ? '' : 'disabled'}>
+                ${opts.isCreation ? 'Carve Name & Continue' : 'Save Names'}
               </button>
               <button type="button" class="gothic-btn" id="btn-cancel-slot-name">Back</button>
             </div>
@@ -876,32 +1018,49 @@ export class OverlayManager {
     `;
 
     const form = this.root.querySelector('#form-slot-naming') as HTMLFormElement;
+    const charInputEl = this.root.querySelector('#input-character-name') as HTMLInputElement;
     const inputEl = this.root.querySelector('#input-slot-name') as HTMLInputElement;
     const confirmBtn = this.root.querySelector('#btn-confirm-slot-name') as HTMLButtonElement;
     const errEl = this.root.querySelector('#naming-error') as HTMLElement;
+    let slotManuallyEdited = !opts.isCreation && Boolean(prefillSlot);
 
-    const syncValidity = (): string => {
-      const clean = sanitizeSaveSlotName(inputEl.value);
-      confirmBtn.disabled = clean.length === 0;
-      if (clean.length > 0) errEl.textContent = '';
-      return clean;
+    const syncValidity = (): { cleanSlot: string; cleanChar: string } => {
+      const cleanChar = sanitizeCharacterName(charInputEl.value);
+      const cleanSlot = sanitizeSaveSlotName(inputEl.value);
+      confirmBtn.disabled = cleanSlot.length === 0 || cleanChar.length === 0;
+      if (cleanSlot.length > 0 && cleanChar.length > 0) errEl.textContent = '';
+      return { cleanSlot, cleanChar };
     };
 
-    inputEl.addEventListener('input', syncValidity);
+    charInputEl.addEventListener('input', () => {
+      if (!slotManuallyEdited) {
+        inputEl.value = charInputEl.value;
+      }
+      syncValidity();
+    });
+    inputEl.addEventListener('input', () => {
+      slotManuallyEdited = true;
+      syncValidity();
+    });
     window.setTimeout(() => {
-      inputEl.focus();
-      inputEl.select();
+      charInputEl.focus();
+      charInputEl.select();
     }, 30);
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const clean = syncValidity();
-      if (!clean) {
+      const { cleanSlot, cleanChar } = syncValidity();
+      if (!cleanChar) {
+        errEl.textContent = 'Please enter a name for your player character.';
+        charInputEl.focus();
+        return;
+      }
+      if (!cleanSlot) {
         errEl.textContent = 'Please enter a name for this save slot.';
         inputEl.focus();
         return;
       }
-      opts.onConfirm(clean);
+      opts.onConfirm(cleanSlot, cleanChar);
     });
 
     this.root.querySelector('#btn-cancel-slot-name')!.addEventListener('click', () => {
@@ -911,11 +1070,13 @@ export class OverlayManager {
 
   public showTalentTree(
     slot: SaveSlotData,
-    returnTo: 'title' | 'world' | 'region',
+    returnTo: TalentReturnTarget,
     justUnlockedName?: string,
     isRunStart = false
   ): void {
     this.markOpened();
+    this.isTalentTreeOpen = true;
+    this.talentReturnTo = returnTo;
     this.padStatusEl = null;
     const spent = getSpentTalentPoints(slot.talents);
     const { nodes, edges } = buildTalentTreeLayout();
@@ -948,15 +1109,24 @@ export class OverlayManager {
       .join('');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel talent-modal talent-tree-modal">
+      <div class="overlay-backdrop title-fire">
+        ${this.buildTitleEmbersHtml()}
+        <div class="gothic-panel talent-modal talent-tree-modal graveyard-fence-frame">
+          <div class="talent-fence-rail fence-top" aria-hidden="true"></div>
+          <div class="talent-fence-rail fence-bottom" aria-hidden="true"></div>
+          <div class="talent-fence-rail fence-left" aria-hidden="true"></div>
+          <div class="talent-fence-rail fence-right" aria-hidden="true"></div>
+          <span class="talent-fence-post post-tl" aria-hidden="true"></span>
+          <span class="talent-fence-post post-tr" aria-hidden="true"></span>
+          <span class="talent-fence-post post-bl" aria-hidden="true"></span>
+          <span class="talent-fence-post post-br" aria-hidden="true"></span>
           <div class="map-header">
             <div>
               <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">${isRunStart
         ? `Begin Conquest · Crypt Slot ${slot.slotIndex + 1}`
         : `Persistent Progression · Crypt Slot ${slot.slotIndex + 1}`
       }</div>
-              <h2 class="map-title elem-font el-font-lightning">World Tree of Necromancy</h2>
+              <h2 class="gravestone-title map-etched-title elem-font el-font-lightning">World Tree of Necromancy</h2>
             </div>
             <div class="map-stats">
               <div>Unspent Points: <strong style="color:#ffd166;font-size:15px">⭐ ${slot.talentPoints}</strong></div>
@@ -1068,7 +1238,11 @@ export class OverlayManager {
             <button class="gothic-btn primary elem-font el-font-gold" id="btn-talent-back">
               ${isRunStart
         ? 'Begin Conquest →'
-        : `Return to ${returnTo === 'title' ? 'Main Menu' : returnTo === 'region' ? 'Atlas of Realms' : 'Region Map'}`
+        : returnTo === 'battle'
+          ? 'Return to Battle [P / Esc]'
+          : returnTo === 'pause'
+            ? 'Return to Pause [P / Esc]'
+            : `Return to ${returnTo === 'title' ? 'Main Menu' : returnTo === 'region' ? 'Atlas of Realms' : 'Region Map'} [P / Esc]`
       }
             </button>
           </div>
@@ -1314,12 +1488,14 @@ export class OverlayManager {
     ];
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel music-modal">
+      <div class="overlay-backdrop title-fire">
+        ${this.buildTitleEmbersHtml()}
+        <div class="gothic-panel music-modal gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="map-header">
             <div>
               <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">Procedural Web Audio Boss Soundtrack</div>
-              <h2 class="map-title elem-font el-font-arcane">Boss Music Vault</h2>
+              <h2 class="gravestone-title map-etched-title elem-font el-font-arcane">Boss Music Vault</h2>
             </div>
             <div class="map-stats">
               <div>Now Playing: <strong style="color:${currentTrack.color}">${currentTrack.icon} ${currentTrack.title}</strong></div>
@@ -1368,7 +1544,7 @@ export class OverlayManager {
     for (const track of BOSS_MUSIC_TRACKS) {
       const selected = track.id === activeTheme;
       const card = document.createElement('button');
-      card.className = `reward-card music-track-card ${selected ? 'playing' : ''}`;
+      card.className = `reward-card gravestone-card music-track-card ${selected ? 'playing' : ''}`;
       card.style.setProperty('--track-accent', track.color);
       card.innerHTML = `
         <div class="music-track-top">
@@ -1446,13 +1622,14 @@ export class OverlayManager {
           : 'Return to Main Menu';
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
+      <div class="overlay-backdrop title-fire">
+        ${this.buildTitleEmbersHtml()}
         <div class="gothic-panel audio-settings-modal gravestone-panel">
           <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="map-header">
             <div>
               <div class="title-eyebrow" style="color:#ffd166;margin-bottom:4px">Saved Automatically in Browser Storage</div>
-              <h2 class="map-title elem-font el-font-ice">Audio Settings</h2>
+              <h2 class="gravestone-title map-etched-title elem-font el-font-ice">Audio Settings</h2>
             </div>
             <div class="map-stats">
               <div>Music: <strong id="audio-stat-music" style="color:#70e4ff">${settings.musicMuted || settings.muted ? 'Muted' : `${musicPct}%`}</strong></div>
@@ -1650,9 +1827,14 @@ export class OverlayManager {
     }
   }
 
-  public showWorldMap(state: CampaignState, unspentTalentPoints = 0): void {
+  public showWorldMap(
+    state: CampaignState,
+    unspentTalentPoints = 0,
+    viewOnlyReturnTo?: 'battle' | 'pause'
+  ): void {
     this.markOpened();
     this.activeSceneScreen = 'world';
+    this.battleMapReturnTo = viewOnlyReturnTo ?? null;
     this.padStatusEl = null;
     const availableIds = getAvailableNodeIds(state);
     const isSevenTier = state.totalTiers === 7;
@@ -1752,10 +1934,12 @@ export class OverlayManager {
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop warroom-backdrop">
-        ${buildWarRoomBackgroundSvg()}
+      <div class="overlay-backdrop warroom-backdrop map-graveyard-backdrop">
+        <canvas class="character-bg-canvas map-bg-canvas" id="map-graveyard-canvas" aria-label="Moonlit Graveyard Undead Horde Backdrop"></canvas>
+        <div class="character-bg-vignette map-bg-vignette" aria-hidden="true"></div>
         <div class="warroom-layout">
-          <div class="gothic-panel warroom-topbar">
+          <div class="gothic-panel gravestone-panel warroom-stone-bar warroom-topbar">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
             <div>
               <h2 class="map-title warroom-map-title">Realm ${state.realmLevel} / ${state.maxRealmLevels} · ${state.activeRegionName}</h2>
               <div class="warroom-subtitle">
@@ -1797,7 +1981,8 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="gothic-panel warroom-footer">
+          <div class="gothic-panel gravestone-panel warroom-stone-bar warroom-footer">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
             <div class="warroom-footer-note">
               ${state.royalGold >= 75
         ? '<strong style="color:#e05246">☠ Royal Bounty Active (+30% Enemy Power &amp; Hunter Ambush · 100% Summons Royal Retinue for 500G)!</strong> Visit the Dark Market to sabotage tax ledgers.'
@@ -1809,10 +1994,17 @@ export class OverlayManager {
       }
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-              <button class="gothic-btn" id="btn-map-character">☠ Character</button>
-              <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-map-talents">⭐ Talents${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
-              <button class="gothic-btn gold" id="btn-map-shop">🪙 Dark Market (${Math.floor(state.stolenGold)}g)</button>
-              <button class="gothic-btn" id="btn-map-title">Main Menu</button>
+              ${viewOnlyReturnTo
+        ? `<button class="gothic-btn primary" id="btn-map-return-battle">${viewOnlyReturnTo === 'battle' ? 'Return to Battle [M / Esc]' : 'Return to Pause [M / Esc]'}</button>`
+        : ''
+      }
+              <button class="gothic-btn" id="btn-map-character">☠ Character [C]</button>
+              <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-map-talents">⭐ Skill Tree [P]${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
+              ${viewOnlyReturnTo
+        ? ''
+        : `<button class="gothic-btn gold" id="btn-map-shop">🪙 Dark Market (${Math.floor(state.stolenGold)}g)</button>
+                   <button class="gothic-btn" id="btn-map-title">Main Menu</button>`
+      }
             </div>
           </div>
         </div>
@@ -1845,13 +2037,15 @@ export class OverlayManager {
       const eventClasses = node.specialEvent
         ? `has-special-event event-${node.specialEvent}`
         : '';
-      btn.className = `map-node-btn parchment-node ${node.type === 'castle' ? 'boss' : ''
+      const glowColor = getElementalMapGlowColor(node.townTheme);
+      btn.className = `map-node-btn parchment-node map-gravestone-node glow-el-${node.townTheme} ${node.type === 'castle' ? 'boss' : ''
         } ${themeClass} ${eventClasses} ${node.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
         }`;
       btn.style.left = `${pos.x}px`;
       btn.style.top = `${pos.y}px`;
       btn.style.width = `${pos.w}px`;
-      btn.disabled = !isAvailable;
+      btn.style.setProperty('--el-glow', glowColor);
+      btn.disabled = Boolean(viewOnlyReturnTo) || !isAvailable;
       if (evMeta) {
         btn.title = `${evMeta.label}: ${evMeta.description} (Reward: ${evMeta.rewardHint})`;
       }
@@ -1865,13 +2059,14 @@ export class OverlayManager {
           ? `${castleKingMeta.icon}👑`
           : `${themeMeta.icon}`;
       btn.innerHTML = `
+        <div class="node-stone-cracks" aria-hidden="true"></div>
         ${eventBadgeHtml}
         <div class="node-town-vignette">
           ${townArtSvg}
           <span class="node-corner-glyph" aria-hidden="true">${nodeCornerGlyph}</span>
         </div>
-        <div class="node-name">${node.name}</div>
-        <div class="node-type" style="color:${isAvailable ? themeMeta.color : ''}">${dragonMeta
+        <div class="node-name node-elem-glow">${node.name}</div>
+        <div class="node-type node-elem-glow">${dragonMeta
           ? dragonMeta.label
           : castleKingMeta
             ? castleKingMeta.label
@@ -1888,13 +2083,20 @@ export class OverlayManager {
                 : themeMeta.rewardHint
         }</div>
       `;
-      if (isAvailable) {
+      if (isAvailable && !viewOnlyReturnTo) {
         btn.addEventListener('click', () => {
           if (!this.canInteract()) return;
           this.callbacks.onSelectNode(node);
         });
       }
       stage.appendChild(btn);
+    }
+
+    const mapBgCanvas = this.root.querySelector('#map-graveyard-canvas') as HTMLCanvasElement | null;
+    if (mapBgCanvas) {
+      this.characterShowcase = new CharacterShowcaseRenderer(mapBgCanvas, buildFullHordeShowcaseKinds(state), {
+        interactive: false,
+      });
     }
 
     const scrollEl = this.root.querySelector<HTMLElement>('#map-parchment-scroll');
@@ -1905,19 +2107,23 @@ export class OverlayManager {
       this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusX, !isSevenTier)
     );
 
+    this.root.querySelector('#btn-map-return-battle')?.addEventListener('click', () => {
+      if (!this.canInteract() || !viewOnlyReturnTo) return;
+      this.callbacks.onCloseBattleMap?.(viewOnlyReturnTo);
+    });
     this.root.querySelector('#btn-map-character')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
-      this.callbacks.onOpenCharacter('world');
+      this.callbacks.onOpenCharacter(viewOnlyReturnTo ?? 'world');
     });
     this.root.querySelector('#btn-map-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
-      this.callbacks.onOpenTalents('world');
+      this.callbacks.onOpenTalents(viewOnlyReturnTo ?? 'world');
     });
-    this.root.querySelector('#btn-map-shop')!.addEventListener('click', () => {
+    this.root.querySelector('#btn-map-shop')?.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onOpenShop('world');
     });
-    this.root.querySelector('#btn-map-title')!.addEventListener('click', () => {
+    this.root.querySelector('#btn-map-title')?.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onReturnTitle();
     });
@@ -1992,10 +2198,12 @@ export class OverlayManager {
     ).join(' ');
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop warroom-backdrop">
-        ${buildWarRoomBackgroundSvg()}
+      <div class="overlay-backdrop warroom-backdrop map-graveyard-backdrop">
+        <canvas class="character-bg-canvas map-bg-canvas" id="map-graveyard-canvas" aria-label="Moonlit Graveyard Undead Horde Backdrop"></canvas>
+        <div class="character-bg-vignette map-bg-vignette" aria-hidden="true"></div>
         <div class="warroom-layout">
-          <div class="gothic-panel warroom-topbar">
+          <div class="gothic-panel gravestone-panel warroom-stone-bar warroom-topbar">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
             <div>
               <h2 class="map-title warroom-map-title">Atlas of Realms · Choose Your Path (Level ${nextLevel} / ${state.maxRealmLevels})</h2>
               <div class="warroom-subtitle">
@@ -2034,13 +2242,14 @@ export class OverlayManager {
             </div>
           </div>
 
-          <div class="gothic-panel warroom-footer">
+          <div class="gothic-panel gravestone-panel warroom-stone-bar warroom-footer">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
             <div class="warroom-footer-note">
               Next Realm Scaling: <strong style="color:#ff865c">+${Math.round((nextLevel - 1) * 28)}% Enemy HP · +${Math.round((nextLevel - 1) * 18)}% Enemy Damage</strong> · Lieutenants fully repaired &amp; Royal Gold reset.
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-              <button class="gothic-btn" id="btn-atlas-character">☠ Character</button>
-              <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-atlas-talents">⭐ Talents${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
+              <button class="gothic-btn" id="btn-atlas-character">☠ Character [C]</button>
+              <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-atlas-talents">⭐ Skill Tree [P]${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
               <button class="gothic-btn gold" id="btn-atlas-shop">🪙 Dark Market (${Math.floor(state.stolenGold)}g)</button>
               <button class="gothic-btn" id="btn-atlas-title">Main Menu</button>
             </div>
@@ -2058,16 +2267,19 @@ export class OverlayManager {
       const isCurrent = r.id === state.currentRegionId;
       const btn = document.createElement('button');
       const elClass = r.element === 'omni' ? 'omni-node' : `dragon-${r.element}`;
-      btn.className = `map-node-btn parchment-node ${elClass} ${r.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
+      const glowColor = getElementalMapGlowColor(r.element);
+      btn.className = `map-node-btn parchment-node map-gravestone-node glow-el-${r.element} ${elClass} ${r.cleared ? 'cleared' : isAvailable ? 'available' : 'locked'
         }`;
       btn.style.left = `${pos.x}px`;
       btn.style.top = `${pos.y}px`;
       btn.style.width = `${pos.w}px`;
+      btn.style.setProperty('--el-glow', glowColor);
       btn.disabled = !isAvailable;
       btn.innerHTML = `
+        <div class="node-stone-cracks" aria-hidden="true"></div>
         <div class="node-icon">${meta.icon}</div>
-        <div class="node-name">${r.name}</div>
-        <div class="node-type" style="color:${isAvailable || isCurrent ? meta.color : ''}">${meta.label}</div>
+        <div class="node-name node-elem-glow">${r.name}</div>
+        <div class="node-type node-elem-glow">${meta.label}</div>
         <div class="node-reward-tag">${r.cleared ? 'Conquered' : r.element === 'omni' ? 'Final Boss' : `+${(r.level - 1) * 28}% HP`
         }</div>
       `;
@@ -2081,6 +2293,13 @@ export class OverlayManager {
     }
 
     // Fit Atlas cleanly to table height & auto-scroll horizontally to the next available Realm Level
+    const atlasBgCanvas = this.root.querySelector('#map-graveyard-canvas') as HTMLCanvasElement | null;
+    if (atlasBgCanvas) {
+      this.characterShowcase = new CharacterShowcaseRenderer(atlasBgCanvas, buildFullHordeShowcaseKinds(state), {
+        interactive: false,
+      });
+    }
+
     const scrollEl = this.root.querySelector<HTMLElement>('#atlas-scroll');
     const sizerEl = this.root.querySelector<HTMLElement>('#atlas-sizer');
     const sheetEl = this.root.querySelector<HTMLElement>('#atlas-stage');
@@ -2143,7 +2362,8 @@ export class OverlayManager {
 
     this.root.innerHTML = `
       <div class="shop-scene-overlay" id="shop-scene-viewport">
-        <div class="gothic-panel shop-scene-topbar" style="border-color:${townCtx.accentCss}">
+        <div class="gothic-panel gravestone-panel shop-stone-panel shop-scene-topbar" style="border-color:${townCtx.accentCss}">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="shop-scene-title-wrap">
             <div class="shop-theme-pill" style="border-color:${townCtx.accentCss};color:${townCtx.accentCss}">
               ${townCtx.themeBadge} · ${townCtx.townName}
@@ -2175,7 +2395,8 @@ export class OverlayManager {
 
         <div class="shop-scene-dock-wrap">
           ${toastMessage ? `<div class="shop-purchase-toast">${toastMessage}</div>` : ''}
-          <div class="gothic-panel shop-scene-dock" id="shop-inspector-dock" style="border-color:${townCtx.accentCss}">
+          <div class="gothic-panel gravestone-panel shop-stone-panel shop-scene-dock" id="shop-inspector-dock" style="border-color:${townCtx.accentCss}">
+            <div class="gravestone-cracks" aria-hidden="true"></div>
             <button class="gothic-btn shop-nav-arrow" id="btn-shop-prev" title="Previous Booth">◀</button>
             <div class="shop-dock-main" id="shop-dock-main"></div>
             <div class="shop-dock-actions">
@@ -2450,13 +2671,15 @@ export class OverlayManager {
           : '';
 
     this.root.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="gothic-panel reward-modal">
+      <div class="overlay-backdrop title-fire">
+        ${this.buildTitleEmbersHtml()}
+        <div class="gothic-panel reward-modal gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
           <div class="title-eyebrow" style="${isDragonChoice ? 'color:#ffd166' : evMeta ? `color:${evMeta.accentColor}` : ''}">${eyebrow}</div>
           ${eventBannerHtml}
           ${townBannerArtHtml}
-          <h2 class="map-title" style="margin-bottom:6px">${headline}</h2>
-          <p style="margin:0;font-size:13px;color:#938a7a;font-family:'Trebuchet MS',sans-serif;">
+          <h2 class="gravestone-title map-etched-title" style="margin-bottom:6px">${headline}</h2>
+          <p style="margin:0;font-size:13px;color:#b8b0a2;font-family:'Trebuchet MS',sans-serif;position:relative;z-index:1;">
             ${sub}
           </p>
           <div class="reward-grid ${isDragonChoice ? 'dragon-choice' : ''}" id="reward-cards"></div>
@@ -2468,7 +2691,7 @@ export class OverlayManager {
     const grid = this.root.querySelector('#reward-cards')!;
     options.forEach((opt, idx) => {
       const card = document.createElement('button');
-      card.className = `reward-card ${isDragonChoice ? (idx === 0 ? 'dragon-harvest-card' : 'dragon-rare-card') : ''
+      card.className = `reward-card gravestone-card ${isDragonChoice ? (idx === 0 ? 'dragon-harvest-card' : 'dragon-rare-card') : ''
         }`;
       card.innerHTML = `
         <span class="reward-hotkey-pip" aria-hidden="true">${idx + 1}</span>
@@ -2504,6 +2727,7 @@ export class OverlayManager {
   public showVictory(state: CampaignState, runScore = 0, bonusTalentPoints = 0): void {
     this.markOpened();
     this.padStatusEl = null;
+    const heroName = escapeHtml(resolvePlayerCharacterName(state.playerName));
     const spellSummary = SPELL_ORDER.map(
       (s) => `${SPELL_DEFS[s].icon} ${ROMAN_TIER[state.spellLevels[s] ?? 1]}`
     ).join(' · ');
@@ -2511,11 +2735,12 @@ export class OverlayManager {
     this.root.innerHTML = `
       <div class="overlay-backdrop title-fire">
         ${this.buildTitleEmbersHtml()}
-        <div class="gothic-panel defeat-card">
-          <div class="title-eyebrow" style="color:#ffd166">Absolute Dominion · Level ${state.maxRealmLevels} Cleared · Score ${formatNumber(runScore)}${bonusTalentPoints > 0 ? ` · +${bonusTalentPoints} ⭐ Talent Point!` : ''}</div>
-          <h1 class="title-main" style="font-size:40px">The Omniking Has Fallen</h1>
+        <div class="gothic-panel defeat-card gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
+          <div class="title-eyebrow" style="color:#ffd166">${heroName} · Absolute Dominion · Level ${state.maxRealmLevels} Cleared · Score ${formatNumber(runScore)}${bonusTalentPoints > 0 ? ` · +${bonusTalentPoints} ⭐ Talent Point!` : ''}</div>
+          <h1 class="gravestone-title runestone-title" style="font-size:38px">The Omniking Has Fallen</h1>
           <p class="title-sub" style="margin-bottom:16px">
-            Aurelius, The Omniking, lies shattered beneath your legion. All ${state.maxRealmLevels} realms bow to eternal undeath!
+            Aurelius, The Omniking, lies shattered beneath ${heroName}'s legion. All ${state.maxRealmLevels} realms bow to eternal undeath!
           </p>
           <div class="run-stats-grid">
             <div class="run-stat-box"><div class="run-stat-label">Final Score</div><div class="run-stat-value" style="color:#ffd166">${formatNumber(runScore)}</div></div>
@@ -2584,14 +2809,16 @@ export class OverlayManager {
           ? '7-Town Hard'
           : '5-Town Normal';
 
+    const heroName = escapeHtml(resolvePlayerCharacterName(state.playerName));
     const narrative = deathReplay ? buildDeathNarrative(deathReplay) : null;
     const hasReplayFrames = Boolean(deathReplay && deathReplay.frames.length > 0);
 
     this.root.innerHTML = `
       <div class="overlay-backdrop defeat-live-backdrop">
-        <div class="gothic-panel defeat-card defeat-card-wide defeat-card-live">
-          <div class="title-eyebrow" style="color:#c93338">Conquest Ended · Run Score ${formatNumber(runScore)}</div>
-          <h1 class="title-main" style="font-size:34px">Banished to Dust</h1>
+        <div class="gothic-panel defeat-card defeat-card-wide defeat-card-live gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
+          <div class="title-eyebrow" style="color:#c93338">${heroName} · Conquest Ended · Run Score ${formatNumber(runScore)}</div>
+          <h1 class="gravestone-title" style="font-size:34px">Banished to Dust</h1>
           <p class="title-sub" style="margin:6px auto 12px">${narrative ? narrative.headline : reason}</p>
 
           ${deathReplay && narrative

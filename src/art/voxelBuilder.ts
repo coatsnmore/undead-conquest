@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { pickOuterStructureKind } from '../scene/ambientWorldSpec';
+import { markSharedThreeResource } from '../scene/webglLifecycle';
 import { BOSS_CROWN_SPECS, type BossCrownSpec } from '../sim/hordeRules';
 import type { EnemySoulDropSpec } from '../sim/soulEconomy';
 import type { Faction, UnitKind, UnitVisualRig } from '../types';
@@ -76,7 +77,7 @@ export const PALETTE = {
 };
 
 // Shared geometry cache for voxel boxes to keep memory and draw setup lightweight
-const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+const unitBoxGeo = markSharedThreeResource(new THREE.BoxGeometry(1, 1, 1));
 
 function makeMat(color: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
@@ -2199,6 +2200,136 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       break;
     }
 
+    case 'orc': {
+      // Large Forest Orc Mini-Boss: hulking olive-green brute, iron war-pauldrons, jutting lower jaw
+      // with prominent ivory tusks coming straight out of his bottom lip, and a HUGE double-headed War-Axe!
+      const skin = 0x487534;
+      const skinDark = 0x355926;
+      const armor = 0x38322c;
+      const iron = 0x767f8c;
+      addBox(leftLeg, 0.26, 0.5, 0.26, 0, -0.25, 0, skinDark, hitCollector);
+      addBox(rightLeg, 0.26, 0.5, 0.26, 0, -0.25, 0, skinDark, hitCollector);
+      addBox(leftLeg, 0.28, 0.18, 0.28, 0, -0.4, 0, armor, hitCollector);
+      addBox(rightLeg, 0.28, 0.18, 0.28, 0, -0.4, 0, armor, hitCollector);
+      // Broad muscular torso & spiked leather-iron war pauldrons
+      addBox(body, 0.78, 0.74, 0.52, 0, 0.88, 0, skin, hitCollector);
+      addBox(body, 0.82, 0.2, 0.56, 0, 0.56, 0, armor, hitCollector);
+      addBox(body, 0.2, 0.18, 0.12, 0, 0.56, 0.3, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.3, 0.28, 0.36, -0.48, 1.18, 0, iron, hitCollector);
+      addBox(body, 0.3, 0.28, 0.36, 0.48, 1.18, 0, iron, hitCollector);
+      addBox(body, 0.08, 0.18, 0.08, -0.52, 1.36, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.18, 0.08, 0.52, 1.36, 0, PALETTE.bone, hitCollector);
+      // Orc head with heavy brow, pointed ears, protruding lower lip & prominent upward bottom-lip tusks!
+      addBox(body, 0.44, 0.42, 0.42, 0, 1.46, 0.06, skin, hitCollector);
+      addBox(body, 0.48, 0.1, 0.46, 0, 1.6, 0.08, skinDark, hitCollector);
+      addBox(body, 0.18, 0.08, 0.08, -0.28, 1.5, 0.04, skin, hitCollector);
+      addBox(body, 0.18, 0.08, 0.08, 0.28, 1.5, 0.04, skin, hitCollector);
+      // Protruding bottom jaw/lip
+      addBox(body, 0.38, 0.12, 0.16, 0, 1.29, 0.26, skinDark, hitCollector);
+      // Prominent upward ivory tusks rising directly from the bottom lip!
+      const lTusk = addBox(body, 0.075, 0.22, 0.075, -0.13, 1.4, 0.34, 0xf2ead6, hitCollector);
+      lTusk.rotation.z = 0.18;
+      lTusk.rotation.x = -0.16;
+      const rTusk = addBox(body, 0.075, 0.22, 0.075, 0.13, 1.4, 0.34, 0xf2ead6, hitCollector);
+      rTusk.rotation.z = -0.18;
+      rTusk.rotation.x = -0.16;
+      // Blazing fierce red-amber eyes
+      addBox(body, 0.08, 0.06, 0.05, -0.11, 1.5, 0.28, 0xff4d2e, undefined, 0xff4d2e, 2.3);
+      addBox(body, 0.08, 0.06, 0.05, 0.11, 1.5, 0.28, 0xff4d2e, undefined, 0xff4d2e, 2.3);
+      // HUGE double-headed iron Battle-Axe!
+      weaponPivot.position.set(0.54, 1.06, 0.14);
+      addBox(weaponPivot, 0.11, 1.45, 0.11, 0, 0.36, 0.18, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.16, 0.56, 0.44, 0, 0.94, 0.18, iron, hitCollector);
+      addBox(weaponPivot, 0.1, 0.66, 0.18, 0, 0.94, 0.44, 0xcbd4e0, hitCollector);
+      addBox(weaponPivot, 0.1, 0.66, 0.18, 0, 0.94, -0.08, 0xcbd4e0, hitCollector);
+      addBox(weaponPivot, 0.14, 0.2, 0.14, 0, 1.24, 0.18, 0xb8c0cc, hitCollector);
+      break;
+    }
+
+    case 'troll': {
+      // Forest Axe-Throwing Troll: lanky hunched mossy-teal troll, long ears, mohawk tuft, tusks & throwing axe!
+      const skin = 0x3a7c70;
+      const skinDark = 0x285c54;
+      const mohawk = 0xb83828;
+      const loin = 0x4f3a26;
+      addBox(leftLeg, 0.18, 0.52, 0.18, 0, -0.26, 0, skinDark, hitCollector);
+      addBox(rightLeg, 0.18, 0.52, 0.18, 0, -0.26, 0, skinDark, hitCollector);
+      // Hunched lanky torso
+      const torso = addBox(body, 0.48, 0.66, 0.34, 0, 0.86, 0.04, skin, hitCollector);
+      torso.rotation.x = 0.18;
+      addBox(body, 0.52, 0.22, 0.38, 0, 0.54, 0, loin, hitCollector);
+      // Bone necklace
+      addBox(body, 0.34, 0.07, 0.08, 0, 1.14, 0.22, PALETTE.bone, hitCollector);
+      // Forward-jutting Troll head, long ears, tusks & crimson mohawk crest
+      addBox(body, 0.32, 0.32, 0.34, 0, 1.32, 0.16, skin, hitCollector);
+      addBox(body, 0.26, 0.07, 0.08, -0.24, 1.36, 0.14, skin, hitCollector);
+      addBox(body, 0.26, 0.07, 0.08, 0.24, 1.36, 0.14, skin, hitCollector);
+      addBox(body, 0.1, 0.24, 0.32, 0, 1.56, 0.1, mohawk, hitCollector);
+      addBox(body, 0.055, 0.14, 0.055, -0.09, 1.24, 0.35, 0xf2ead6, hitCollector);
+      addBox(body, 0.055, 0.14, 0.055, 0.09, 1.24, 0.35, 0xf2ead6, hitCollector);
+      addBox(body, 0.07, 0.05, 0.05, -0.08, 1.36, 0.34, 0xffd147, undefined, 0xffd147, 2.2);
+      addBox(body, 0.07, 0.05, 0.05, 0.08, 1.36, 0.34, 0xffd147, undefined, 0xffd147, 2.2);
+      // Barbed Throwing Axe held high!
+      weaponPivot.position.set(0.36, 1.06, 0.16);
+      addBox(weaponPivot, 0.07, 0.68, 0.07, 0, 0.18, 0.12, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.06, 0.28, 0.24, 0, 0.42, 0.24, 0x9aa4b2, hitCollector);
+      addBox(weaponPivot, 0.05, 0.32, 0.08, 0, 0.42, 0.36, 0xd8e0eb, hitCollector);
+      break;
+    }
+
+    case 'hydra': {
+      // Three-Headed Fire-Spitting Hydra: massive volcanic obsidian-crimson serpent beast with 3 raised horned heads!
+      const scales = 0x5c1a16;
+      const belly = 0xb84a1c;
+      const spine = 0x261214;
+      const horn = 0xdfd0b4;
+      // Four sturdy clawed dragon-serpent legs
+      addBox(leftLeg, 0.28, 0.44, 0.3, -0.22, -0.22, 0.22, scales, hitCollector);
+      addBox(rightLeg, 0.28, 0.44, 0.3, 0.22, -0.22, 0.22, scales, hitCollector);
+      addBox(body, 0.28, 0.44, 0.3, -0.44, 0.24, -0.44, scales, hitCollector);
+      addBox(body, 0.28, 0.44, 0.3, 0.44, 0.24, -0.44, scales, hitCollector);
+      // Heavy serpentine volcanic body & long spiked tail
+      addBox(body, 0.92, 0.56, 1.18, 0, 0.62, -0.1, scales, hitCollector);
+      addBox(body, 0.64, 0.18, 0.98, 0, 0.38, -0.06, belly, hitCollector);
+      addBox(body, 0.22, 0.2, 0.92, 0, 0.96, -0.14, spine, hitCollector);
+      const tail1 = addBox(body, 0.44, 0.32, 0.72, 0, 0.44, -0.92, scales, hitCollector);
+      tail1.rotation.x = -0.18;
+      const tail2 = addBox(body, 0.24, 0.2, 0.66, 0, 0.32, -1.48, spine, hitCollector);
+      tail2.rotation.x = -0.12;
+      // THREE distinct sinuous raised necks & horned fire-spitting heads!
+      const hydraHeads: Array<[number, number, number, number]> = [
+        [-0.44, 1.38, 0.42, 0.24],
+        [0.0, 1.62, 0.52, 0.0],
+        [0.44, 1.38, 0.42, -0.24],
+      ];
+      for (const [hx, hy, hz, yaw] of hydraHeads) {
+        const neckGrp = new THREE.Group();
+        neckGrp.position.set(hx * 0.55, 0.82, 0.34);
+        neckGrp.rotation.y = yaw;
+        const neckLower = addBox(neckGrp, 0.22, 0.56, 0.22, hx * 0.3, 0.24, 0.1, scales, hitCollector);
+        neckLower.rotation.x = 0.26;
+        const neckUpper = addBox(neckGrp, 0.2, 0.48, 0.2, hx * 0.42, hy - 0.98, hz - 0.16, scales, hitCollector);
+        neckUpper.rotation.x = -0.14;
+        // Glowing magma throat stripe
+        addBox(neckGrp, 0.12, 0.36, 0.06, hx * 0.42, hy - 1.0, hz - 0.04, 0xff7b24, undefined, 0xff5a18, 1.5);
+        // Sculpted horned serpent head & snapping jaws
+        const headY = hy - 0.72;
+        const headZ = hz - 0.06;
+        addBox(neckGrp, 0.32, 0.24, 0.42, hx * 0.42, headY, headZ, scales, hitCollector);
+        addBox(neckGrp, 0.26, 0.1, 0.34, hx * 0.42, headY - 0.14, headZ + 0.04, belly, hitCollector);
+        // Blazing fire maw core
+        addBox(neckGrp, 0.16, 0.08, 0.14, hx * 0.42, headY - 0.08, headZ + 0.18, 0xffe066, undefined, 0xff6b24, 2.4);
+        // Horns & blazing magma eyes
+        addBox(neckGrp, 0.07, 0.22, 0.07, hx * 0.42 - 0.13, headY + 0.18, headZ - 0.12, horn, hitCollector);
+        addBox(neckGrp, 0.07, 0.22, 0.07, hx * 0.42 + 0.13, headY + 0.18, headZ - 0.12, horn, hitCollector);
+        addBox(neckGrp, 0.07, 0.06, 0.06, hx * 0.42 - 0.11, headY + 0.05, headZ + 0.16, 0xffe46b, undefined, 0xffaa24, 2.5);
+        addBox(neckGrp, 0.07, 0.06, 0.06, hx * 0.42 + 0.11, headY + 0.05, headZ + 0.16, 0xffe46b, undefined, 0xffaa24, 2.5);
+        body.add(neckGrp);
+      }
+      weaponPivot.position.set(0, 1.35, 0.65);
+      break;
+    }
+
     case 'goblin_king': {
       // Colossal Goblin King Boss: regal tattered crimson cloak, jagged gold crown, huge pointed ears,
       // tusks & a GIANT swinging double-bladed steel-and-gold War-Axe!
@@ -2250,6 +2381,206 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(weaponPivot, 0.1, 0.72, 0.08, 0, 1.06, 0.68, 0xffd166, undefined, 0xffb830, 1.4);
       break;
     }
+
+    case 'two_headed_ogre':
+    case 'ally_two_headed_ogre': {
+      // Monstrous TWO-HEADED, ONE-EYED (Cyclops) Ogre Boss / Recruited Undead Lieutenant!
+      const isUndeadOgre = kind === 'ally_two_headed_ogre' || faction === 'player';
+      const hide = isUndeadOgre ? 0x4f685a : 0x6f7c4f;
+      const belly = isUndeadOgre ? 0x607868 : 0x8a9262;
+      const armor = isUndeadOgre ? 0x26322c : 0x3f2b1f;
+      const eyeGlow = isUndeadOgre ? PALETTE.necroGlow : 0xff6224;
+
+      const aura = new THREE.Mesh(
+        new THREE.RingGeometry(0.74, 0.98, 24),
+        new THREE.MeshBasicMaterial({
+          color: isUndeadOgre ? PALETTE.necroGlow : 0xff7c38,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.03;
+      root.add(aura);
+
+      addBox(leftLeg, 0.3, 0.54, 0.3, 0, -0.27, 0, hide, hitCollector);
+      addBox(rightLeg, 0.3, 0.54, 0.3, 0, -0.27, 0, hide, hitCollector);
+      addBox(body, 0.94, 0.82, 0.62, 0, 0.92, 0, hide, hitCollector);
+      addBox(body, 0.72, 0.56, 0.24, 0, 0.86, 0.26, belly, hitCollector);
+      addBox(body, 0.98, 0.24, 0.66, 0, 0.58, 0, armor, hitCollector);
+      // Iron-spiked pauldrons
+      addBox(body, 0.3, 0.3, 0.38, -0.58, 1.24, 0, armor, hitCollector);
+      addBox(body, 0.3, 0.3, 0.38, 0.58, 1.24, 0, armor, hitCollector);
+      addBox(body, 0.09, 0.22, 0.09, -0.62, 1.46, 0, PALETTE.bone, hitCollector);
+      addBox(body, 0.09, 0.22, 0.09, 0.62, 1.46, 0, PALETTE.bone, hitCollector);
+
+      // TWO DISTINCT SIDE-BY-SIDE OGRE HEADS — EACH WITH ONE LARGE CENTRAL CYCLOPS EYE!
+      for (const side of [-1, 1]) {
+        const hx = side * 0.27;
+        const hy = 1.52 + (side === 1 ? 0.05 : -0.02);
+        // Thick muscular neck & craggy head
+        addBox(body, 0.24, 0.22, 0.24, hx, 1.32, 0.04, hide, hitCollector);
+        addBox(body, 0.4, 0.38, 0.4, hx, hy, 0.09, hide, hitCollector);
+        // Heavy brow ridge
+        addBox(body, 0.42, 0.09, 0.14, hx, hy + 0.11, 0.28, isUndeadOgre ? 0x3b5245 : 0x58633d, hitCollector);
+        // SINGLE LARGE CENTRAL CYCLOPS EYE (sclera + blazing pupil!)
+        addBox(body, 0.18, 0.14, 0.06, hx, hy + 0.02, 0.29, 0xf2ebd9, hitCollector);
+        addBox(body, 0.11, 0.1, 0.07, hx, hy + 0.02, 0.31, eyeGlow, undefined, eyeGlow, 2.8);
+        // Jutting ogre lower tusks
+        addBox(body, 0.06, 0.13, 0.06, hx - 0.1, hy - 0.14, 0.29, PALETTE.bone, hitCollector);
+        addBox(body, 0.06, 0.13, 0.06, hx + 0.1, hy - 0.14, 0.29, PALETTE.bone, hitCollector);
+      }
+
+      // Massive boulder-strapped twin-smash club on weaponPivot
+      weaponPivot.position.set(0.62, 1.08, 0.14);
+      addBox(weaponPivot, 0.15, 1.32, 0.15, 0, 0.32, 0.18, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.36, 0.62, 0.36, 0, 0.86, 0.2, 0x5a5e66, hitCollector);
+      addBox(weaponPivot, 0.48, 0.1, 0.1, 0, 0.96, 0.2, PALETTE.bone, hitCollector);
+      addBox(weaponPivot, 0.1, 0.1, 0.48, 0, 0.78, 0.2, PALETTE.bone, hitCollector);
+      break;
+    }
+
+    case 'hill_giant_king':
+    case 'ally_hill_giant_king': {
+      // COLOSSAL Hill Giant King Boss / Recruited Undead Giant King:
+      // Huge broad craggy titan, braided beard, heavy Sovereign Crag-Crown & GIANT Tree-Trunk Greatclub!
+      const isUndeadGiant = kind === 'ally_hill_giant_king' || faction === 'player';
+      const skin = isUndeadGiant ? 0x586b64 : 0x9c8269;
+      const fur = isUndeadGiant ? 0x2c3835 : 0x523c2a;
+      const beard = isUndeadGiant ? 0x6f847d : 0x7a6a58;
+      const eyeGlow = isUndeadGiant ? PALETTE.necroGlow : 0xffd166;
+
+      const kingAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.84, 1.12, 28),
+        new THREE.MeshBasicMaterial({
+          color: isUndeadGiant ? PALETTE.necroGlow : 0xd8be8c,
+          transparent: true,
+          opacity: 0.46,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      kingAura.rotation.x = -Math.PI / 2;
+      kingAura.position.y = 0.03;
+      root.add(kingAura);
+
+      // Colossal tree-trunk legs & fur boots
+      addBox(leftLeg, 0.34, 0.62, 0.34, 0, -0.31, 0, skin, hitCollector);
+      addBox(rightLeg, 0.34, 0.62, 0.34, 0, -0.31, 0, skin, hitCollector);
+      addBox(leftLeg, 0.38, 0.24, 0.38, 0, -0.5, 0.02, fur, hitCollector);
+      addBox(rightLeg, 0.38, 0.24, 0.38, 0, -0.5, 0.02, fur, hitCollector);
+      // Massive broad giant torso, fur war-pelt, stone belt & bouldered pauldrons
+      addBox(body, 1.04, 0.94, 0.68, 0, 1.06, 0, skin, hitCollector);
+      addBox(body, 1.08, 0.66, 0.72, 0, 0.94, -0.02, fur, hitCollector);
+      addBox(body, 1.12, 0.22, 0.76, 0, 0.66, 0, 0x666c75, hitCollector);
+      addBox(body, 0.38, 0.38, 0.46, -0.66, 1.42, 0, 0x6e737c, hitCollector);
+      addBox(body, 0.38, 0.38, 0.46, 0.66, 1.42, 0, 0x6e737c, hitCollector);
+      // Huge bearded Hill Giant King head & Sovereign Crown!
+      addBox(body, 0.56, 0.5, 0.54, 0, 1.78, 0.06, skin, hitCollector);
+      addBox(body, 0.52, 0.44, 0.26, 0, 1.48, 0.28, beard, hitCollector);
+      addBox(body, 0.36, 0.28, 0.22, 0, 1.24, 0.32, beard, hitCollector);
+      addBox(body, 0.1, 0.08, 0.06, -0.14, 1.84, 0.33, eyeGlow, undefined, eyeGlow, 2.5);
+      addBox(body, 0.1, 0.08, 0.06, 0.14, 1.84, 0.33, eyeGlow, undefined, eyeGlow, 2.5);
+      addBossCrown(body, BOSS_CROWN_SPECS.hill_giant_king!, {
+        y: 2.08,
+        z: 0.06,
+        bandColor: isUndeadGiant ? 0x6e857a : 0xb59c6c,
+        spireColor: isUndeadGiant ? PALETTE.necroGlow : 0xe8d2a0,
+        gemColors: isUndeadGiant ? [PALETTE.necroGlow, 0x7ce8ff] : [0xff9457, 0xffd166],
+        velvetColor: isUndeadGiant ? 0x263830 : 0x5c3024,
+      });
+
+      // ENORMOUS IRON-BANDED TREE-TRUNK WAR-CLUB for massive cone sweeps!
+      weaponPivot.position.set(0.68, 1.22, 0.16);
+      addBox(weaponPivot, 0.18, 1.85, 0.18, 0, 0.52, 0.24, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.44, 0.88, 0.44, 0, 1.22, 0.28, 0x5e4228, hitCollector);
+      addBox(weaponPivot, 0.48, 0.12, 0.48, 0, 1.0, 0.28, 0x7b838e, hitCollector);
+      addBox(weaponPivot, 0.48, 0.12, 0.48, 0, 1.42, 0.28, 0x7b838e, hitCollector);
+      addBox(weaponPivot, 0.62, 0.12, 0.12, 0, 1.32, 0.28, 0xc8d2de, hitCollector);
+      addBox(weaponPivot, 0.12, 0.12, 0.62, 0, 1.15, 0.28, 0xc8d2de, hitCollector);
+      break;
+    }
+
+    case 'gryphon': {
+      // Flying Mountain Gryphon: golden-tan lion hindquarters & tufted tail + feathered eagle torso, hooked beak & sweeping wings!
+      const lionFur = 0xc9964c;
+      const feather = 0xe8dcc2;
+      const wingDark = 0x8a6034;
+      const beakGold = 0xffc83d;
+
+      // Lion hindquarters & perched talons
+      addBox(leftLeg, 0.11, 0.34, 0.11, 0, -0.17, 0, lionFur, hitCollector);
+      addBox(rightLeg, 0.11, 0.34, 0.11, 0, -0.17, 0, lionFur, hitCollector);
+      addBox(body, 0.42, 0.34, 0.66, 0, 0.52, -0.12, lionFur, hitCollector);
+      // Tufted lion tail
+      addBox(body, 0.08, 0.08, 0.44, 0, 0.58, -0.62, lionFur, hitCollector);
+      addBox(body, 0.14, 0.14, 0.16, 0, 0.62, -0.84, wingDark, hitCollector);
+      // Feathered eagle chest, fierce eagle head, ear tufts & hooked golden beak
+      addBox(body, 0.46, 0.42, 0.36, 0, 0.68, 0.24, feather, hitCollector);
+      addBox(body, 0.34, 0.32, 0.36, 0, 0.98, 0.34, feather, hitCollector);
+      addBox(body, 0.14, 0.12, 0.24, 0, 0.94, 0.58, beakGold, hitCollector);
+      addBox(body, 0.1, 0.12, 0.08, 0, 0.87, 0.68, beakGold, hitCollector);
+      addBox(body, 0.07, 0.14, 0.08, -0.16, 1.16, 0.28, wingDark, hitCollector);
+      addBox(body, 0.07, 0.14, 0.08, 0.16, 1.16, 0.28, wingDark, hitCollector);
+      addBox(body, 0.06, 0.06, 0.05, -0.12, 1.02, 0.5, 0xffd147, undefined, 0xffb830, 2.2);
+      addBox(body, 0.06, 0.06, 0.05, 0.12, 1.02, 0.5, 0xffd147, undefined, 0xffb830, 2.2);
+
+      // Articulated sweeping eagle wings
+      leftWing = new THREE.Group();
+      leftWing.position.set(-0.26, 0.78, 0.1);
+      addBox(leftWing, 0.96, 0.07, 0.42, -0.48, 0.04, -0.04, wingDark, hitCollector);
+      addBox(leftWing, 0.62, 0.06, 0.32, -0.96, 0.02, -0.08, feather, hitCollector);
+      body.add(leftWing);
+
+      rightWing = new THREE.Group();
+      rightWing.position.set(0.26, 0.78, 0.1);
+      addBox(rightWing, 0.96, 0.07, 0.42, 0.48, 0.04, -0.04, wingDark, hitCollector);
+      addBox(rightWing, 0.62, 0.06, 0.32, 0.96, 0.02, -0.08, feather, hitCollector);
+      body.add(rightWing);
+      break;
+    }
+
+    case 'gargoyle': {
+      // Gothic Carved-Stone Town Gargoyle (defends the townspeople!): weathered granite body, curved horns,
+      // glowing amber sentinel eyes, spiked stone tail & articulated bat-stone wings!
+      const stone = 0x676f7d;
+      const stoneDark = 0x454c58;
+      const stoneLight = 0x8992a3;
+
+      addBox(leftLeg, 0.14, 0.38, 0.14, 0, -0.19, 0, stoneDark, hitCollector);
+      addBox(rightLeg, 0.14, 0.38, 0.14, 0, -0.19, 0, stoneDark, hitCollector);
+      addBox(body, 0.5, 0.58, 0.34, 0, 0.76, 0.04, stone, hitCollector);
+      addBox(body, 0.38, 0.24, 0.12, 0, 0.86, 0.2, stoneLight, hitCollector);
+      // Spiked stone tail
+      addBox(body, 0.09, 0.09, 0.48, 0, 0.56, -0.34, stoneDark, hitCollector);
+      addBox(body, 0.16, 0.12, 0.16, 0, 0.62, -0.6, stoneLight, hitCollector);
+      // Horned gargoyle head & glowing amber sentinel eyes
+      addBox(body, 0.36, 0.34, 0.36, 0, 1.22, 0.12, stone, hitCollector);
+      addBox(body, 0.08, 0.26, 0.08, -0.16, 1.48, 0.08, stoneDark, hitCollector);
+      addBox(body, 0.08, 0.26, 0.08, 0.16, 1.48, 0.08, stoneDark, hitCollector);
+      addBox(body, 0.07, 0.06, 0.05, -0.1, 1.26, 0.31, 0xffaa33, undefined, 0xffaa33, 2.5);
+      addBox(body, 0.07, 0.06, 0.05, 0.1, 1.26, 0.31, 0xffaa33, undefined, 0xffaa33, 2.5);
+      // Clawed stone weapon arm
+      weaponPivot.position.set(0.32, 0.88, 0.12);
+      addBox(weaponPivot, 0.14, 0.46, 0.14, 0, -0.06, 0.1, stoneDark, hitCollector);
+      addBox(weaponPivot, 0.18, 0.16, 0.22, 0, -0.26, 0.2, stoneLight, hitCollector);
+
+      // Articulated jagged stone bat-wings
+      leftWing = new THREE.Group();
+      leftWing.position.set(-0.26, 0.96, -0.08);
+      addBox(leftWing, 0.84, 0.09, 0.46, -0.42, 0.12, -0.06, stoneDark, hitCollector);
+      addBox(leftWing, 0.48, 0.07, 0.32, -0.82, 0.02, -0.14, stone, hitCollector);
+      body.add(leftWing);
+
+      rightWing = new THREE.Group();
+      rightWing.position.set(0.26, 0.96, -0.08);
+      addBox(rightWing, 0.84, 0.09, 0.46, 0.42, 0.12, -0.06, stoneDark, hitCollector);
+      addBox(rightWing, 0.48, 0.07, 0.32, 0.82, 0.02, -0.14, stone, hitCollector);
+      body.add(rightWing);
+      break;
+    }
   }
 
   root.scale.setScalar(scale);
@@ -2282,7 +2613,9 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
         kind === 'ally_king_lightning' ||
         kind === 'ally_omniking' ||
         kind === 'ally_bear_king' ||
-        kind === 'ally_raccoon_king';
+        kind === 'ally_raccoon_king' ||
+        kind === 'ally_two_headed_ogre' ||
+        kind === 'ally_hill_giant_king';
 
   let hpBarBg: THREE.Mesh | undefined;
   let hpBarFill: THREE.Mesh | undefined;
@@ -2293,6 +2626,8 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     kind !== 'arcane_archmage' &&
     kind !== 'squirrel_king' &&
     kind !== 'goblin_king' &&
+    kind !== 'two_headed_ogre' &&
+    kind !== 'hill_giant_king' &&
     kind !== 'king' &&
     kind !== 'king_fire' &&
     kind !== 'king_ice' &&

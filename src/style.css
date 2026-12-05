@@ -2111,6 +2111,98 @@ body.pseudo-fullscreen #app {
   letter-spacing: 0.05em;
 }
 
+/* Graveyard Carved Stone Tablet & Etched-in-Stone Typography for Special Events! */
+.cutscene-bar.stone-tablet {
+  width: min(860px, 94vw);
+  padding: 28px 38px 22px;
+  border-radius: 42px 42px 10px 10px;
+  border: 4px solid #6b727a;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(168, 178, 186, 0.22), transparent 58%),
+    repeating-linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.025) 0px,
+      rgba(255, 255, 255, 0.025) 3px,
+      rgba(0, 0, 0, 0.055) 3px,
+      rgba(0, 0, 0, 0.055) 7px
+    ),
+    linear-gradient(180deg, #4b5058 0%, #373c43 44%, #282c32 100%);
+  box-shadow:
+    inset 0 3px 0 rgba(224, 232, 238, 0.34),
+    inset 0 -5px 0 rgba(10, 12, 16, 0.78),
+    inset 0 0 0 8px rgba(24, 27, 32, 0.55),
+    inset 0 0 36px rgba(0, 0, 0, 0.72),
+    0 18px 46px rgba(0, 0, 0, 0.92);
+}
+
+.cutscene-bar.stone-tablet::before {
+  content: '⚰  ✦  CARVED IN GRAVESTONE  ✦  ⚰';
+  display: block;
+  text-align: center;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: rgba(210, 218, 224, 0.62);
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(240, 246, 252, 0.2);
+  margin: -10px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(190, 200, 208, 0.22);
+}
+
+.cutscene-bar.stone-tablet .cutscene-head {
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 14px;
+}
+
+.cutscene-bar.stone-tablet .cutscene-speaker {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(24px, 2.8vw, 31px);
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #e8e6de;
+  text-shadow:
+    -1.5px -2px 0 rgba(6, 8, 10, 0.96),
+    1.5px 1.5px 0 rgba(245, 248, 255, 0.24),
+    0 3px 10px rgba(0, 0, 0, 0.85);
+}
+
+.cutscene-bar.stone-tablet .cutscene-role {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #d6c59f;
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.95),
+    1px 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.cutscene-bar.stone-tablet .cutscene-quote {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(19px, 2.1vw, 22px);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.56;
+  letter-spacing: 0.02em;
+  color: #f0eee6;
+  text-shadow:
+    -1px -1.5px 0 rgba(5, 7, 10, 0.96),
+    1px 1px 0 rgba(235, 240, 246, 0.22),
+    0 2px 8px rgba(0, 0, 0, 0.78);
+}
+
+.cutscene-bar.stone-tablet .cutscene-skip {
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c8d0d8;
+  text-shadow: -1px -1px 0 rgba(0, 0, 0, 0.9);
+}
+
 /* Pause Modal with Live King Portrait & Embedded Progress Map */
 .pause-modal {
   width: min(1060px, 96vw);
@@ -2687,6 +2779,24 @@ body.pseudo-fullscreen #app {
 .map-node-btn.event-rival_necromancer.available {
   border-color: #ff4d6d;
   animation: pulseEventRival 2.2s ease-in-out infinite alternate;
+}
+
+.map-node-btn.event-two_headed_ogre {
+  border-color: rgba(255, 148, 87, 0.68);
+}
+
+.map-node-btn.event-two_headed_ogre.available {
+  border-color: #ff9457;
+  animation: pulseEventDragon 2.2s ease-in-out infinite alternate;
+}
+
+.map-node-btn.event-hill_giant_king {
+  border-color: rgba(226, 203, 160, 0.72);
+}
+
+.map-node-btn.event-hill_giant_king.available {
+  border-color: #e2cba0;
+  animation: pulseEventDragon 2.2s ease-in-out infinite alternate;
 }
 
 .map-node-btn.has-special-event.locked .node-event-badge {
@@ -4448,4 +4558,1051 @@ body.touch-ui-active .controls-hint {
   gap: 10px;
   justify-content: center;
   margin-top: 4px;
+}
+
+.naming-field-label {
+  display: block;
+  text-align: left;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #d8c295;
+  margin-top: 2px;
+  margin-bottom: -5px;
+}
+
+/* Character Screen inline hero naming */
+.character-identity-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.character-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.char-rename-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  border-color: rgba(120, 224, 143, 0.55);
+  color: #a8f5ba;
+}
+
+.char-rename-btn:hover {
+  border-color: #78e08f;
+  background: rgba(34, 68, 44, 0.65);
+}
+
+.char-rename-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.char-rename-input {
+  width: min(260px, 56vw);
+  padding: 6px 10px;
+  font-size: 15px;
+  text-align: left;
+}
+
+.char-rename-save-btn,
+.char-rename-cancel-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+/* Desktop-only Compass Minimap (top-right under HUD pills; hidden on mobile) */
+.hud-minimap {
+  margin-top: 8px;
+  align-self: flex-end;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.72),
+    0 0 0 2px rgba(168, 137, 82, 0.35),
+    inset 0 0 12px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.hud-minimap-canvas {
+  display: block;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+}
+
+body.touch-ui-active .hud-minimap {
+  display: none !important;
+}
+
+/* Full-Background Pause Menu Landscape (King + Current Level Horde off the runestone!) */
+.overlay-backdrop.pause-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #0a090d;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 20px clamp(20px, 6vw, 84px);
+  overflow: hidden;
+}
+
+.pause-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.pause-bg-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 36% 52%, rgba(8, 7, 12, 0.04) 0%, rgba(8, 7, 12, 0.36) 62%, rgba(6, 5, 10, 0.82) 100%),
+    linear-gradient(90deg, rgba(6, 5, 10, 0.14) 0%, rgba(6, 5, 10, 0.05) 50%, rgba(6, 5, 10, 0.62) 100%);
+}
+
+.pause-king-banner {
+  position: fixed;
+  left: clamp(20px, 4.5vw, 56px);
+  bottom: clamp(22px, 4.5vh, 48px);
+  z-index: 2;
+  max-width: min(460px, 50vw);
+  padding: 14px 20px;
+  background: linear-gradient(135deg, rgba(16, 13, 20, 0.82) 0%, rgba(10, 9, 14, 0.66) 100%);
+  border: 1.5px solid rgba(212, 166, 68, 0.52);
+  border-left: 4px solid #ffd166;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.pause-king-banner.el-fire {
+  border-left-color: #ff6b24;
+  border-color: rgba(255, 107, 36, 0.55);
+}
+
+.pause-king-banner.el-ice {
+  border-left-color: #6ec9f0;
+  border-color: rgba(110, 201, 240, 0.55);
+}
+
+.pause-king-banner.el-lightning {
+  border-left-color: #b78cff;
+  border-color: rgba(183, 140, 255, 0.55);
+}
+
+.pause-king-banner.el-omni {
+  border-left-color: #ffe07a;
+  border-color: rgba(255, 224, 122, 0.62);
+}
+
+.pause-king-eyebrow {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #d8ccb8;
+  margin-bottom: 4px;
+}
+
+.pause-king-title {
+  font-size: clamp(20px, 2.3vw, 28px);
+  font-weight: 700;
+  line-height: 1.15;
+  margin-bottom: 4px;
+}
+
+.pause-king-sub {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 12.5px;
+  color: #c6b9a5;
+}
+
+.pause-backdrop .pause-modal.pause-simple {
+  position: relative;
+  z-index: 2;
+  width: min(350px, 92vw);
+  padding: 24px 26px 20px;
+  gap: 10px;
+  background: linear-gradient(180deg, rgba(36, 39, 44, 0.9) 0%, rgba(19, 21, 25, 0.94) 100%);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 919px) {
+  .overlay-backdrop.pause-backdrop {
+    justify-content: center;
+    padding: 16px;
+  }
+
+  .pause-king-banner {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 10px;
+    top: auto;
+    max-width: 92vw;
+    padding: 8px 14px;
+    text-align: center;
+  }
+}
+
+/* Character Screen — Pause-Menu-Style Full-Background Graveyard + Player & Individual Spell Gravestones */
+.overlay-backdrop.character-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #090d12;
+  padding: 0;
+  overflow: hidden;
+  display: block;
+}
+
+.character-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  z-index: 0;
+  pointer-events: auto;
+}
+
+.character-bg-canvas.map-bg-canvas {
+  pointer-events: none;
+}
+
+.map-graveyard-backdrop {
+  background: #0b1016;
+}
+
+.map-graveyard-backdrop .warroom-table-frame {
+  background: rgba(16, 18, 22, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+.map-graveyard-backdrop .warroom-stone-bar {
+  background: linear-gradient(180deg, rgba(28, 30, 35, 0.86) 0%, rgba(13, 15, 19, 0.92) 100%);
+  backdrop-filter: blur(3px);
+}
+
+.character-bg-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 44% 52%, rgba(8, 12, 16, 0.0) 0%, rgba(8, 12, 16, 0.28) 58%, rgba(5, 8, 12, 0.78) 100%),
+    linear-gradient(90deg, rgba(6, 10, 14, 0.22) 0%, rgba(6, 10, 14, 0.02) 48%, rgba(6, 10, 14, 0.56) 100%);
+}
+
+.character-top-bar {
+  position: fixed;
+  top: clamp(14px, 2.2vh, 24px);
+  left: clamp(16px, 2.8vw, 38px);
+  right: clamp(16px, 2.8vw, 38px);
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.character-hero-banner {
+  pointer-events: auto;
+  max-width: min(500px, 64vw);
+  padding: 12px 18px;
+  background: linear-gradient(135deg, rgba(14, 20, 18, 0.84) 0%, rgba(9, 12, 15, 0.68) 100%);
+  border: 1.5px solid rgba(98, 230, 136, 0.44);
+  border-left: 4px solid #78e08f;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(4px);
+}
+
+.character-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  color: #b7c8be;
+}
+
+.character-banner-meta strong {
+  color: #f3e6c8;
+}
+
+.character-cam-hint {
+  color: #8eb59f;
+}
+
+.character-close-btn {
+  pointer-events: auto;
+  flex-shrink: 0;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.68);
+}
+
+/* Gravestone monument cluster positioned on the right so the Necromancer stays in central view! */
+.character-gravestone-cluster {
+  position: fixed;
+  right: clamp(14px, 2.6vw, 36px);
+  bottom: clamp(14px, 2.4vh, 26px);
+  top: 76px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+/* Main Carved Player Stats Gravestone */
+.char-stats-gravestone {
+  pointer-events: auto;
+  width: min(296px, 90vw);
+  max-height: 100%;
+  padding: 20px 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 50% 50% 10px 10px / 52px 52px 10px 10px;
+  background: linear-gradient(180deg, rgba(40, 44, 48, 0.92) 0%, rgba(20, 23, 27, 0.95) 100%);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.84),
+    0 0 24px rgba(98, 230, 136, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.char-gravestone-title {
+  font-size: 20px;
+  line-height: 1.15;
+  margin: 0;
+  word-break: break-word;
+}
+
+.char-gravestone-sub {
+  text-align: center;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #9bb3a3;
+  margin-bottom: 4px;
+}
+
+.char-gravestone-scroll {
+  position: relative;
+  z-index: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.char-stat-group {
+  background: rgba(11, 13, 17, 0.68);
+  border: 1px solid rgba(190, 200, 210, 0.14);
+  border-radius: 5px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.char-stats-gravestone .char-stat-row {
+  font-size: 11.5px;
+  padding: 1.5px 0;
+}
+
+/* Individual Smaller Spell Gravestones standing right beside the Player Stats Gravestone */
+.char-spell-gravestones {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 180px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.char-spell-gravestone {
+  position: relative;
+  padding: 12px 11px 9px;
+  border-radius: 50% 50% 6px 6px / 24px 24px 6px 6px;
+  background: linear-gradient(180deg, rgba(42, 45, 50, 0.91) 0%, rgba(19, 21, 25, 0.95) 100%);
+  border: 1.5px solid rgba(176, 184, 192, 0.36);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-family: 'Trebuchet MS', sans-serif;
+  text-align: center;
+}
+
+.char-spell-gravestone.spell-stone-necro {
+  border-color: rgba(120, 224, 143, 0.52);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72), inset 0 0 14px rgba(120, 224, 143, 0.12);
+}
+
+.char-spell-gravestone.spell-stone-fire {
+  border-color: rgba(255, 118, 48, 0.56);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72), inset 0 0 14px rgba(255, 107, 36, 0.14);
+}
+
+.char-spell-gravestone.spell-stone-ice {
+  border-color: rgba(110, 201, 240, 0.56);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72), inset 0 0 14px rgba(110, 201, 240, 0.14);
+}
+
+.char-spell-gravestone.spell-stone-lightning {
+  border-color: rgba(183, 140, 255, 0.56);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72), inset 0 0 14px rgba(183, 140, 255, 0.14);
+}
+
+.char-spell-stone-tier {
+  position: relative;
+  z-index: 1;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffd166;
+  font-weight: 800;
+  margin-bottom: 2px;
+}
+
+.char-spell-stone-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #f3e7cf;
+  line-height: 1.2;
+  margin-bottom: 4px;
+}
+
+.char-spell-stone-icon {
+  font-size: 13px;
+}
+
+.char-spell-stone-name {
+  font-family: Georgia, serif;
+}
+
+.char-spell-gravestone .char-spell-meta {
+  position: relative;
+  z-index: 1;
+  justify-content: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #d6ccbc;
+}
+
+.char-spell-gravestone .char-spell-summary {
+  position: relative;
+  z-index: 1;
+  font-size: 9.8px;
+  color: #aeb6b8;
+  margin-top: 4px;
+  line-height: 1.25;
+}
+
+@media (max-width: 1040px) {
+  .character-gravestone-cluster {
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 10px;
+    max-height: 54vh;
+    flex-direction: column-reverse;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .char-stats-gravestone {
+    width: min(420px, 94vw);
+    max-height: 30vh;
+    border-radius: 36px 36px 8px 8px;
+    padding: 14px 14px 10px;
+  }
+
+  .char-spell-gravestones {
+    width: min(460px, 94vw);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    max-height: 22vh;
+  }
+}
+
+/* Enemy Hover Preview Inspector Card (top-left below node info; never blocks clicks) */
+.hud-enemy-preview {
+  position: absolute;
+  top: 76px;
+  left: 16px;
+  width: min(306px, 44vw);
+  padding: 9px 11px;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 4px solid #e05252;
+  background: linear-gradient(165deg, rgba(20, 15, 22, 0.94) 0%, rgba(10, 9, 14, 0.96) 100%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.78), inset 0 0 16px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.hud-enemy-preview.visible {
+  display: flex;
+}
+
+.enemy-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.enemy-preview-portrait {
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+}
+
+.enemy-preview-portrait svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.enemy-preview-ident {
+  min-width: 0;
+  flex: 1;
+}
+
+.enemy-preview-role {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.enemy-preview-name {
+  font-family: Georgia, serif;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f4e6ca;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enemy-preview-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.enemy-preview-bar-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10.5px;
+}
+
+.enemy-preview-bar-lbl {
+  color: #b7ab9a;
+  font-weight: 700;
+}
+
+.enemy-preview-track {
+  height: 8px;
+  background: rgba(12, 9, 14, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.enemy-preview-fill {
+  height: 100%;
+  transition: width 0.08s linear;
+}
+
+.enemy-preview-fill.hp {
+  background: linear-gradient(90deg, #82181c, #dc383d);
+}
+
+.enemy-preview-fill.mp {
+  background: linear-gradient(90deg, #1b4c8f, #4ea4ff);
+}
+
+.enemy-preview-bar-val {
+  color: #e6dcc8;
+  font-weight: 700;
+  min-width: 64px;
+  text-align: right;
+}
+
+.enemy-preview-defenses {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10.5px;
+  color: #b8afa0;
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.enemy-preview-def-item strong {
+  color: #f0e4cc;
+}
+
+.enemy-preview-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.enemy-preview-trait {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(212, 179, 108, 0.28);
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 9.5px;
+  color: #e8dbc0;
+  line-height: 1.25;
+}
+
+.enemy-preview-trait.spell {
+  background: rgba(88, 130, 214, 0.16);
+  border-color: rgba(124, 184, 255, 0.42);
+  color: #cfe8ff;
+}
+
+/* Character Screen Horde Hover Tooltip (mirrors in-game Enemy Hover Preview + Spells & Boss/Aura Lore) */
+.char-horde-tooltip {
+  position: fixed;
+  left: clamp(16px, 2.8vw, 38px);
+  bottom: clamp(18px, 2.8vh, 32px);
+  width: min(352px, 44vw);
+  max-height: calc(100vh - 175px);
+  overflow-y: auto;
+  padding: 11px 13px;
+  display: none;
+  flex-direction: column;
+  gap: 7px;
+  border-left: 4px solid #78e08f;
+  background: linear-gradient(165deg, rgba(16, 20, 22, 0.95) 0%, rgba(9, 10, 14, 0.97) 100%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.82), inset 0 0 18px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(5px);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.char-horde-tooltip.visible {
+  display: flex;
+}
+
+.horde-tooltip-aura {
+  margin-top: 2px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #8af0b4;
+  line-height: 1.25;
+}
+
+.horde-tooltip-env {
+  margin-top: 2px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 10px;
+  color: #9e9688;
+  line-height: 1.25;
+}
+
+.horde-tooltip-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.horde-tooltip-section-label {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #a99d89;
+}
+
+.horde-tooltip-backstory {
+  margin-top: 2px;
+  padding: 7px 9px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(28, 34, 30, 0.62) 0%, rgba(14, 15, 19, 0.78) 100%);
+  border: 1px solid rgba(120, 224, 143, 0.26);
+  border-left: 2.5px solid rgba(212, 166, 68, 0.68);
+}
+
+.horde-tooltip-backstory-label {
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #f0cf7b;
+  margin-bottom: 3px;
+}
+
+.horde-tooltip-backstory-text {
+  margin: 0;
+  font-family: Georgia, 'Palatino Linotype', serif;
+  font-style: italic;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #dfd6c3;
+}
+
+/* ============================================================================
+   UNIFIED GRAVESTONE MENUS, PULSING RUNESTONE TITLE, GRAVEYARD FENCE SKILL TREE
+   & OUTDOOR CAMPFIRE MAP WITH ELEMENTAL-GLOW GRAVESTONE TOWN ICONS
+   ============================================================================ */
+
+/* Glowing, pulsing carved Runestone font for the main game title (rock-solid black outline — never shifts or resizes!) */
+.gravestone-title.runestone-title {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  letter-spacing: 0.14em;
+  font-weight: 800;
+  color: #dcfff4;
+  -webkit-text-stroke: 1.5px #050809;
+  paint-order: stroke fill;
+  text-shadow:
+    -1.5px -1.5px 0 #050809,
+    1.5px -1.5px 0 #050809,
+    -1.5px 1.5px 0 #050809,
+    1.5px 1.5px 0 #050809,
+    0 0 10px rgba(92, 240, 200, 0.85),
+    0 0 24px rgba(120, 224, 143, 0.65),
+    0 0 42px rgba(68, 220, 255, 0.42);
+  animation: runestonePulse 2.6s ease-in-out infinite alternate;
+}
+
+@keyframes runestonePulse {
+  0% {
+    color: #9beed4;
+    text-shadow:
+      -1.5px -1.5px 0 #050809,
+      1.5px -1.5px 0 #050809,
+      -1.5px 1.5px 0 #050809,
+      1.5px 1.5px 0 #050809,
+      0 0 8px rgba(84, 232, 188, 0.65),
+      0 0 18px rgba(72, 210, 142, 0.44),
+      0 0 30px rgba(64, 184, 240, 0.26);
+  }
+  50% {
+    color: #e8fff8;
+    text-shadow:
+      -1.5px -1.5px 0 #050809,
+      1.5px -1.5px 0 #050809,
+      -1.5px 1.5px 0 #050809,
+      1.5px 1.5px 0 #050809,
+      0 0 15px rgba(132, 255, 224, 0.96),
+      0 0 32px rgba(120, 240, 168, 0.8),
+      0 0 52px rgba(84, 224, 255, 0.54);
+  }
+  100% {
+    color: #c8f9e4;
+    text-shadow:
+      -1.5px -1.5px 0 #050809,
+      1.5px -1.5px 0 #050809,
+      -1.5px 1.5px 0 #050809,
+      1.5px 1.5px 0 #050809,
+      0 0 12px rgba(255, 216, 114, 0.7),
+      0 0 26px rgba(112, 235, 165, 0.68),
+      0 0 42px rgba(82, 210, 240, 0.4);
+  }
+}
+
+.map-etched-title {
+  font-size: 28px;
+  margin: 0 0 4px;
+  text-align: left;
+}
+
+/* Unified Gravestone styling across Music, Audio, Rewards, Victory, Defeat & Shop menu boxes */
+.music-modal.gravestone-panel,
+.reward-modal.gravestone-panel,
+.defeat-card.gravestone-panel {
+  border-radius: 90px 90px 12px 12px / 48px 48px 12px 12px;
+  padding-top: 28px;
+}
+
+.warroom-stone-bar.gravestone-panel,
+.shop-stone-panel.gravestone-panel {
+  border-radius: 36px 36px 8px 8px / 18px 18px 8px 8px;
+  box-shadow:
+    inset 0 3px 12px rgba(255, 255, 255, 0.06),
+    inset 0 -10px 20px rgba(0, 0, 0, 0.72),
+    0 10px 28px rgba(0, 0, 0, 0.8);
+}
+
+/* Individual Reward & Music Track cards carved like smaller arched gravestones */
+.reward-card.gravestone-card {
+  position: relative;
+  border-radius: 44px 44px 8px 8px / 24px 24px 8px 8px;
+  background: linear-gradient(180deg, rgba(44, 46, 52, 0.94) 0%, rgba(20, 22, 26, 0.97) 100%);
+  border: 2px solid #595550;
+  box-shadow:
+    inset 0 4px 12px rgba(255, 255, 255, 0.07),
+    inset 0 -10px 20px rgba(0, 0, 0, 0.76),
+    0 10px 26px rgba(0, 0, 0, 0.74);
+  padding-top: 22px;
+}
+
+.reward-card.gravestone-card:hover {
+  border-color: #d4b36c;
+  box-shadow:
+    inset 0 4px 14px rgba(255, 255, 255, 0.1),
+    0 12px 30px rgba(0, 0, 0, 0.84),
+    0 0 20px rgba(120, 224, 143, 0.24);
+}
+
+/* Skill Tree Box Outline: Wrought-Iron Gravestone Fence Frame */
+.talent-modal.graveyard-fence-frame {
+  position: relative;
+  overflow: visible;
+  background: linear-gradient(180deg, rgba(24, 26, 30, 0.96) 0%, rgba(12, 14, 17, 0.98) 100%);
+  border: 3px solid #2b2f38;
+  box-shadow:
+    inset 0 0 0 2px rgba(110, 118, 128, 0.24),
+    inset 0 0 36px rgba(0, 0, 0, 0.82),
+    0 22px 60px rgba(0, 0, 0, 0.92),
+    0 0 32px rgba(98, 230, 136, 0.16);
+}
+
+.talent-fence-rail {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.talent-fence-rail.fence-top {
+  left: 16px;
+  right: 16px;
+  top: -15px;
+  height: 18px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent 16px,
+      #343944 16px,
+      #586070 18px,
+      #1b1e24 20px,
+      transparent 20px,
+      transparent 34px
+    ),
+    linear-gradient(180deg, transparent 58%, #3c424e 58%, #1d2028 76%, transparent 76%),
+    linear-gradient(180deg, transparent 84%, #3c424e 84%, #1d2028 100%);
+  filter: drop-shadow(0 -2px 4px rgba(0, 0, 0, 0.85));
+}
+
+.talent-fence-rail.fence-bottom {
+  left: 16px;
+  right: 16px;
+  bottom: -11px;
+  height: 12px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent 16px,
+      #2d323c 16px,
+      #4b5260 18px,
+      #16191f 20px,
+      transparent 20px,
+      transparent 34px
+    ),
+    linear-gradient(180deg, #3c424e 0%, #1d2028 40%, transparent 40%, transparent 72%, #3c424e 72%, #1d2028 100%);
+}
+
+.talent-fence-rail.fence-left,
+.talent-fence-rail.fence-right {
+  top: 14px;
+  bottom: 14px;
+  width: 12px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 20px,
+      #3a404c 20px,
+      #545c6c 22px,
+      #1b1e25 24px,
+      transparent 24px,
+      transparent 40px
+    ),
+    linear-gradient(90deg, #1b1f26 0%, #464d5a 50%, #1a1d24 100%);
+}
+
+.talent-fence-rail.fence-left {
+  left: -10px;
+}
+
+.talent-fence-rail.fence-right {
+  right: -10px;
+}
+
+.talent-fence-post {
+  position: absolute;
+  width: 22px;
+  height: 26px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 5px 5px 3px 3px;
+  background: linear-gradient(180deg, #565c66 0%, #2d3138 60%, #181a1f 100%);
+  border: 2px solid #757c87;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.85), 0 0 12px rgba(120, 224, 143, 0.35);
+}
+
+.talent-fence-post::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #d6ffea 0%, #78e08f 55%, rgba(98, 230, 136, 0) 100%);
+  box-shadow: 0 0 10px rgba(120, 224, 143, 0.85);
+}
+
+.talent-fence-post.post-tl { top: -14px; left: -12px; }
+.talent-fence-post.post-tr { top: -14px; right: -12px; }
+.talent-fence-post.post-bl { bottom: -12px; left: -12px; }
+.talent-fence-post.post-br { bottom: -12px; right: -12px; }
+
+/* Map Town & Atlas Nodes: Carved Arched Gravestones with Glowing Elemental-Colored Font! */
+.map-node-btn.parchment-node.map-gravestone-node {
+  border-radius: 50% 50% 8px 8px / 32px 32px 8px 8px;
+  background:
+    radial-gradient(ellipse at 50% 12%, rgba(255, 255, 255, 0.08), transparent 62%),
+    linear-gradient(180deg, #3f4248 0%, #2a2d33 48%, #181a1f 100%);
+  border: 2.2px solid rgba(132, 136, 144, 0.65);
+  box-shadow:
+    inset 0 4px 10px rgba(255, 255, 255, 0.09),
+    inset 0 -10px 18px rgba(0, 0, 0, 0.78),
+    0 8px 18px rgba(0, 0, 0, 0.72);
+  padding: 14px 8px 8px;
+  overflow: hidden;
+  color: #e6dfd2;
+}
+
+.map-node-btn.parchment-node.map-gravestone-node.available {
+  border-color: var(--el-glow, #ffd166);
+  box-shadow:
+    inset 0 4px 12px rgba(255, 255, 255, 0.12),
+    inset 0 -10px 18px rgba(0, 0, 0, 0.75),
+    0 0 18px color-mix(in srgb, var(--el-glow, #ffd166) 55%, transparent),
+    0 10px 22px rgba(0, 0, 0, 0.8);
+}
+
+.map-node-btn.parchment-node.map-gravestone-node.available:hover {
+  transform: translate(-50%, -50%) translateY(-4px) scale(1.04);
+  box-shadow:
+    inset 0 4px 14px rgba(255, 255, 255, 0.16),
+    0 0 26px color-mix(in srgb, var(--el-glow, #ffd166) 78%, transparent),
+    0 14px 28px rgba(0, 0, 0, 0.86);
+}
+
+.map-node-btn.parchment-node.map-gravestone-node.cleared {
+  border-color: rgba(120, 224, 143, 0.52);
+  opacity: 0.84;
+}
+
+.map-node-btn.parchment-node.map-gravestone-node.locked {
+  opacity: 0.72;
+  filter: saturate(0.78);
+}
+
+.node-stone-cracks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.24;
+  background-image:
+    linear-gradient(128deg, transparent 47%, #070709 49%, transparent 51%),
+    linear-gradient(56deg, transparent 72%, #070709 74%, transparent 76%);
+}
+
+.map-gravestone-node .node-town-vignette {
+  position: relative;
+  z-index: 1;
+  border-radius: 24px 24px 4px 4px / 14px 14px 4px 4px;
+  border-color: rgba(168, 174, 182, 0.35);
+}
+
+.map-gravestone-node .node-elem-glow {
+  position: relative;
+  z-index: 1;
+  color: var(--el-glow, #f0d8a8);
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.96),
+    0 0 7px color-mix(in srgb, var(--el-glow, #f0d8a8) 85%, transparent),
+    0 0 15px color-mix(in srgb, var(--el-glow, #f0d8a8) 52%, transparent);
+}
+
+.map-gravestone-node .node-name.node-elem-glow {
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.map-gravestone-node .node-type.node-elem-glow {
+  font-weight: 700;
+  opacity: 0.95;
+}
+
+.map-gravestone-node .node-reward-tag {
+  position: relative;
+  z-index: 1;
+  color: #cfc6b6;
+  background: rgba(9, 10, 14, 0.62);
+  border-radius: 4px;
+  padding: 2px 5px;
 }
