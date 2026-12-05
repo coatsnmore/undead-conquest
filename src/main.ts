@@ -19,7 +19,9 @@ import {
   awardTalentPoints,
   getActiveSlot,
   loadSaveStore,
+  needsSaveSlotNaming,
   recordRunCompletion,
+  renameSaveSlot,
   resetSaveSlot,
   saveCampaignSnapshot,
   saveStore,
@@ -59,7 +61,105 @@ let campaignState: CampaignState = createInitialCampaignState(
   store.activeSlot
 );
 
+function getCharacterRuntimeSnapshot() {
+  if (!engine.running) return undefined;
+  const h = engine.getHudSnapshot();
+  return {
+    hp: h.hp,
+    maxHp: h.maxHp,
+    mana: h.mana,
+    maxMana: h.maxMana,
+    shieldHp: h.shieldHp,
+    shieldMaxHp: h.shieldMaxHp,
+    souls: h.souls,
+    maxSouls: h.maxSouls,
+    skeletonCount: h.skeletonCount,
+    skeletonBreakdown: h.skeletonBreakdown,
+  };
+}
+
+function getCampaignMenuCharacterState(): CampaignState {
+  const slot = getActiveSlot(store);
+  if (slot.savedRun) {
+    return slot.savedRun;
+  }
+  return createInitialCampaignState('campaign', 'standard', slot.talents, slot.slotIndex);
+}
+
+function closeCharacterScreen(returnTo: 'title' | 'battle' | 'pause' | 'region' | 'world'): void {
+  inputManager.resetAll();
+  hud.resetTouchControls();
+  const slot = getActiveSlot(store);
+  if (returnTo === 'title') {
+    overlays.showTitle(store);
+  } else if (returnTo === 'world') {
+    overlays.showWorldMap(campaignState, slot.talentPoints);
+  } else if (returnTo === 'region') {
+    overlays.showRegionMap(campaignState, slot.talentPoints);
+  } else if (returnTo === 'pause') {
+    overlays.showPauseMenu(
+      campaignState,
+      engine.activeNode,
+      sound.musicMuted,
+      sound.muted,
+      Boolean(slot.savedRun)
+    );
+  } else {
+    overlays.hide();
+    if (engine.running) {
+      engine.paused = false;
+    }
+  }
+}
+
+function toggleCharacterScreen(): void {
+  if (overlays.isCharacterOpen) {
+    closeCharacterScreen(overlays.characterReturnTo);
+    return;
+  }
+
+  if (overlays.isPauseOpen) {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    overlays.showCharacterScreen(campaignState, 'pause', getCharacterRuntimeSnapshot(), getActiveSlot(store).label);
+    return;
+  }
+
+  if (overlays.activeSceneScreen === 'title') {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    overlays.showCharacterScreen(getCampaignMenuCharacterState(), 'title', undefined, getActiveSlot(store).label);
+    return;
+  }
+
+  if (overlays.activeSceneScreen === 'world') {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    overlays.showCharacterScreen(campaignState, 'world', undefined, getActiveSlot(store).label);
+    return;
+  }
+
+  if (overlays.activeSceneScreen === 'region') {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    overlays.showCharacterScreen(campaignState, 'region', undefined, getActiveSlot(store).label);
+    return;
+  }
+
+  if (engine.running && !overlays.isOpen && !engine.paused) {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    engine.paused = true;
+    overlays.showCharacterScreen(campaignState, 'battle', getCharacterRuntimeSnapshot(), getActiveSlot(store).label);
+  }
+}
+
 function togglePauseMenu(): void {
+  if (overlays.isCharacterOpen) {
+    closeCharacterScreen(overlays.characterReturnTo);
+    return;
+  }
+
   if (!engine.running) return;
 
   if (overlays.isPauseOpen) {
@@ -86,6 +186,7 @@ function togglePauseMenu(): void {
 }
 
 inputManager.onPauseToggle = togglePauseMenu;
+inputManager.onCharacterToggle = toggleCharacterScreen;
 inputManager.onBookmarkPressed = () => {
   engine.recordTelemetryBookmark();
   hud.showBanner('📌 PLAYTEST BOOKMARK SAVED TO .telemetry/events.jsonl', 2400);
@@ -171,22 +272,44 @@ const engine = new GameEngine(arenaScene, inputManager, floatingLayer, {
 
 let activeShopBoothIdx = 0;
 
+function ensureSlotNamedThen(slotIndex: number, onReady: () => void): void {
+  const slot = store.slots[slotIndex] ?? getActiveSlot(store);
+  if (!needsSaveSlotNaming(slot)) {
+    onReady();
+    return;
+  }
+  inputManager.resetAll();
+  overlays.showSaveSlotNamingModal(slot, {
+    isCreation: true,
+    onConfirm: (cleanName) => {
+      renameSaveSlot(store, slot.slotIndex, cleanName);
+      onReady();
+    },
+    onCancel: () => {
+      overlays.showTitle(store);
+    },
+  });
+}
+
 const overlays = new OverlayManager(overlayRoot, {
   onStartCampaign: (difficulty: Difficulty) => {
-    inputManager.resetAll();
-    sound.unlockAndStartMusic();
-    sound.setMusicMood('title');
-    const slot = getActiveSlot(store);
-    campaignState = createInitialCampaignState('campaign', difficulty, slot.talents, slot.slotIndex);
-    saveCampaignSnapshot(store, campaignState);
-    telemetry.startRun({
-      mode: 'campaign',
-      difficulty,
-      saveSlot: slot.slotIndex,
-      talents: slot.talents,
-    });
-    // Present the Talent Tree at the very beginning of the game so players can spend or bank points!
-    overlays.showTalentTree(slot, 'world', undefined, true);
+    const startNow = (): void => {
+      inputManager.resetAll();
+      sound.unlockAndStartMusic();
+      sound.setMusicMood('title');
+      const slot = getActiveSlot(store);
+      campaignState = createInitialCampaignState('campaign', difficulty, slot.talents, slot.slotIndex);
+      saveCampaignSnapshot(store, campaignState);
+      telemetry.startRun({
+        mode: 'campaign',
+        difficulty,
+        saveSlot: slot.slotIndex,
+        talents: slot.talents,
+      });
+      // Present the Talent Tree at the very beginning of the game so players can spend or bank points!
+      overlays.showTalentTree(slot, 'world', undefined, true);
+    };
+    ensureSlotNamedThen(store.activeSlot, startNow);
   },
   onResumeSavedRun: () => {
     inputManager.resetAll();
@@ -205,17 +328,42 @@ const overlays = new OverlayManager(overlayRoot, {
     overlays.showWorldMap(campaignState, slot.talentPoints);
   },
   onStartSkirmish: () => {
-    inputManager.resetAll();
-    sound.unlockAndStartMusic();
-    const slot = getActiveSlot(store);
-    campaignState = createInitialCampaignState('skirmish', 'standard', slot.talents, slot.slotIndex);
-    telemetry.startRun({ mode: 'skirmish', saveSlot: slot.slotIndex });
-    overlays.hide();
-    engine.startBattle(campaignState, null);
+    const startSkirmishNow = (): void => {
+      inputManager.resetAll();
+      sound.unlockAndStartMusic();
+      const slot = getActiveSlot(store);
+      campaignState = createInitialCampaignState('skirmish', 'standard', slot.talents, slot.slotIndex);
+      telemetry.startRun({ mode: 'skirmish', saveSlot: slot.slotIndex });
+      overlays.hide();
+      engine.startBattle(campaignState, null);
+    };
+    ensureSlotNamedThen(store.activeSlot, startSkirmishNow);
   },
   onSelectSaveSlot: (slotIndex: number) => {
-    selectSaveSlot(store, slotIndex);
+    const slot = selectSaveSlot(store, slotIndex);
+    if (needsSaveSlotNaming(slot)) {
+      ensureSlotNamedThen(slot.slotIndex, () => overlays.showTitle(store));
+      return;
+    }
     overlays.showTitle(store);
+  },
+  onRenameSaveSlot: (slotIndex: number, name: string) => {
+    renameSaveSlot(store, slotIndex, name);
+    overlays.showTitle(store);
+  },
+  onRequestRenameSlot: (slotIndex: number) => {
+    const slot = selectSaveSlot(store, slotIndex);
+    inputManager.resetAll();
+    overlays.showSaveSlotNamingModal(slot, {
+      isCreation: !slot.named,
+      onConfirm: (cleanName) => {
+        renameSaveSlot(store, slot.slotIndex, cleanName);
+        overlays.showTitle(store);
+      },
+      onCancel: () => {
+        overlays.showTitle(store);
+      },
+    });
   },
   onDeleteSaveSlot: (slotIndex: number) => {
     resetSaveSlot(store, slotIndex);
@@ -437,6 +585,16 @@ const overlays = new OverlayManager(overlayRoot, {
     sound.setMusicMood('title');
     campaignState = JSON.parse(JSON.stringify(slot.savedRun)) as CampaignState;
     overlays.showWorldMap(campaignState, slot.talentPoints);
+  },
+  onOpenCharacter: (returnTo) => {
+    inputManager.resetAll();
+    hud.resetTouchControls();
+    const stateToShow = returnTo === 'title' ? getCampaignMenuCharacterState() : campaignState;
+    const runtime = returnTo === 'battle' || returnTo === 'pause' ? getCharacterRuntimeSnapshot() : undefined;
+    overlays.showCharacterScreen(stateToShow, returnTo, runtime, getActiveSlot(store).label);
+  },
+  onCloseCharacter: (returnTo) => {
+    closeCharacterScreen(returnTo);
   },
   onExportTelemetry: () => {
     telemetry.downloadJsonl();

@@ -25,6 +25,10 @@ import {
   createDefaultSaveStore,
   getActiveSlot,
   loadSaveStore,
+  needsSaveSlotNaming,
+  renameSaveSlot,
+  resetSaveSlot,
+  sanitizeSaveSlotName,
   saveCampaignSnapshot,
   saveStore,
   unlockTalentPoint,
@@ -36,10 +40,16 @@ import {
   resolveShopTownContext,
 } from '../src/scene/shopSceneLayout';
 import {
+  BOSS_MUSIC_TRACKS,
+  CAVE_ECHO_PROFILE,
   getHeroicTownStep,
   getKingMelodyStep,
+  getSquirrelKingMelodyStep,
   HEROIC_TOWN_MELODIES,
   isKingMusicTheme,
+  KING_MUSIC_SECTIONS,
+  kingThemeUsesBrassHorns,
+  SQUIRREL_KING_MELODY,
 } from '../src/sim/audio';
 import {
   BOSS_MOVE_KITS,
@@ -70,6 +80,8 @@ import {
 } from '../src/sim/decisionDialogue';
 import {
   ALLY_DRAGON_BREATH_CONE,
+  applyHordeIncomingDamageMitigation,
+  BEAR_CHARGE_TUNING,
   BOSS_CROWN_SPECS,
   BOSS_KILL_MIN_GOLD,
   capBossHitDamageToPlayer,
@@ -79,53 +91,122 @@ import {
   computeBossProgressionScaling,
   computeChainLightningManaRefund,
   computeDragonBreathConeOrigin,
+  computeFlyDashArc,
   computeFrostNovaRadius,
   computeGroundEmergeArrival,
   computeKingRoyalKnightSummon,
+  computePlayerHordeScaling,
   computeSkirmishScaling,
   computeTownTeleportPhase,
   computeUnitScaling,
+  computeZombieLumberGait,
+  ENEMY_DRAGON_FLY_POUNCE,
+  FOREST_ANIMAL_ENEMY_KINDS,
   getRoyalGoldAlert,
   hasTamedDragonNeckChains,
+  HORDE_RESILIENCE_TUNING,
   ICE_STORM_ULT_TUNING,
+  isAllyZombieKingKind,
+  isBearKind,
   isBossDamageSource,
   isDragonBossKind,
+  isLumberingUndeadKind,
   isTargetInDragonBreathCone,
+  mapDefeatedKingToAllyKind,
+  mapKingElementToAllyZombieKind,
   pickOverheadCloudStrikeTargets,
+  pickRivalUniqueSpell,
+  RIVAL_UNIQUE_SPELLS,
   ROYAL_GOLD_ACCRUAL,
+  shouldAutoZombifyKingOnKill,
+  shouldZombifySpiderOnKill,
   TAMED_DRAGON_CHAIN_SPEC,
   TOWN_TELEPORT_ARRIVE_SEC,
+  ZOMBIE_LUMBER_TUNING,
 } from '../src/sim/hordeRules';
-import { HAZARD_TUNING } from '../src/sim/hazards';
-import { computeSkirmishWaveCounts } from '../src/sim/waves';
+import {
+  computeTeleportStreakTransform,
+  CORPSE_EXPLOSION_VFX_CONFIG,
+  TELEPORT_TRAIL_CONFIG,
+} from '../src/sim/vfx';
+import {
+  FLAME_TORNADO_TUNING,
+  getHazardWarningIconSpec,
+  getThemeHazardNames,
+  HAZARD_TUNING,
+  THEME_HAZARD_CATALOG,
+} from '../src/sim/hazards';
+import {
+  BIOME_GROUND_TEXTURE_SPECS,
+  BIOME_SCENE_SETS,
+  CASTLE_RUINS_SET_SPEC,
+  evaluateHarmfulTerrainChannel,
+  getHarmfulTerrainChannelSpec,
+  getTerrainChannelCenterX,
+  ICE_LIGHT_SNOW_SPEC,
+} from '../src/scene/biomeSetSpec';
+import {
+  computeFullGraveyardPerimeterLayout,
+  computeStartingGraveyardLayout,
+  getGraveyardBiomeLandmark,
+  GRAVEYARD_BIOME_LANDMARKS,
+  STARTING_GRAVEYARD_SPEC,
+} from '../src/scene/startingGraveyardSpec';
+import { buildTalentTreeGraveyardGatesSvg } from '../src/core/talentTreeLayout';
+import {
+  buildCharacterStatsSummary,
+  CHARACTER_SHOWCASE_CAMERA_BOX,
+  clampShowcaseCameraPosition,
+  resolveCharacterReturnLabel,
+} from '../src/ui/characterStats';
+import {
+  computeSkirmishWaveCounts,
+  computeThemedWaveExtras,
+  isCaveGoblinTheme,
+  isForestAnimalOnlyTheme,
+  rollRandomSkirmishLevel,
+  SKIRMISH_RANDOM_THEMES,
+} from '../src/sim/waves';
 import {
   DRAGON_ENCOUNTER_RARITY,
   getSpecialEventCutscene,
   pickSpecialEventForNode,
   ROYAL_RETINUE_TUNING,
   shouldRealmHaveDragonLair,
+  SQUIRREL_EVENT_TUNING,
   stepRoyalRetinueTrigger,
 } from '../src/sim/specialEvents';
 import {
+  applyRivalHordeMagicSteal,
   canRaiseCorpseWithSouls,
   computeHordeReplenishSpiritCost,
   computeHordeSoulUpkeepPerSec,
   computeMaxSouls,
+  computeSoulHealPerPoint,
   computeSoulOverflowShieldGain,
   computeSpiritRootsCostMultiplier,
   computeStartingSouls,
   evaluateMinionSoulFade,
+  getEnemySoulDropSpec,
   getEnemySoulDropValue,
+  getEnemySoulTier,
   MINION_DEATH_ANIM_DURATION_SEC,
+  resolveSoulPickupAllocation,
   shouldMissileBeSkull,
   SOUL_ECONOMY,
+  SOUL_TIER_VALUES,
   stepEnemySoulDrop,
+  stepSoulMeterHealFirst,
   stepSoulMeterUpkeep,
 } from '../src/sim/soulEconomy';
 import { SpatialHashGrid } from '../src/sim/spatialHash';
 import {
   getSpellTierSpec,
+  isFlyingKind,
+  isRecruitableUnitKind,
+  isSkeletonKind,
   SPELL_ORDER,
+  UNIT_STATS,
   type CampaignNode,
   type CampaignState,
   type Difficulty,
@@ -525,11 +606,17 @@ describe('Cross-Module Seam Contracts', () => {
     const startS = computeStartingSouls(20);
     assert.ok(maxS >= 30 && startS > 0 && startS < maxS);
 
-    // Enemy soul drop scaling (standard < elite < boss)
-    assert.equal(getEnemySoulDropValue('militia', false), 1);
-    assert.equal(getEnemySoulDropValue('knight', false), 2);
-    assert.equal(getEnemySoulDropValue('giant', false), 3);
-    assert.equal(getEnemySoulDropValue('king_fire', true), 6);
+    // Enemy soul drop scaling strictly graded: basic < elite < miniboss < boss
+    assert.ok(
+      SOUL_TIER_VALUES.basic < SOUL_TIER_VALUES.elite &&
+        SOUL_TIER_VALUES.elite < SOUL_TIER_VALUES.miniboss &&
+        SOUL_TIER_VALUES.miniboss < SOUL_TIER_VALUES.boss
+    );
+    assert.equal(getEnemySoulDropValue('militia', false), SOUL_TIER_VALUES.basic);
+    assert.equal(getEnemySoulDropValue('knight', false), SOUL_TIER_VALUES.elite);
+    assert.equal(getEnemySoulDropValue('giant', false), SOUL_TIER_VALUES.elite);
+    assert.equal(getEnemySoulDropValue('lightning_eagle', false), SOUL_TIER_VALUES.miniboss);
+    assert.equal(getEnemySoulDropValue('king_fire', true), SOUL_TIER_VALUES.boss);
 
     // Free grace horde has zero upkeep; oversized hordes drain Souls and starve when empty
     assert.equal(computeHordeSoulUpkeepPerSec(5, 1), 0);
@@ -890,5 +977,537 @@ describe('Cross-Module Seam Contracts', () => {
     assert.equal(capBossHitDamageToPlayer(320, 180, true), 179);
     assert.equal(capBossHitDamageToPlayer(95, 180, true), 95);
     assert.equal(capBossHitDamageToPlayer(250, 180, false), 250);
+
+    // Seam 12a: Souls heal an injured player FIRST before filling Soul Meter or summoning new horde
+    assert.ok(computeSoulHealPerPoint(2) >= SOUL_ECONOMY.soulPriorityHealBase);
+    assert.ok(computeSoulHealPerPoint(5) > computeSoulHealPerPoint(2));
+
+    // When injured, a 2-Soul pickup goes entirely into healing first (0 added to Soul Meter while still injured)
+    const healOnly = resolveSoulPickupAllocation({
+      playerHp: 100,
+      playerMaxHp: 160,
+      currentSouls: 5,
+      maxSouls: 30,
+      pickedSoulValue: 2,
+      soulSiphonHeal: 2,
+      currentShieldHp: 0,
+      maxShieldHp: 100,
+    });
+    assert.equal(healOnly.hpGained, 20);
+    assert.equal(healOnly.hpAfter, 120);
+    assert.equal(healOnly.soulsAddedToMeter, 0, 'Souls must heal player first before filling Soul Meter');
+    assert.equal(healOnly.soulsAfter, 5);
+
+    // When only slightly injured (5 HP missing), excess Soul value flows into the Soul Meter after topping off HP
+    const healThenMeter = resolveSoulPickupAllocation({
+      playerHp: 155,
+      playerMaxHp: 160,
+      currentSouls: 10,
+      maxSouls: 30,
+      pickedSoulValue: 2,
+      soulSiphonHeal: 2,
+      currentShieldHp: 0,
+      maxShieldHp: 100,
+    });
+    assert.equal(healThenMeter.hpAfter, 160);
+    assert.equal(healThenMeter.hpGained, 5);
+    assert.equal(healThenMeter.soulsSpentOnHeal, 0.5);
+    assert.equal(healThenMeter.soulsAfter, 11.5);
+
+    // Stored Souls channel into healing the player before corpses can raise new skeletons
+    const meterHeal = stepSoulMeterHealFirst({
+      playerHp: 120,
+      playerMaxHp: 160,
+      currentSouls: 10,
+      soulSiphonHeal: 2,
+      dt: 1.0,
+    });
+    assert.equal(meterHeal.isHealing, true);
+    assert.equal(meterHeal.soulsSpent, SOUL_ECONOMY.soulMeterHealDrainPerSec);
+    assert.equal(meterHeal.hpGained, SOUL_ECONOMY.soulMeterHealDrainPerSec * 10);
+    assert.equal(canRaiseCorpseWithSouls(4, 14, 10, 0, true), false, 'Corpses must NOT consume Souls to summon while player needs healing');
+    assert.equal(canRaiseCorpseWithSouls(4, 14, 10, 0, false), true, 'Corpses resume raising once player is healed');
+
+    // Seam 12b: Strengthened Horde base stats, progressive Realm/Tier/Endless scaling & AoE one-shot resilience
+    assert.ok(UNIT_STATS.skeleton.maxHp >= 75 && UNIT_STATS.skeleton.armor >= 2);
+    assert.ok(UNIT_STATS.skeleton_brute.maxHp >= 220 && UNIT_STATS.skeleton_brute.armor >= 8);
+    assert.ok(UNIT_STATS.golem_clay.maxHp >= 500 && UNIT_STATS.ally_dragon_fire.maxHp >= 900);
+
+    const hR1 = computePlayerHordeScaling({ realmLevel: 1, nodeTier: 0, isCampaign: true });
+    const hR5 = computePlayerHordeScaling({ realmLevel: 5, nodeTier: 3, isCampaign: true });
+    assert.equal(hR1.hpMult, 1);
+    assert.ok(hR5.hpMult > 1.9 && hR5.dmgMult > 1.7 && hR5.bonusArmor >= 2);
+
+    const hSk1 = computePlayerHordeScaling({ realmLevel: 1, nodeTier: null, isCampaign: false, skirmishWave: 1 });
+    const hSk10 = computePlayerHordeScaling({ realmLevel: 1, nodeTier: null, isCampaign: false, skirmishWave: 10 });
+    assert.ok(hSk10.hpMult > hSk1.hpMult * 1.9 && hSk10.dmgMult > hSk1.dmgMult * 1.7);
+
+    // Friendly horde minions mitigate incoming damage and cannot be one-shot from full HP
+    const cappedMinionHit = applyHordeIncomingDamageMitigation(200, 100, true);
+    assert.ok(
+      cappedMinionHit <= Math.floor(100 * HORDE_RESILIENCE_TUNING.maxSingleHitHpRatio),
+      'No single hit may wipe a healthy horde minion in one blow'
+    );
+    assert.equal(applyHordeIncomingDamageMitigation(200, 100, false), 200);
+
+    // Seam 13: Colossal Squirrel King, much larger squirrel horde & guaranteed Recruit Squirrel King + Horde reward
+    assert.ok(
+      UNIT_STATS.squirrel_king.scale >= 2.5 && UNIT_STATS.squirrel_king.maxHp >= 2400,
+      'Squirrel King boss must be much larger with much higher HP'
+    );
+    assert.ok(
+      UNIT_STATS.ally_squirrel_king.scale >= 2.2 && UNIT_STATS.ally_squirrel_king.maxHp >= 800,
+      'Recruited allied Squirrel King Lieutenant must be large and tanky'
+    );
+    assert.ok(
+      SQUIRREL_EVENT_TUNING.bossLivingSquirrelCap >= 40 && SQUIRREL_EVENT_TUNING.ambushMaxWaves >= 6,
+      'Squirrel King horde cap & wave count must support a much larger squirrel swarm'
+    );
+    const sqState = createInitialCampaignState('campaign', 'standard');
+    const sqNode: CampaignNode = {
+      id: 'forest_sq_event',
+      tier: 2,
+      lane: 0,
+      name: 'Briarwood Canopy',
+      type: 'graveyard',
+      townTheme: 'forest',
+      specialEvent: 'forest_squirrels',
+      bossName: 'Acorn-Lord Skitterfang',
+      cleared: false,
+      nextIds: [],
+    };
+    const sqRewards = buildNodeRewards(sqNode, sqState);
+    const recruitOpt = sqRewards.find((r) => r.id === 'recruit_squirrel_king');
+    const hoardOpt = sqRewards.find((r) => r.id === 'squirrel_spoils');
+    assert.ok(recruitOpt, 'Squirrel King Hoard rewards must ALWAYS include recruiting the Squirrel King & Horde');
+    assert.ok(hoardOpt, 'Squirrel King Hoard plunder option must also remain available');
+    assert.equal(resolveRewardArtDescriptor(recruitOpt!).kind, 'squirrel_hoard');
+
+    // Applying the recruit reward adds a persistent Squirrel King Lieutenant with his allied squirrel swarm
+    recruitOpt!.apply(sqState);
+    assert.equal(sqState.squirrelKings?.length, 1);
+    assert.equal(sqState.squirrelKings![0].name, 'Acorn-Lord Skitterfang');
+    assert.ok(sqState.squirrelKings![0].swarmSize >= SQUIRREL_EVENT_TUNING.allyInitialSwarmSize);
+    assert.ok(sqState.squirrelKings![0].maxHp >= UNIT_STATS.ally_squirrel_king.maxHp);
+
+    // Seam 14: Expanded environmental hazards across ALL biomes, Character Screen stats, and Starting Graveyard + Unrecruitable Friendly Skeleton Ghosts
+    const allHazardThemes = [
+      'neutral',
+      'mountain',
+      'forest',
+      'fire',
+      'ice',
+      'temple',
+      'lightning',
+      'omni',
+    ] as const;
+    for (const th of allHazardThemes) {
+      assert.ok(
+        getThemeHazardNames(th).length >= 1,
+        `Theme "${th}" must define at least 1 environmental hazard`
+      );
+    }
+    assert.ok(THEME_HAZARD_CATALOG.fire.length >= 2 && THEME_HAZARD_CATALOG.ice.length >= 2);
+    assert.ok(THEME_HAZARD_CATALOG.forest.length >= 2 && THEME_HAZARD_CATALOG.temple.length >= 2);
+    assert.ok(HAZARD_TUNING.mountain.rockDamage >= 25 && HAZARD_TUNING.forest.briarSlowDuration >= 3);
+
+    // Character Screen stats summary aggregates vitals, offense, horde, all 4 spells & animated graveyard horde kinds
+    const charSummary = buildCharacterStatsSummary(sqState, {
+      hp: 145,
+      maxHp: 160,
+      mana: 80,
+      maxMana: 100,
+      shieldHp: 60,
+      shieldMaxHp: 85,
+      souls: 15,
+      maxSouls: 30,
+      skeletonCount: 9,
+    });
+    assert.ok(charSummary.vitals.length >= 6 && charSummary.offense.length >= 6 && charSummary.horde.length >= 6);
+    assert.equal(charSummary.spells.length, 4);
+    assert.ok(
+      charSummary.hordeShowcaseKinds.includes('ally_squirrel_king') &&
+        charSummary.hordeShowcaseKinds.includes('skeleton_ghost'),
+      'Character screen graveyard diorama must include recruited lieutenants and skeleton ranks behind the Necromancer'
+    );
+
+    // Starting Graveyard layout & unrecruitable friendly Skeleton Ghosts
+    const gyLayout = computeStartingGraveyardLayout();
+    assert.equal(gyLayout.gravestones.length, STARTING_GRAVEYARD_SPEC.gravestoneCount);
+    assert.equal(gyLayout.eyePairs.length, STARTING_GRAVEYARD_SPEC.glowingEyePairCount);
+    assert.equal(gyLayout.ghostSpawns.length, STARTING_GRAVEYARD_SPEC.friendlyGhostCount);
+    assert.equal(isRecruitableUnitKind('skeleton_ghost'), false, 'Friendly Skeleton Ghosts must NOT be recruitable');
+    assert.equal(isSkeletonKind('skeleton_ghost'), false, 'Friendly Skeleton Ghosts must NOT consume skeleton cap or Soul upkeep');
+    assert.equal(isRecruitableUnitKind('ally_squirrel_king'), true);
+    assert.ok(UNIT_STATS.skeleton_ghost.maxHp >= 90 && UNIT_STATS.skeleton_ghost.attackRange >= 6);
+
+    // Seam 15: Horde Bats, Biome Mini-Bosses & Thematic Creatures, Graded Thematic Soul Drops, and Forced Save-Slot Naming
+    assert.equal(isFlyingKind('ally_bat'), true);
+    assert.equal(isFlyingKind('lightning_eagle'), true);
+    assert.equal(isFlyingKind('fire_elemental'), true);
+    assert.ok(UNIT_STATS.ally_bat.maxHp >= 60 && UNIT_STATS.ally_bat.speed >= 5.5);
+    assert.ok(UNIT_STATS.fire_elemental.attackRange >= 12 && UNIT_STATS.fire_elemental.attackCooldown >= 2.5);
+    assert.ok(UNIT_STATS.bear_king.maxHp >= 1100 && UNIT_STATS.raccoon_king.maxHp >= 800);
+    assert.ok(UNIT_STATS.yeti.maxHp >= 1000 && UNIT_STATS.polar_bear.maxHp >= 500);
+    assert.ok(UNIT_STATS.lightning_eagle.maxHp >= 800);
+
+    const ltExtras = computeThemedWaveExtras({ theme: 'lightning', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(ltExtras.lightningEagles >= 1, 'Lightning environment must spawn Electrical Eagle mini-boss');
+    const forExtras = computeThemedWaveExtras({ theme: 'forest', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(forExtras.bearKings >= 1 && forExtras.wolves >= 4, 'Forest must spawn Bear King & larger wolf packs');
+    const forExtrasW1 = computeThemedWaveExtras({ theme: 'forest', tier: 2, waveIndex: 1, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(forExtrasW1.raccoonKings >= 1, 'Forest must spawn Raccoon King mini-boss');
+    const arcExtras = computeThemedWaveExtras({ theme: 'temple', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(arcExtras.rivalAcolytes >= 1, 'Arcane environment must spawn Necromancers who summon hordes');
+    const fireExtras = computeThemedWaveExtras({ theme: 'fire', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(fireExtras.fireElementals >= 2, 'Fire environment must spawn hovering Blaze-like Fire Elementals');
+    const iceExtras = computeThemedWaveExtras({ theme: 'ice', tier: 1, waveIndex: 2, realmLevel: 1, difficulty: 'standard' });
+    assert.ok(iceExtras.polarBears >= 1 && iceExtras.yetis >= 1, 'Ice environment must spawn Polar Bears and Frost Yeti');
+
+    // Graded thematic souls have unique shapes & distinct thematic colors across tiers & characters
+    const basicSpec = getEnemySoulDropSpec('militia', false);
+    const eliteSpec = getEnemySoulDropSpec('fire_elemental', false);
+    const miniSpec = getEnemySoulDropSpec('lightning_eagle', false);
+    const bossSpec = getEnemySoulDropSpec('king_ice', true);
+    assert.equal(getEnemySoulTier('militia', false), 'basic');
+    assert.equal(getEnemySoulTier('fire_elemental', false), 'elite');
+    assert.equal(getEnemySoulTier('lightning_eagle', false), 'miniboss');
+    assert.equal(getEnemySoulTier('king_ice', true), 'boss');
+    assert.equal(new Set([basicSpec.shape, eliteSpec.shape, miniSpec.shape, bossSpec.shape]).size, 4);
+    assert.equal(new Set([basicSpec.primaryHex, eliteSpec.primaryHex, miniSpec.primaryHex, bossSpec.primaryHex]).size, 4);
+    assert.ok(basicSpec.value < eliteSpec.value && eliteSpec.value < miniSpec.value && miniSpec.value < bossSpec.value);
+
+    // Save-slot naming validation & creation enforcement
+    const nameStore = createDefaultSaveStore();
+    assert.equal(needsSaveSlotNaming(nameStore.slots[0]), true, 'New save slot must require naming');
+    assert.equal(sanitizeSaveSlotName('   <>  '), '', 'Blank/symbol-only slot names must be rejected');
+    assert.equal(renameSaveSlot(nameStore, 0, '   '), false, 'Empty name must not mark slot named');
+    assert.equal(needsSaveSlotNaming(nameStore.slots[0]), true);
+    assert.equal(renameSaveSlot(nameStore, 0, '  Malakor  the   Undying  '), true);
+    assert.equal(nameStore.slots[0].label, 'Malakor the Undying');
+    assert.equal(needsSaveSlotNaming(nameStore.slots[0]), false);
+    // Resetting a slot returns it to unnamed so naming is enforced again on recreation
+    resetSaveSlot(nameStore, 0);
+    assert.equal(needsSaveSlotNaming(nameStore.slots[0]), true);
+
+    // Seam 16: Dedicated Squirrel King music theme & Every Slain King (incl. Bear King & Raccoon King) joins as Zombified King Lieutenant
+    const sqTrack = BOSS_MUSIC_TRACKS.find((t) => t.id === 'squirrel_king');
+    assert.ok(sqTrack && sqTrack.title.length > 5, 'Squirrel King must have its own dedicated Boss Music track');
+    assert.equal(SQUIRREL_KING_MELODY.length, 24);
+    const sqStep0 = getSquirrelKingMelodyStep(0);
+    assert.ok(sqStep0.note !== null && sqStep0.note > 400 && sqStep0.isHornStab === true);
+
+    const allSlayableKings = [
+      ['king', 'ally_king'],
+      ['king_fire', 'ally_king_fire'],
+      ['king_ice', 'ally_king_ice'],
+      ['king_lightning', 'ally_king_lightning'],
+      ['omniking', 'ally_omniking'],
+      ['bear_king', 'ally_bear_king'],
+      ['raccoon_king', 'ally_raccoon_king'],
+      ['squirrel_king', 'ally_squirrel_king'],
+    ] as const;
+    for (const [bossK, expectedAllyK] of allSlayableKings) {
+      assert.equal(
+        mapDefeatedKingToAllyKind(bossK),
+        expectedAllyK,
+        `Defeating "${bossK}" must raise "${expectedAllyK}" as a Zombified King Lieutenant`
+      );
+      assert.ok(UNIT_STATS[expectedAllyK].maxHp >= 700, `${expectedAllyK} must have lieutenant-grade HP`);
+      if (expectedAllyK !== 'ally_squirrel_king') {
+        assert.equal(isAllyZombieKingKind(expectedAllyK), true);
+      }
+    }
+    assert.equal(mapDefeatedKingToAllyKind('militia'), null);
+    assert.equal(mapDefeatedKingToAllyKind('champion'), null);
+
+    // Seam 17: Enemy Dragon long-range Fly-Pounce, Bear Running Charge, Rival Unique Spells + Soul Meter Upgrade,
+    // Forecasted Hazard Warning Icons, Biome Ground Textures & Unique Scene Sets (Magma River & Frozen River)
+    assert.ok(ENEMY_DRAGON_FLY_POUNCE.maxRange >= 26, 'Enemy dragons must pounce far longer across the arena');
+    assert.ok(ENEMY_DRAGON_FLY_POUNCE.peakAltitude >= 4.5);
+    const enemyApex = computeFlyDashArc(0.5, ENEMY_DRAGON_FLY_POUNCE.peakAltitude);
+    assert.ok(enemyApex.altitude >= ENEMY_DRAGON_FLY_POUNCE.peakAltitude - 0.05);
+
+    assert.equal(isBearKind('bear'), true);
+    assert.equal(isBearKind('bear_king'), true);
+    assert.equal(isBearKind('polar_bear'), true);
+    assert.equal(isBearKind('ally_bear_king'), true);
+    assert.equal(isBearKind('wolf'), false);
+    assert.ok(BEAR_CHARGE_TUNING.speedMult >= 2.2 && BEAR_CHARGE_TUNING.maxRange >= 15);
+
+    assert.equal(RIVAL_UNIQUE_SPELLS.length, 4);
+    assert.equal(pickRivalUniqueSpell(1).id, 'soul_rend');
+    assert.equal(pickRivalUniqueSpell(1).stealsHordeMagic, true);
+    const baseCap = computeMaxSouls(18, 0);
+    const stealRes = applyRivalHordeMagicSteal({
+      currentSouls: 15,
+      currentUpgradeBonus: 0,
+      livingSkeletonCount: 8,
+    });
+    assert.ok(stealRes.soulsStolen > 0 && stealRes.newSouls < 15);
+    assert.ok(stealRes.upgradeBonusGain > 0);
+    assert.equal(computeMaxSouls(18, stealRes.newUpgradeBonus), baseCap + stealRes.upgradeBonusGain);
+
+    for (const hk of ['arcane_lightning', 'ice_crack', 'geyser', 'lightning', 'fireball'] as const) {
+      const icon = getHazardWarningIconSpec(hk);
+      assert.ok(icon.glyph.includes('!') && icon.label.length > 0, `Hazard ${hk} must forecast with warning icon`);
+    }
+    assert.ok(THEME_HAZARD_CATALOG.temple.some((h) => h.includes('Purple Arcane Lightning')));
+    assert.ok(THEME_HAZARD_CATALOG.ice.some((h) => h.includes('Cracking Ice Floor')));
+    assert.ok(THEME_HAZARD_CATALOG.fire.some((h) => h.includes('Lava Geysers')));
+
+    assert.ok(BIOME_GROUND_TEXTURE_SPECS.forest.extraGrassTufts >= 50, 'Forest must have extra grass tufts');
+    assert.ok(BIOME_GROUND_TEXTURE_SPECS.mountain.extraRocks >= 40, 'Mountain must have extra rocks');
+    assert.ok(BIOME_GROUND_TEXTURE_SPECS.fire.lavaPools >= 12, 'Fire must have molten lava pools');
+    assert.ok(CASTLE_RUINS_SET_SPEC.ruinClusterCount >= 8);
+    assert.ok(BIOME_SCENE_SETS.forest.setName.includes('Temple Ruins'));
+    assert.ok(BIOME_SCENE_SETS.temple.landmarks.some((l) => l.includes('Bookshelves')));
+
+    // Magma River (Fire) & Frozen River (Ice) harm units on the river while keeping (0,0) spawn safe
+    assert.equal(evaluateHarmfulTerrainChannel('fire', 0, 0), null, 'Spawn (0,0) must never stand in magma');
+    assert.equal(evaluateHarmfulTerrainChannel('ice', 0, 0), null, 'Spawn (0,0) must never stand in frozen river');
+    const fireSpec = getHarmfulTerrainChannelSpec('fire')!;
+    const iceSpec = getHarmfulTerrainChannelSpec('ice')!;
+    const fireHit = evaluateHarmfulTerrainChannel('fire', getTerrainChannelCenterX(fireSpec, 10), 10);
+    const iceHit = evaluateHarmfulTerrainChannel('ice', getTerrainChannelCenterX(iceSpec, -10), -10);
+    assert.equal(fireHit?.spec.kind, 'magma_river');
+    assert.equal(fireHit?.spec.statusEffect, 'burn');
+    assert.equal(iceHit?.spec.kind, 'frozen_river');
+    assert.equal(iceHit?.spec.statusEffect, 'chill');
+
+    // Seam 18: Character Screen accessible from Campaign Menu, Region Map, Atlas Map, Pause & Battle with full spells/stats
+    const charScreenSummary = buildCharacterStatsSummary(createInitialCampaignState('campaign', 'standard'));
+    assert.equal(charScreenSummary.spells.length, 4);
+    assert.ok(charScreenSummary.spells.every((s) => s.summary.length > 5 && s.unlocked === true && s.damage > 0));
+    assert.ok(resolveCharacterReturnLabel('title').includes('Campaign Menu'));
+    assert.ok(resolveCharacterReturnLabel('world').includes('Region Map'));
+    assert.ok(resolveCharacterReturnLabel('region').includes('Atlas Map'));
+    assert.ok(resolveCharacterReturnLabel('pause').includes('Pause'));
+    assert.ok(resolveCharacterReturnLabel('battle').includes('Battle'));
+
+    // Seam 19: Boss/King reward-only zombification guardrail (no immediate auto-zombie + reward overlap!)
+    assert.equal(shouldAutoZombifyKingOnKill('bear_king', false), true);
+    assert.equal(shouldAutoZombifyKingOnKill('raccoon_king', false), true);
+    assert.equal(shouldAutoZombifyKingOnKill('bear_king', true), false, 'Dedicated scene bosses must never auto-zombify');
+    assert.equal(shouldAutoZombifyKingOnKill('squirrel_king', true), false, 'Squirrel King must ONLY zombify via reward choice');
+    assert.equal(shouldAutoZombifyKingOnKill('squirrel_king', false), false, 'Squirrel King must never auto-zombify');
+    for (const sov of ['king', 'king_fire', 'king_ice', 'king_lightning', 'omniking'] as const) {
+      assert.equal(shouldAutoZombifyKingOnKill(sov, true), false, `${sov} must ONLY join via chosen King reward`);
+      assert.equal(shouldAutoZombifyKingOnKill(sov, false), false, `${sov} must never auto-zombify on kill`);
+    }
+    assert.equal(mapKingElementToAllyZombieKind('fire'), 'ally_king_fire');
+    assert.equal(mapKingElementToAllyZombieKind('ice'), 'ally_king_ice');
+    assert.equal(mapKingElementToAllyZombieKind('lightning'), 'ally_king_lightning');
+    assert.equal(mapKingElementToAllyZombieKind('omni'), 'ally_omniking');
+
+    const kingRewState = createInitialCampaignState('campaign', 'standard');
+    kingRewState.activeKingElement = 'fire';
+    kingRewState.activeKingName = 'King Ignis';
+    const kingRewards1 = buildKingSlayRewards(kingRewState);
+    assert.equal(kingRewards1.length, 3);
+    const recruitKingOpt = kingRewards1.find((r) => r.id === 'recruit_zombie_king');
+    assert.ok(recruitKingOpt, 'King defeat rewards must offer choosing to raise the defeated King as a Zombified King Lieutenant');
+    recruitKingOpt!.apply(kingRewState);
+    assert.equal(kingRewState.zombieKings?.length, 1);
+    assert.equal(kingRewState.zombieKings?.[0].kind, 'ally_king_fire');
+    const kingRewards2 = buildKingSlayRewards(kingRewState);
+    assert.ok(kingRewards2.some((r) => r.id === 'ascend_zombie_king'), 'Already-bound King element upgrades via ascend_zombie_king reward');
+
+    // Seam 20: Ice King music uses zero brass horns/trumpets & rich crystalline ice-specific melodies
+    assert.equal(kingThemeUsesBrassHorns('ice'), false, 'Ice King music must NOT use brass horns or trumpets');
+    assert.equal(kingThemeUsesBrassHorns('fire'), true);
+    assert.equal(kingThemeUsesBrassHorns('lightning'), true);
+    assert.equal(kingThemeUsesBrassHorns('omni'), true);
+    const iceTrack = BOSS_MUSIC_TRACKS.find((t) => t.id === 'ice')!;
+    assert.ok(!/trumpet|horn|brass/i.test(iceTrack.instruments), 'Ice Boss Music track must describe pure ice instrumentation');
+    for (const sec of KING_MUSIC_SECTIONS.ice) {
+      assert.ok(!/trumpet|horn|brass/i.test(sec.name), `Ice King section "${sec.name}" must not be named as a trumpet/horn solo`);
+      const activeCount = sec.steps.filter((n) => n !== null).length;
+      assert.ok(activeCount >= 20, `Ice King section "${sec.name}" must have a richly developed melody (${activeCount} active steps)`);
+    }
+
+    // Seam 21: Forest animal-only roster (majority squirrels, zombifiable spiders, basic snakes),
+    // Full-scene Graveyard & Broken Gate Circumference, Fire Flame Tornadoes, Multi-Wave Bigger Ice Blizzards & Light Snow
+    assert.equal(isForestAnimalOnlyTheme('forest'), true);
+    assert.equal(isForestAnimalOnlyTheme('neutral'), false);
+    assert.equal(shouldZombifySpiderOnKill('spider'), true);
+    assert.equal(shouldZombifySpiderOnKill('snake'), false);
+    assert.equal(getEnemySoulTier('snake', false), 'basic', 'Snakes must be basic forest enemies');
+    assert.ok(FOREST_ANIMAL_ENEMY_KINDS.includes('spider') && FOREST_ANIMAL_ENEMY_KINDS.includes('snake') && FOREST_ANIMAL_ENEMY_KINDS.includes('squirrel'));
+    assert.ok(UNIT_STATS.ally_spider.maxHp >= 100 && UNIT_STATS.snake.maxHp <= 60);
+    const fWave = computeThemedWaveExtras({ theme: 'forest', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.equal(fWave.imps, 0);
+    assert.equal(fWave.rivalAcolytes, 0);
+    assert.ok(fWave.spiders >= 2 && fWave.snakes >= 3);
+    const otherForest = fWave.wolves + fWave.spiders + fWave.snakes + fWave.bearKings + fWave.raccoonKings;
+    assert.ok(fWave.squirrels > otherForest, 'Squirrels must form the strict majority of Forest enemy forces');
+
+    const fullGy = computeFullGraveyardPerimeterLayout(32);
+    assert.equal(fullGy.outerGravestones.length, STARTING_GRAVEYARD_SPEC.outerGravestoneCount);
+    assert.equal(fullGy.gateSegments.length, STARTING_GRAVEYARD_SPEC.brokenGateSegmentCount);
+    assert.ok(fullGy.gateSegments.some((s) => s.style === 'main_arch'));
+    assert.ok(fullGy.gateSegments.some((s) => s.style === 'shattered_gap'));
+    assert.ok(fullGy.gateSegments.every((s) => Math.hypot(s.x, s.z) >= 31.8 && Math.hypot(s.x, s.z) <= 32.5));
+
+    assert.ok(FLAME_TORNADO_TUNING.speed > 0 && FLAME_TORNADO_TUNING.speed <= 3.0, 'Flame tornadoes must travel slowly around the stage');
+    assert.ok(FLAME_TORNADO_TUNING.maxActive >= 2 && FLAME_TORNADO_TUNING.baseDamage >= 12);
+    assert.ok(THEME_HAZARD_CATALOG.fire.some((h) => h.includes('Flame Tornado')));
+
+    assert.ok(HAZARD_TUNING.ice.halfWidth >= 6.5 && HAZARD_TUNING.ice.halfLength >= 30, 'Ice blizzards must be bigger');
+    assert.ok(HAZARD_TUNING.ice.blizzardWaveCount >= 3, 'Ice blizzards must include multiple waves');
+    assert.ok(HAZARD_TUNING.ice.baseDamage >= 28, 'Ice blizzards must deal more damage');
+    assert.ok(ICE_LIGHT_SNOW_SPEC.lightFlakeCount >= 100 && ICE_LIGHT_SNOW_SPEC.mistPuffCount >= 16);
+
+    // Seam 22: Forest Lumberjacks, Skill Tree outside trees, Cave Level (Goblins/Bears/Skeletons/Bats/Ogre/Goblin King + Huge Gold),
+    // Echoey Cave Music, Cave Hazards (Falling Rocks + Ceiling Spiders), & Environment-Specific Graveyard Landmarks
+    assert.ok(fWave.lumberjacks >= 2, 'Forest waves must include basic lumberjacks');
+    assert.equal(getEnemySoulTier('lumberjack', false), 'basic');
+    const gatesSvg = buildTalentTreeGraveyardGatesSvg(860);
+    assert.ok(gatesSvg.includes('tree-outside-forest'), 'Skill tree graveyard backdrop must include trees outside fencing');
+
+    assert.equal(isCaveGoblinTheme('cave'), true);
+    const caveWave = computeThemedWaveExtras({ theme: 'cave', tier: 2, waveIndex: 2, realmLevel: 2, difficulty: 'standard' });
+    assert.ok(
+      caveWave.goblins > caveWave.caveBears + caveWave.caveSkeletons + caveWave.bats + caveWave.ogres,
+      'Goblins must be the primary enemy in Cave levels'
+    );
+    assert.ok(caveWave.caveBears >= 1 && caveWave.caveSkeletons >= 3 && caveWave.bats >= 3 && caveWave.ogres >= 1);
+    assert.ok(UNIT_STATS.ogre.maxHp >= 1200 && UNIT_STATS.ogre.scale >= 2.2, 'Cave Ogre mini-boss must be huge and strong');
+    assert.ok(UNIT_STATS.goblin_king.maxHp >= 2000 && UNIT_STATS.goblin_king.damage >= 50);
+    assert.equal(getEnemySoulTier('ogre', false), 'miniboss');
+    assert.equal(getEnemySoulTier('goblin_king', true), 'boss');
+
+    const caveMap = generateKingdomMap('fire', 'King Test', 2, 5);
+    const caveNode = caveMap.find((n) => n.townTheme === 'cave');
+    assert.ok(caveNode, 'Normal 5-tier campaign maps must include a Cave level');
+    const caveRewards = buildNodeRewards(caveNode!, createInitialCampaignState('campaign', 'standard'));
+    const goldReward = caveRewards.find((r) => r.id === 'cave_goblin_gold_hoard');
+    assert.ok(goldReward, 'Cave level must reward a huge amount of gold');
+    const gState = createInitialCampaignState('campaign', 'standard');
+    const goldBefore = gState.stolenGold;
+    goldReward!.apply(gState);
+    assert.ok(gState.stolenGold >= goldBefore + 250, 'Cave gold reward must grant >=250g');
+
+    assert.ok(BOSS_MUSIC_TRACKS.some((t) => t.id === 'cave'), 'Cave level must have dedicated echoey music track');
+    assert.ok(CAVE_ECHO_PROFILE.tapDelaysSec.length >= 3, 'Cave music must use multi-tap subterranean echo');
+    assert.ok(THEME_HAZARD_CATALOG.cave.some((h) => h.includes('Rocks')) && THEME_HAZARD_CATALOG.cave.some((h) => h.includes('Spiders')));
+    assert.equal(getHazardWarningIconSpec('cave_spider_drop').glyph, '🕷!');
+    assert.ok(BIOME_SCENE_SETS.cave.landmarks.some((l) => l.includes('Cave Drawings')));
+
+    assert.equal(getGraveyardBiomeLandmark('forest').id, 'stone_tomb_ruins');
+    assert.equal(getGraveyardBiomeLandmark('ice').id, 'frozen_coffin');
+    assert.equal(getGraveyardBiomeLandmark('fire').id, 'flaming_sarcophagus');
+    assert.equal(getGraveyardBiomeLandmark('temple').id, 'wizard_tower');
+    assert.equal(getGraveyardBiomeLandmark('cave').id, 'skeleton_remains');
+    assert.ok(Object.keys(GRAVEYARD_BIOME_LANDMARKS).length >= 9);
+
+    // Seam 23: Character Screen Bounded Zoom/Drag Camera, +30% Golems, +40% Dragons,
+    // 1s Teleport Particle Trail, Bloody/Bony Corpse Explosion VFX, & Lumbering Disoriented Zombies
+    const clampedOut = clampShowcaseCameraPosition({
+      yaw: 2.8,
+      pitch: 5.0,
+      distance: 99,
+      targetX: 80,
+      targetY: -20,
+      targetZ: 50,
+    });
+    assert.ok(
+      clampedOut.x >= CHARACTER_SHOWCASE_CAMERA_BOX.minX &&
+        clampedOut.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
+        clampedOut.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
+        clampedOut.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
+        clampedOut.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
+        clampedOut.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ,
+      'Character Screen camera must stay strictly clamped inside the invisible scene bounding box'
+    );
+    assert.ok(
+      clampedOut.state.distance >= CHARACTER_SHOWCASE_CAMERA_BOX.minDistance &&
+        clampedOut.state.distance <= CHARACTER_SHOWCASE_CAMERA_BOX.maxDistance
+    );
+    const clampedIn = clampShowcaseCameraPosition({
+      yaw: 0,
+      pitch: -2.0,
+      distance: 0.1,
+      targetX: -50,
+      targetY: 25,
+      targetZ: -40,
+    });
+    assert.ok(
+      clampedIn.x >= CHARACTER_SHOWCASE_CAMERA_BOX.minX &&
+        clampedIn.x <= CHARACTER_SHOWCASE_CAMERA_BOX.maxX &&
+        clampedIn.y >= CHARACTER_SHOWCASE_CAMERA_BOX.minY &&
+        clampedIn.y <= CHARACTER_SHOWCASE_CAMERA_BOX.maxY &&
+        clampedIn.z >= CHARACTER_SHOWCASE_CAMERA_BOX.minZ &&
+        clampedIn.z <= CHARACTER_SHOWCASE_CAMERA_BOX.maxZ
+    );
+
+    // Golems are 30% larger & Dragons are 40% larger
+    assert.ok(UNIT_STATS.golem_clay.scale >= 2.0 && UNIT_STATS.golem_stone.scale >= 2.05 && UNIT_STATS.golem_blood.scale >= 1.9);
+    assert.ok(
+      UNIT_STATS.ally_dragon_fire.scale >= 3.0 &&
+        UNIT_STATS.ally_dragon_ice.scale >= 3.0 &&
+        UNIT_STATS.ally_dragon_lightning.scale >= 2.95
+    );
+    assert.ok(
+      UNIT_STATS.dragon_fire.scale >= 3.7 &&
+        UNIT_STATS.dragon_ice.scale >= 3.75 &&
+        UNIT_STATS.dragon_lightning.scale >= 3.65
+    );
+
+    // 1-second Teleport trail (light, collinearly aligned streak + dashed motes) & bloody/bony Corpse Explosion VFX configs
+    assert.equal(TELEPORT_TRAIL_CONFIG.fadeDurationSec, 1.0);
+    assert.equal(TELEPORT_TRAIL_CONFIG.showSolidLine, true);
+    assert.ok(TELEPORT_TRAIL_CONFIG.lineOpacity > 0 && TELEPORT_TRAIL_CONFIG.lineOpacity <= 0.22);
+    assert.ok(TELEPORT_TRAIL_CONFIG.particleCount >= 16);
+    for (const [fx, fz, tx, tz] of [
+      [0, 0, 8, 8],
+      [2, -3, -6, 5],
+      [-4, 1, -4, -9],
+      [1, 4, 11, 4],
+    ]) {
+      const tr = computeTeleportStreakTransform(fx, fz, tx, tz);
+      const half = tr.length * 0.5;
+      // Rotate local (0, 0, +half) around Y by tr.yawY -> (+sin(yaw)*half, +cos(yaw)*half)
+      const endX = tr.midX + Math.sin(tr.yawY) * half;
+      const endZ = tr.midZ + Math.cos(tr.yawY) * half;
+      const startX = tr.midX - Math.sin(tr.yawY) * half;
+      const startZ = tr.midZ - Math.cos(tr.yawY) * half;
+      assert.ok(Math.hypot(endX - tx, endZ - tz) < 1e-6, 'Teleport streak end must align exactly with arrival point');
+      assert.ok(Math.hypot(startX - fx, startZ - fz) < 1e-6, 'Teleport streak start must align exactly with departure point');
+    }
+    assert.ok(
+      CORPSE_EXPLOSION_VFX_CONFIG.bloodDropletCount >= 24 &&
+        CORPSE_EXPLOSION_VFX_CONFIG.flyingBoneCount >= 12 &&
+        CORPSE_EXPLOSION_VFX_CONFIG.skullChunkCount >= 2
+    );
+
+    // Slower, lumbering, slightly disoriented undead gait
+    assert.ok(ZOMBIE_LUMBER_TUNING.speedMult < 1 && ZOMBIE_LUMBER_TUNING.strideFreqMult < 1);
+    assert.equal(isLumberingUndeadKind('skeleton'), true);
+    assert.equal(isLumberingUndeadKind('skeleton_brute'), true);
+    assert.equal(isLumberingUndeadKind('ally_king_fire'), true);
+    assert.equal(isLumberingUndeadKind('militia'), false);
+    const gait = computeZombieLumberGait(2.5, 7, Math.PI * 0.5);
+    assert.ok(Math.abs(gait.torsoRollZ) > 0.05 && gait.torsoPitchX > ZOMBIE_LUMBER_TUNING.forwardSlouchRad);
+    assert.notEqual(Math.abs(gait.leftLegX), Math.abs(gait.rightLegX), 'Zombie limp gait must have asymmetric leg drag');
+    assert.ok(Math.abs(gait.wanderAngleRad) > 0);
+
+    // Seam 24: Endless Skirmish randomizes the level every run (all 9 biomes, no back-to-back repeats)
+    assert.equal(SKIRMISH_RANDOM_THEMES.length, 9);
+    const seenThemes = new Set<string>();
+    let prevTheme: (typeof SKIRMISH_RANDOM_THEMES)[number] | null = null;
+    for (let i = 0; i < 27; i++) {
+      const r = (i * 0.37) % 0.999;
+      const lvl = rollRandomSkirmishLevel(prevTheme, () => r);
+      assert.ok(lvl.name.length > 3, 'Random skirmish level must have a descriptive arena name');
+      if (prevTheme) {
+        assert.notEqual(lvl.theme, prevTheme, 'Consecutive Endless Skirmish runs must not repeat the same theme back-to-back');
+      }
+      if (lvl.theme === 'omni') assert.equal(lvl.isCastle, true);
+      if (lvl.theme === 'cave') assert.equal(lvl.isCastle, false);
+      seenThemes.add(lvl.theme);
+      prevTheme = lvl.theme;
+    }
+    assert.ok(seenThemes.size >= 6, 'Endless Skirmish level roller must span diverse biomes');
   });
 });

@@ -13,6 +13,7 @@ import type { TownTheme } from '../types';
  *   * Lightning / Omni: Storm pulse synth + layered multi-instrument climax
  */
 export type MusicMood = 'title' | 'battle' | 'miniboss' | 'boss' | 'heroic';
+export type MusicThemeId = TownTheme | 'default' | 'squirrel_king';
 
 /**
  * Audio mix profile for non-player horde/minion/mage spells:
@@ -29,7 +30,7 @@ export const HORDE_SFX_PROFILE = {
 } as const;
 
 export interface BossMusicTrackDef {
-  id: TownTheme | 'default';
+  id: MusicThemeId;
   title: string;
   bossLabel: string;
   icon: string;
@@ -57,7 +58,7 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     icon: '❄',
     elementClass: 'el-font-ice',
     color: '#6ec9f0',
-    instruments: 'Crystalline celesta, echoing winter chimes & sovereign trumpet solos',
+    instruments: 'Crystalline celesta, glass-harp frost melodies, cascading icicle chimes & glacial wind pads',
     defaultMood: 'boss',
   },
   {
@@ -93,11 +94,21 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
   {
     id: 'forest',
     title: 'Frenzy of the Canopy',
-    bossLabel: 'Squirrel King & Dire Forest Bear',
+    bossLabel: 'Bear King, Raccoon King & Dire Bear',
     icon: '🌲',
     elementClass: 'el-font-forest',
     color: '#78e08f',
     instruments: 'Tribal woodland tom drums & dark pluck rhythm',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'squirrel_king',
+    title: 'March of the Acorn Monarch',
+    bossLabel: 'Squirrel King · Canopy Sovereign',
+    icon: '🐿',
+    elementClass: 'el-font-gold',
+    color: '#ffd166',
+    instruments: 'Frantic woodland piccolo-fiddle trills, bounding acorn marimba, war-bear drums & golden brass stabs',
     defaultMood: 'boss',
   },
   {
@@ -108,6 +119,16 @@ export const BOSS_MUSIC_TRACKS: readonly BossMusicTrackDef[] = [
     elementClass: 'el-font-ice',
     color: '#a8c2d6',
     instruments: 'Alpine brass fifth drones & echoing stone toms',
+    defaultMood: 'boss',
+  },
+  {
+    id: 'cave',
+    title: 'Echoes of the Goblin Depths',
+    bossLabel: 'Goblin King & Cave Ogre',
+    icon: '🕳',
+    elementClass: 'el-font-gold',
+    color: '#d9a441',
+    instruments: 'Echoing cavern marimba, subterranean stalactite drips & hollow cave drums',
     defaultMood: 'boss',
   },
   {
@@ -258,40 +279,40 @@ export const KING_MUSIC_SECTIONS: Readonly<Record<KingThemeId, readonly KingMusi
       name: 'Glacier Coronation',
       isTrumpetSolo: false,
       steps: [
-        nt(N.A4, 2.5, false, true), null, null, nt(N.F4, 1.5), nt(N.E4, 1.2), nt(N.D4, 1.2),
-        nt(N.D5, 2.5, false, true), null, null, nt(N.Bb4, 1.5), nt(N.A4, 1.2), nt(N.F4, 1.2),
-        nt(N.G4, 2.0), null, nt(N.C5, 1.5, false, true), nt(N.Eb5, 2.0, false, true), null, nt(N.C5, 1.0),
-        nt(N.Cs5, 2.2, false, true), null, nt(N.A4, 1.2), nt(N.E5, 2.6, false, true), null, null,
+        nt(N.A4, 1.8, false, true), nt(N.C5, 1.0), nt(N.D5, 1.5, false, true), nt(N.F5, 1.4), nt(N.E5, 1.1), nt(N.D5, 1.2),
+        nt(N.F5, 2.0, false, true), nt(N.E5, 1.0), nt(N.D5, 1.2), nt(N.Bb4, 1.5, false, true), nt(N.A4, 1.1), nt(N.F4, 1.2),
+        nt(N.G4, 1.4, false, true), nt(N.Bb4, 1.1), nt(N.C5, 1.5, false, true), nt(N.Eb5, 1.8, false, true), nt(N.D5, 1.0), nt(N.C5, 1.2),
+        nt(N.Cs5, 1.8, false, true), nt(N.E5, 1.2), nt(N.A4, 1.2), nt(N.E5, 2.2, false, true), nt(N.D5, 1.0), null,
       ],
     },
     {
       name: 'Permafrost Elegy',
       isTrumpetSolo: false,
       steps: [
-        nt(N.F5, 1.5, false, true), nt(N.E5, 1.2), nt(N.D5, 1.8), null, nt(N.A4, 1.5), nt(N.D5, 1.2),
-        nt(N.F5, 1.8, false, true), null, nt(N.D5, 1.2), nt(N.Bb4, 2.0), null, nt(N.F4, 1.2),
-        nt(N.Eb5, 1.6, false, true), nt(N.C5, 1.2), nt(N.G4, 1.6), null, nt(N.C5, 1.4), nt(N.Eb5, 1.2),
-        nt(N.E5, 2.0, false, true), null, nt(N.Cs5, 1.4), nt(N.A4, 2.4, false, true), null, null,
+        nt(N.F5, 1.5, false, true), nt(N.E5, 1.0), nt(N.D5, 1.6), nt(N.C5, 1.0), nt(N.A4, 1.4, false, true), nt(N.D5, 1.2),
+        nt(N.F5, 1.6, false, true), nt(N.G5, 1.1), nt(N.F5, 1.2), nt(N.D5, 1.6, false, true), nt(N.Bb4, 1.2), nt(N.F4, 1.2),
+        nt(N.Eb5, 1.5, false, true), nt(N.D5, 1.0), nt(N.C5, 1.4), nt(N.G4, 1.3), nt(N.C5, 1.4, false, true), nt(N.Eb5, 1.2),
+        nt(N.E5, 1.8, false, true), nt(N.D5, 1.0), nt(N.Cs5, 1.4), nt(N.A4, 2.2, false, true), nt(N.E5, 1.1), null,
       ],
     },
     {
-      name: 'Winter Sovereign Trumpet Solo I',
+      name: 'Crystalline Frost Solo I',
       isTrumpetSolo: true,
       steps: [
-        nt(N.A4, 1.6, true, true, true), null, nt(N.D5, 1.6, true, true), nt(N.F5, 2.2, true, true, true), null, nt(N.E5, 1.1, true),
-        nt(N.D5, 2.2, true, true), null, nt(N.Bb4, 1.4, true), nt(N.D5, 1.6, true), nt(N.F5, 1.4, true, true), null,
-        nt(N.G5, 2.0, true, true, true), null, nt(N.Eb5, 1.3, true), nt(N.C5, 1.6, true), nt(N.D5, 1.2, true), nt(N.Eb5, 1.2, true),
-        nt(N.E5, 2.4, true, true, true), null, nt(N.Cs5, 1.5, true, true), nt(N.A4, 2.4, true), null, null,
+        nt(N.A4, 1.4, true, true), nt(N.D5, 1.1, true), nt(N.F5, 1.6, true, true), nt(N.A5, 2.0, true, true, true), nt(N.G5, 1.0, true), nt(N.F5, 1.1, true),
+        nt(N.E5, 1.5, true, true), nt(N.D5, 1.2, true), nt(N.Bb4, 1.3, true), nt(N.D5, 1.4, true, true), nt(N.F5, 1.5, true, true), nt(N.E5, 1.0, true),
+        nt(N.G5, 1.8, true, true, true), nt(N.F5, 1.1, true), nt(N.Eb5, 1.4, true, true), nt(N.C5, 1.3, true), nt(N.D5, 1.2, true), nt(N.Eb5, 1.3, true),
+        nt(N.E5, 2.0, true, true, true), nt(N.G5, 1.1, true), nt(N.Cs5, 1.4, true, true), nt(N.A4, 2.2, true, true), null, null,
       ],
     },
     {
-      name: 'Absolute Zero Trumpet Solo II',
+      name: 'Absolute Zero Crystal Cascade II',
       isTrumpetSolo: true,
       steps: [
-        nt(N.D5, 1.4, true, true), nt(N.F5, 1.4, true, true), nt(N.A5, 2.4, true, true, true), null, nt(N.F5, 1.2, true), nt(N.E5, 1.2, true),
-        nt(N.D5, 1.6, true, true), nt(N.F5, 1.4, true), nt(N.G5, 2.2, true, true, true), null, nt(N.F5, 1.2, true), nt(N.D5, 1.2, true),
-        nt(N.Eb5, 2.0, true, true, true), null, nt(N.G5, 1.5, true, true), nt(N.F5, 1.4, true), nt(N.Eb5, 1.2, true), nt(N.C5, 1.2, true),
-        nt(N.E5, 1.6, true, true), nt(N.Cs5, 1.4, true, true), nt(N.E5, 1.4, true, true), nt(N.A5, 3.0, true, true, true), null, null,
+        nt(N.D5, 1.2, true, true), nt(N.F5, 1.2, true, true), nt(N.A5, 2.0, true, true, true), nt(N.G5, 1.0, true), nt(N.F5, 1.2, true), nt(N.E5, 1.2, true),
+        nt(N.D5, 1.4, true, true), nt(N.F5, 1.2, true), nt(N.G5, 2.0, true, true, true), nt(N.F5, 1.1, true), nt(N.E5, 1.1, true), nt(N.D5, 1.2, true),
+        nt(N.Eb5, 1.8, true, true, true), nt(N.F5, 1.1, true), nt(N.G5, 1.5, true, true), nt(N.F5, 1.2, true), nt(N.Eb5, 1.2, true), nt(N.C5, 1.3, true),
+        nt(N.E5, 1.5, true, true), nt(N.Cs5, 1.3, true, true), nt(N.E5, 1.3, true, true), nt(N.A5, 2.8, true, true, true), nt(N.F5, 1.1, true), null,
       ],
     },
   ],
@@ -381,9 +402,53 @@ export const KING_MUSIC_SECTIONS: Readonly<Record<KingThemeId, readonly KingMusi
   ],
 };
 
-export function isKingMusicTheme(theme: TownTheme | 'default'): theme is KingThemeId {
+export function isKingMusicTheme(theme: MusicThemeId): theme is KingThemeId {
   return theme === 'fire' || theme === 'ice' || theme === 'lightning' || theme === 'omni';
 }
+
+/**
+ * Ice King music uses pure crystalline glass-harp, celesta & frost-chime instrumentation
+ * with ZERO brass horns/trumpets; Fire, Lightning & Omniking retain brass trumpet solos.
+ */
+export function kingThemeUsesBrassHorns(theme: KingThemeId): boolean {
+  return theme !== 'ice';
+}
+
+/**
+ * Dedicated 24-step frantic royal woodland jig-march composition exclusively for the Squirrel King!
+ * Combines rapid staccato flute/piccolo trills, bounding acorn marimba pulses, galloping war-bear
+ * drumbeats, and brazen golden-acorn horn fanfare stabs.
+ */
+export const SQUIRREL_KING_MELODY: ReadonlyArray<number | null> = [
+  N.D5, N.F5, N.A5, N.G5, N.F5, N.E5,
+  N.D5, N.A4, N.D5, N.F5, N.E5, N.D5,
+  N.Bb4, N.D5, N.F5, N.G5, N.F5, N.D5,
+  N.E5, N.Cs5, N.A4, N.E5, N.G5, N.A5,
+];
+
+export function getSquirrelKingMelodyStep(step: number): {
+  note: number | null;
+  marimbaBass: number;
+  isHornStab: boolean;
+  sub: number;
+} {
+  const len = SQUIRREL_KING_MELODY.length;
+  const idx = ((Math.floor(step) % len) + len) % len;
+  const bar = Math.floor(idx / 6);
+  const sub = idx % 6;
+  const bassRoots = [146.83, 146.83, 116.54, 110.0]; // Dm -> Dm -> Bb -> A7
+  return {
+    note: SQUIRREL_KING_MELODY[idx],
+    marimbaBass: bassRoots[bar] * (sub % 2 === 0 ? 1 : 1.5),
+    isHornStab: sub === 0 || sub === 3,
+    sub,
+  };
+}
+
+export const CAVE_ECHO_PROFILE = {
+  tapDelaysSec: [0.19, 0.39, 0.6],
+  tapGains: [0.44, 0.22, 0.1],
+} as const;
 
 export interface HeroicTownThemeSpec {
   theme: TownTheme | 'default';
@@ -434,6 +499,13 @@ export const HEROIC_TOWN_MELODIES: Readonly<Record<TownTheme | 'default', Heroic
     bassRoots: [65.41, 82.41, 98.0, 73.42],
     melody: [261.63, 329.63, 392.0, 523.25, null, 493.88, 392.0, 329.63, 349.23, 440.0, 523.25, 587.33, 523.25, 392.0, 440.0, 523.25],
   },
+  cave: {
+    theme: 'cave',
+    title: 'Plunder of the Deep',
+    leadInstrument: 'choir',
+    bassRoots: [65.41, 73.42, 87.31, 73.42],
+    melody: [293.66, 349.23, 440.0, 523.25, null, 440.0, 392.0, 349.23, 329.63, 392.0, 440.0, 587.33, 523.25, 440.0, 493.88, 587.33],
+  },
   temple: {
     theme: 'temple',
     title: 'Sanctum Ascension',
@@ -465,10 +537,11 @@ export const HEROIC_TOWN_MELODIES: Readonly<Record<TownTheme | 'default', Heroic
 };
 
 export function getHeroicTownStep(
-  theme: TownTheme | 'default',
+  theme: MusicThemeId,
   step: number
 ): { spec: HeroicTownThemeSpec; note: number | null; bassRoot: number; stepInBar: number } {
-  const spec = HEROIC_TOWN_MELODIES[theme] ?? HEROIC_TOWN_MELODIES.default;
+  const mapped: TownTheme | 'default' = theme === 'squirrel_king' ? 'forest' : theme;
+  const spec = HEROIC_TOWN_MELODIES[mapped] ?? HEROIC_TOWN_MELODIES.default;
   const idx = ((Math.floor(step) % spec.melody.length) + spec.melody.length) % spec.melody.length;
   const barIdx = Math.floor(idx / 4) % spec.bassRoots.length;
   return {
@@ -513,7 +586,7 @@ class SoundEngine {
   private distortionCurve: Float32Array<ArrayBuffer> | null = null;
   private musicTimer: number | null = null;
   private musicMood: MusicMood = 'title';
-  private musicTheme: TownTheme | 'default' = 'default';
+  private musicTheme: MusicThemeId = 'default';
   private musicStep = 0;
   private musicStarted = false;
   private readonly lastSfxAt = new Map<string, number>();
@@ -666,7 +739,7 @@ class SoundEngine {
     this.musicMood = mood;
   }
 
-  public setMusicTheme(theme: TownTheme | 'default'): void {
+  public setMusicTheme(theme: MusicThemeId): void {
     this.musicTheme = theme;
   }
 
@@ -674,11 +747,11 @@ class SoundEngine {
     return this.musicMood;
   }
 
-  public getMusicTheme(): TownTheme | 'default' {
+  public getMusicTheme(): MusicThemeId {
     return this.musicTheme;
   }
 
-  public previewTrack(theme: TownTheme | 'default', mood: MusicMood = 'boss'): void {
+  public previewTrack(theme: MusicThemeId, mood: MusicMood = 'boss'): void {
     if (this.muted) this.muted = false;
     if (this.musicMuted) this.musicMuted = false;
     this.musicTheme = theme;
@@ -812,8 +885,12 @@ class SoundEngine {
       if (h.note !== null) {
         const dur = h.stepInBar === 3 ? 0.62 : 0.34;
         if (h.spec.leadInstrument === 'celesta') {
-          this.playIceBell(ctx, dest, h.note, 0.13);
-          this.playTrumpetNote(ctx, dest, h.note * 0.5, dur, 0.085);
+          // Pure crystalline winter celesta + glass-harp frost harmony (no brass horns in Ice music!)
+          this.playIceBell(ctx, dest, h.note, 0.14);
+          this.playIceCrystalLead(ctx, dest, h.note, dur * 1.15, 0.095, false);
+          if (h.stepInBar === 0 || h.stepInBar === 2) {
+            this.playGlacierWindPad(ctx, dest, h.bassRoot * 2, 0.9, 0.055);
+          }
         } else if (h.spec.leadInstrument === 'guitar') {
           this.playTrumpetNote(ctx, dest, h.note, dur, 0.115);
           if (h.stepInBar === 0 || h.stepInBar === 2) {
@@ -898,7 +975,53 @@ class SoundEngine {
       mood === 'boss' && isKingMusicTheme(theme) ? getKingMelodyStep(theme, step) : null;
     const backingDuck = kingStepInfo?.section.isTrumpetSolo ? 0.78 : 1.0;
 
-    if (theme === 'forest') {
+    if (theme === 'squirrel_king') {
+      // SQUIRREL KING DEDICATED THEME: "March of the Acorn Monarch" — frantic woodland flute trills,
+      // bounding acorn marimba, galloping war-bear war drums & golden-acorn brass stabs!
+      const sq = getSquirrelKingMelodyStep(step);
+      // Galloping war-bear drumbeat on beats 0, 2, 3, 5
+      if (sq.sub === 0 || sq.sub === 2 || sq.sub === 3 || sq.sub === 5) {
+        const bearDrum = ctx.createOscillator();
+        const bdGain = ctx.createGain();
+        bearDrum.type = 'triangle';
+        const baseF = sq.sub === 0 ? 118 : sq.sub === 3 ? 136 : 162;
+        bearDrum.frequency.setValueAtTime(baseF * 1.4, now);
+        bearDrum.frequency.exponentialRampToValueAtTime(baseF * 0.52, now + 0.14);
+        bdGain.gain.setValueAtTime(0.24, now);
+        bdGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        bearDrum.connect(bdGain).connect(dest);
+        bearDrum.start(now);
+        bearDrum.stop(now + 0.18);
+      }
+      // Bouncing acorn wood-marimba bass pulse
+      const marimba = ctx.createOscillator();
+      const mGain = ctx.createGain();
+      marimba.type = 'sine';
+      marimba.frequency.setValueAtTime(sq.marimbaBass * 2, now);
+      mGain.gain.setValueAtTime(0.14, now);
+      mGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      marimba.connect(mGain).connect(dest);
+      marimba.start(now);
+      marimba.stop(now + 0.13);
+      // Frantic woodland piccolo/fiddle trill lead!
+      if (sq.note) {
+        const flute = ctx.createOscillator();
+        const fGain = ctx.createGain();
+        flute.type = 'triangle';
+        flute.frequency.setValueAtTime(sq.note, now);
+        flute.frequency.setValueAtTime(sq.note * 1.03, now + 0.055);
+        flute.frequency.setValueAtTime(sq.note, now + 0.095);
+        fGain.gain.setValueAtTime(0.135, now);
+        fGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        flute.connect(fGain).connect(dest);
+        flute.start(now);
+        flute.stop(now + 0.18);
+      }
+      // Royal golden-acorn brass horn stabs on main beats
+      if (sq.isHornStab && sq.note) {
+        this.playTrumpetNote(ctx, dest, sq.note * 0.5, 0.24, 0.1);
+      }
+    } else if (theme === 'forest') {
       // FOREST: Tribal woodland tom drums & hollow wood-percussion groove!
       const tomFreqs = [138, 172, 122, 198, 155, 118];
       if (sub !== 1 || mood !== 'battle') {
@@ -941,6 +1064,21 @@ class SoundEngine {
       if (sub === 3) {
         this.playPluckArp(ctx, dest, chord.lead[sub % chord.lead.length] * 0.5, 0.085);
       }
+    } else if (theme === 'cave') {
+      // CAVE: Echoey subterranean goblin cavern groove — multi-tap cave slapback echoes,
+      // hollow resonating cavern drums, wooden bone-marimba melody & echoing water-drip stalactite chimes!
+      const caveNotes = [220, 261.63, 293.66, 261.63, 311.13, 293.66];
+      const f = caveNotes[(step + sub) % caveNotes.length] * (mood === 'boss' && sub % 2 === 1 ? 1.5 : 1);
+      if (sub === 0 || sub === 2 || sub === 4 || mood === 'boss') {
+        this.playCaveEchoPluck(ctx, dest, f, mood === 'boss' ? 0.115 : 0.095);
+      }
+      if (sub === 0 || sub === 3) {
+        this.playRockyTom(ctx, dest, sub === 0 ? 74 : 96, mood === 'boss' ? 0.22 : 0.16, 0.24);
+      }
+      if (sub === 1 || sub === 4) {
+        // Echoing cave water-drop / stalactite harmonic ping
+        this.playCaveDripChime(ctx, dest, chord.lead[sub % chord.lead.length] * 1.5, 0.068);
+      }
     } else if (theme === 'fire') {
       // FIRE: Distorted electric guitar power-chord chugs + Fire King melodies & trumpet solos!
       const strum =
@@ -962,12 +1100,20 @@ class SoundEngine {
       }
       this.playPluckArp(ctx, dest, chord.notes[sub], 0.08);
     } else if (theme === 'ice') {
-      // ICE: Haunting crystalline winter melody + Ice King melodies & brass trumpet solos!
+      // ICE: Deeply developed pure crystalline winter arrangement (zero brass horns!) —
+      // glass-harp arpeggios, echoing celesta harmonics, glacial wind pads & dripping icicle chimes!
       const note = chord.lead[sub % chord.lead.length] * 2;
-      this.playIceBell(ctx, dest, note, 0.11 * backingDuck);
+      this.playIceBell(ctx, dest, note, 0.115 * backingDuck);
+      if (sub === 0 || sub === 3) {
+        this.playGlacierWindPad(ctx, dest, chord.notes[sub % chord.notes.length] * 2, 1.35, 0.072 * backingDuck);
+      }
       if (sub % 2 === 0) {
-        // Soft shimmering echo a beat offset
-        this.playIceBell(ctx, dest, note * 1.5, 0.05 * backingDuck, 0.14);
+        // Shimmering fifth-interval crystal echo offset in time
+        this.playIceBell(ctx, dest, note * 1.5, 0.058 * backingDuck, 0.13);
+      }
+      if (mood === 'boss' && (sub === 1 || sub === 4)) {
+        // Delicate cascading icicle shimmer overtones during Ice King battle
+        this.playFrostChimeArp(ctx, dest, chord.notes[sub % chord.notes.length] * 2, 0.048 * backingDuck);
       }
     } else if (theme === 'temple') {
       // ARCANE TEMPLE: Ethereal shimmering choir pads & mystic overtones
@@ -995,12 +1141,29 @@ class SoundEngine {
       }
     }
 
-    // 4. Sovereign King Multi-Phrase Melodies & Soaring Brass Trumpet Solos (Fire/Ice/Lightning/Omniking!)
+    // 4. Sovereign King Multi-Phrase Melodies:
+    //    - Ice King: Pure crystalline glass-harp, frost celesta & icicle cascades (NO brass horns!)
+    //    - Fire / Lightning / Omniking: Soaring concert brass trumpet solos & royal fanfare!
     if (kingStepInfo?.note) {
       const kn = kingStepInfo.note;
       const stepSec = 0.235;
       const durSec = Math.max(0.2, kn.durSteps * stepSec * 0.96);
-      if (kn.solo) {
+      if (theme === 'ice') {
+        this.playIceCrystalLead(
+          ctx,
+          dest,
+          kn.freq,
+          durSec,
+          kn.solo ? (kn.accent ? 0.155 : 0.128) : kn.accent ? 0.125 : 0.1,
+          Boolean(kn.solo)
+        );
+        if (kn.accent) {
+          this.playIceBell(ctx, dest, kn.freq * 2, kn.solo ? 0.088 : 0.068);
+        }
+        if (kn.bend) {
+          this.playFrostChimeArp(ctx, dest, kn.freq, 0.055);
+        }
+      } else if (kn.solo) {
         this.playSoloTrumpetNote(
           ctx,
           dest,
@@ -1012,9 +1175,7 @@ class SoundEngine {
       } else {
         // Non-solo King melody sections blend regal brass + elemental lead highlight
         this.playTrumpetNote(ctx, dest, kn.freq, durSec, kn.accent ? 0.115 : 0.092);
-        if (theme === 'ice' && kn.accent) {
-          this.playIceBell(ctx, dest, kn.freq * 2, 0.065);
-        } else if (theme === 'lightning' && kn.accent) {
+        if (theme === 'lightning' && kn.accent) {
           this.playPluckArp(ctx, dest, kn.freq, 0.065, 'triangle');
         }
       }
@@ -1223,6 +1384,137 @@ class SoundEngine {
     overtone.stop(t0 + 0.75);
   }
 
+  /**
+   * Pure crystalline glass-harp / frost-celesta lead synthesizer for Ice King music (zero brass/horns!):
+   * Combines a shimmering sine core, bell-like triangle 2nd & 3rd crystal partials, subtle icy vibrato,
+   * and a cascading ice-cavern echo tail.
+   */
+  private playIceCrystalLead(
+    ctx: AudioContext,
+    dest: GainNode,
+    freq: number,
+    duration: number,
+    vol: number,
+    isSolo: boolean
+  ): void {
+    const triggerCrystal = (delaySec: number, gainScale: number): void => {
+      const t0 = ctx.currentTime + delaySec;
+      const dur = Math.max(0.24, duration * (isSolo ? 1.18 : 1.0));
+
+      const core = ctx.createOscillator();
+      const shimmer = ctx.createOscillator();
+      const bellOver = ctx.createOscillator();
+      core.type = 'sine';
+      shimmer.type = 'triangle';
+      bellOver.type = 'sine';
+
+      core.frequency.setValueAtTime(freq, t0);
+      shimmer.frequency.setValueAtTime(freq * 2.003, t0); // Crisp glass-harp octave shimmer
+      bellOver.frequency.setValueAtTime(freq * 3.0, t0);  // Sparkling icicle 12th harmonic
+
+      // Gentle frost vibrato on sustained solo crystal notes
+      if (isSolo && delaySec === 0) {
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(5.2, t0);
+        lfoGain.gain.setValueAtTime(0.01, t0);
+        lfoGain.gain.linearRampToValueAtTime(freq * 0.006, t0 + Math.min(0.18, dur * 0.35));
+        lfo.connect(lfoGain);
+        lfoGain.connect(core.frequency);
+        lfoGain.connect(shimmer.frequency);
+        lfo.start(t0);
+        lfo.stop(t0 + dur + 0.06);
+      }
+
+      const shimGain = ctx.createGain();
+      shimGain.gain.value = isSolo ? 0.34 : 0.24;
+      const overGain = ctx.createGain();
+      overGain.gain.setValueAtTime(isSolo ? 0.2 : 0.14, t0);
+      overGain.gain.exponentialRampToValueAtTime(0.001, t0 + Math.min(0.28, dur * 0.55));
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(260, t0);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0008, t0);
+      env.gain.linearRampToValueAtTime(vol * gainScale, t0 + 0.014);
+      env.gain.exponentialRampToValueAtTime(vol * gainScale * 0.55, t0 + Math.min(0.16, dur * 0.4));
+      env.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+
+      core.connect(hp);
+      shimmer.connect(shimGain).connect(hp);
+      bellOver.connect(overGain).connect(hp);
+      hp.connect(env).connect(dest);
+
+      core.start(t0);
+      shimmer.start(t0);
+      bellOver.start(t0);
+      core.stop(t0 + dur + 0.05);
+      shimmer.stop(t0 + dur + 0.05);
+      bellOver.stop(t0 + dur + 0.05);
+    };
+
+    triggerCrystal(0, 1.0);
+    triggerCrystal(0.16, 0.32); // Ice-cavern reflection
+    if (isSolo) {
+      triggerCrystal(0.32, 0.14); // Distant glacial tail
+    }
+  }
+
+  /**
+   * Rapid sparkling 3-note icicle chime arpeggio ornament unique to Ice King music.
+   */
+  private playFrostChimeArp(
+    ctx: AudioContext,
+    dest: GainNode,
+    rootFreq: number,
+    vol: number
+  ): void {
+    const ratios = [1.5, 2.0, 3.0];
+    for (let i = 0; i < ratios.length; i++) {
+      this.playIceBell(ctx, dest, Math.min(3600, rootFreq * ratios[i]), vol * (1 - i * 0.22), i * 0.055);
+    }
+  }
+
+  /**
+   * Chilling glacial glass-choir & winter wind pad anchoring the Ice King soundscape.
+   */
+  private playGlacierWindPad(
+    ctx: AudioContext,
+    dest: GainNode,
+    freq: number,
+    duration: number,
+    vol: number
+  ): void {
+    const now = ctx.currentTime;
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, now);
+    osc2.frequency.setValueAtTime(freq * 1.502, now); // Shimmering crystalline fifth drone
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1150, now);
+    filter.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(vol, now + duration * 0.3);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain).connect(dest);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + duration + 0.04);
+    osc2.stop(now + duration + 0.04);
+  }
+
   private playEtherealPad(
     ctx: AudioContext,
     dest: GainNode,
@@ -1299,6 +1591,70 @@ class SoundEngine {
 
     scheduleVoice(0, 1);
     scheduleVoice(0.18, 0.34); // Canyon echo tail
+  }
+
+  /**
+   * Subterranean multi-tap echoing cavern pluck for the Cave level soundtrack.
+   */
+  private playCaveEchoPluck(
+    ctx: AudioContext,
+    dest: GainNode,
+    freq: number,
+    vol: number
+  ): void {
+    const triggerTap = (delaySec: number, gainScale: number, cutoffHz: number): void => {
+      const t0 = ctx.currentTime + delaySec;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(cutoffHz, t0);
+      filter.Q.value = 1.8;
+      gain.gain.setValueAtTime(0.0008, t0);
+      gain.gain.linearRampToValueAtTime(vol * gainScale, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.36);
+      osc.connect(filter).connect(gain).connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.38);
+    };
+
+    triggerTap(0, 1.0, freq * 2.2);
+    for (let i = 0; i < CAVE_ECHO_PROFILE.tapDelaysSec.length; i++) {
+      triggerTap(
+        CAVE_ECHO_PROFILE.tapDelaysSec[i],
+        CAVE_ECHO_PROFILE.tapGains[i],
+        Math.max(420, freq * (1.8 - i * 0.3))
+      );
+    }
+  }
+
+  /**
+   * Echoing stalactite water-drip chime unique to the Cave level soundtrack.
+   */
+  private playCaveDripChime(
+    ctx: AudioContext,
+    dest: GainNode,
+    freq: number,
+    vol: number
+  ): void {
+    const delays = [0, 0.21, 0.44];
+    const scales = [1.0, 0.42, 0.18];
+    for (let i = 0; i < delays.length; i++) {
+      const t0 = ctx.currentTime + delays[i];
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * 0.94, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t0 + 0.07);
+      gain.gain.setValueAtTime(0.0008, t0);
+      gain.gain.linearRampToValueAtTime(vol * scales[i], t0 + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.34);
+      osc.connect(gain).connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    }
   }
 
   private playRockyTom(

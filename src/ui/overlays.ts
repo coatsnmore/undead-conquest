@@ -27,10 +27,13 @@ import {
 import { buildRewardItemArtSvg } from './rewardArt';
 import {
   getActiveSlot,
+  getDifficultyMeta,
   getSpentTalentPoints,
   getTalentMaxRank,
   MAX_TALENT_RANK,
   MAX_TOTAL_TALENT_POINTS,
+  SAVE_SLOT_NAME_MAX_LEN,
+  sanitizeSaveSlotName,
   TALENT_DEFS,
   type SaveSlotData,
   type SaveStore,
@@ -47,6 +50,13 @@ import {
   type TalentTreeNodeSpec,
 } from '../core/talentTreeLayout';
 import { KingPortraitRenderer } from './kingPortrait';
+import { CharacterShowcaseRenderer } from './characterShowcase';
+import {
+  buildCharacterStatsSummary,
+  resolveCharacterReturnLabel,
+  type CharacterReturnTarget,
+  type CharacterRuntimeSnapshot,
+} from './characterStats';
 import {
   getShopBoothArchetype,
   type ShopTownThemeConfig,
@@ -55,6 +65,7 @@ import {
   BOSS_MUSIC_TRACKS,
   type AudioSettingsSnapshot,
   type MusicMood,
+  type MusicThemeId,
 } from '../sim/audio';
 import { buildDeathNarrative, type DeathReplayData } from '../sim/deathReplay';
 import { SPECIAL_EVENT_META } from '../sim/specialEvents';
@@ -78,12 +89,14 @@ export interface OverlayCallbacks {
   onResumeSavedRun: () => void;
   onStartSkirmish: () => void;
   onSelectSaveSlot: (slotIndex: number) => void;
+  onRenameSaveSlot: (slotIndex: number, name: string) => void;
+  onRequestRenameSlot: (slotIndex: number) => void;
   onDeleteSaveSlot: (slotIndex: number) => void;
   onOpenTalents: (returnTo: 'title' | 'world' | 'region') => void;
   onUnlockTalent: (talentId: TalentId, returnTo: 'title' | 'world' | 'region') => void;
   onCloseTalents: (returnTo: 'title' | 'world' | 'region') => void;
   onOpenMusic: () => void;
-  onPreviewMusic: (theme: TownTheme | 'default', mood: MusicMood) => void;
+  onPreviewMusic: (theme: MusicThemeId, mood: MusicMood) => void;
   onPreviewBossCue: (cue: 'horn' | 'dragon' | 'uprising' | 'rival' | 'ascension' | 'squirrel') => void;
   onCloseMusic: () => void;
   onOpenAudioSettings: (returnTo: 'title' | 'pause' | 'music') => void;
@@ -104,6 +117,8 @@ export interface OverlayCallbacks {
   onCloseShop: (returnTo: 'world' | 'region') => void;
   onSaveGame: () => void;
   onLoadGame: () => void;
+  onOpenCharacter: (returnTo: CharacterReturnTarget) => void;
+  onCloseCharacter: (returnTo: CharacterReturnTarget) => void;
   onExportTelemetry: () => void;
   onResumePause: () => void;
   onToggleMusic: () => boolean;
@@ -124,13 +139,26 @@ function formatNumber(n: number): string {
   return `${Math.round(n).toLocaleString()}`;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class OverlayManager {
   public isOpen = false;
   public isPauseOpen = false;
+  public isCharacterOpen = false;
+  public characterReturnTo: CharacterReturnTarget = 'battle';
+  public activeSceneScreen: 'none' | 'title' | 'world' | 'region' = 'none';
   private openedAt = 0;
   private focusIndex = 0;
   private padStatusEl: HTMLElement | null = null;
   private portraitRenderer: KingPortraitRenderer | null = null;
+  private characterShowcase: CharacterShowcaseRenderer | null = null;
   private deathReplayPlayer: DeathReplayPlayer | null = null;
   private rewardKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private lastTalentScrollTop: number | null = null;
@@ -191,6 +219,10 @@ export class OverlayManager {
       this.portraitRenderer.dispose();
       this.portraitRenderer = null;
     }
+    if (this.characterShowcase) {
+      this.characterShowcase.dispose();
+      this.characterShowcase = null;
+    }
     if (this.deathReplayPlayer) {
       this.deathReplayPlayer.dispose();
       this.deathReplayPlayer = null;
@@ -216,6 +248,8 @@ export class OverlayManager {
     this.shopNav = null;
     this.isOpen = true;
     this.isPauseOpen = isPause;
+    this.isCharacterOpen = false;
+    this.activeSceneScreen = 'none';
     this.openedAt = performance.now();
     this.focusIndex = 0;
     this.root.classList.add('active');
@@ -229,6 +263,8 @@ export class OverlayManager {
     this.shopNav = null;
     this.isOpen = false;
     this.isPauseOpen = false;
+    this.isCharacterOpen = false;
+    this.activeSceneScreen = 'none';
     this.padStatusEl = null;
     this.root.innerHTML = '';
     this.root.classList.remove('active');
@@ -367,6 +403,10 @@ export class OverlayManager {
       this.callbacks.onResumePause();
       return;
     }
+    if ((ev.cancel || ev.pauseToggle) && this.isCharacterOpen && this.canInteract()) {
+      this.callbacks.onCloseCharacter(this.characterReturnTo);
+      return;
+    }
 
     if (ev.navDelta !== 0) {
       this.focusIndex = (this.focusIndex + ev.navDelta + btns.length) % btns.length;
@@ -427,6 +467,7 @@ export class OverlayManager {
 
             <div class="pause-menu-stack">
               <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-pause-resume">Resume</button>
+              <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-pause-character">Character</button>
               ${state.mode === 'campaign'
         ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-pause-save">Save Game</button>
                      <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-pause-load" ${hasSavedRun ? '' : 'disabled'}>Load Game</button>`
@@ -453,6 +494,10 @@ export class OverlayManager {
 
     this.root.querySelector('#btn-pause-resume')!.addEventListener('click', () => {
       this.callbacks.onResumePause();
+    });
+    this.root.querySelector('#btn-pause-character')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenCharacter('pause');
     });
     const saveBtn = this.root.querySelector('#btn-pause-save') as HTMLButtonElement | null;
     if (saveBtn) {
@@ -495,6 +540,123 @@ export class OverlayManager {
     });
   }
 
+  /**
+   * Character Screen (`C` hotkey & Pause Menu):
+   * Displays a live animated 3D Graveyard idle diorama framing the Necromancer in front of his
+   * animated undead horde, paired with every live combat, spell, horde, and progression stat!
+   */
+  public showCharacterScreen(
+    state: CampaignState,
+    returnTo: CharacterReturnTarget,
+    runtime?: CharacterRuntimeSnapshot,
+    slotName?: string
+  ): void {
+    this.markOpened(false);
+    this.isCharacterOpen = true;
+    this.characterReturnTo = returnTo;
+    this.activeSceneScreen = 'none';
+    this.padStatusEl = null;
+
+    const summary = buildCharacterStatsSummary(state, runtime);
+    const diffMeta = getDifficultyMeta(state.difficulty);
+    const titleLabel = slotName ? escapeHtml(slotName) : 'Sovereign of the Grave';
+
+    const renderRows = (rows: Array<{ label: string; value: string; accent?: string }>): string =>
+      rows
+        .map(
+          (r) => `
+          <div class="char-stat-row">
+            <span class="char-stat-label">${r.label}</span>
+            <strong class="char-stat-val" style="color:${r.accent ?? '#e8dfce'}">${r.value}</strong>
+          </div>
+        `
+        )
+        .join('');
+
+    const spellsHtml = summary.spells
+      .map(
+        (sp) => `
+        <div class="char-spell-chip">
+          <div class="char-spell-head">
+            <span>${sp.icon} <strong>${sp.name}</strong></span>
+            <span class="char-spell-tier">Tier ${sp.tierRoman}</span>
+          </div>
+          <div class="char-spell-meta">
+            <span>⚔ ${sp.damage} DMG</span>
+            <span>💧 ${sp.manaCost} Mana</span>
+            <span>⏱ ${sp.cooldownSec}s CD</span>
+          </div>
+          <div class="char-spell-summary" style="font-size:11px;color:#b8b0a2;margin-top:4px;line-height:1.3">${escapeHtml(sp.summary)}</div>
+        </div>
+      `
+      )
+      .join('');
+
+    const closeLabel = resolveCharacterReturnLabel(returnTo);
+
+    this.root.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="gothic-panel character-modal">
+          <div class="character-header">
+            <div>
+              <div class="title-eyebrow" style="margin-bottom:2px;color:#78e08f">
+                Playable Class: Necromancer · ${diffMeta.label} · Realm ${state.realmLevel}/${state.maxRealmLevels}
+              </div>
+              <h2 class="character-title">${titleLabel}</h2>
+            </div>
+            <button class="gothic-btn primary" id="btn-char-close">${closeLabel}</button>
+          </div>
+
+          <div class="character-layout">
+            <div class="character-diorama-col">
+              <div class="character-diorama-frame">
+                <canvas class="character-diorama-canvas" id="character-showcase-canvas" width="440" height="340"></canvas>
+                <div class="character-diorama-caption">
+                  <span>⚰ Moonlit Graveyard · Drag to Orbit · Scroll to Zoom · Shift/RMB Pan</span>
+                  <span>Kills: <strong>${formatNumber(state.totalKills)}</strong> · Raised: <strong>${formatNumber(state.corpsesRaised)}</strong></span>
+                </div>
+              </div>
+
+              <div class="char-spells-section">
+                <div class="char-section-title">Grimoire Spells</div>
+                <div class="char-spell-grid">${spellsHtml}</div>
+              </div>
+            </div>
+
+            <div class="character-stats-col">
+              <div class="char-stat-card">
+                <div class="char-section-title" style="color:#ff8f8f">Vitals &amp; Defense</div>
+                ${renderRows(summary.vitals)}
+              </div>
+
+              <div class="char-stat-card">
+                <div class="char-section-title" style="color:#8af0ff">Arcane &amp; Offense</div>
+                ${renderRows(summary.offense)}
+              </div>
+
+              <div class="char-stat-card">
+                <div class="char-section-title" style="color:#78e08f">Undead Horde &amp; Spoils</div>
+                ${renderRows(summary.horde)}
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-version-badge" data-app-version="${APP_VERSION_LABEL}">${APP_VERSION_LABEL}</div>
+        </div>
+      </div>
+    `;
+
+    const canvasEl = this.root.querySelector('#character-showcase-canvas') as HTMLCanvasElement | null;
+    if (canvasEl) {
+      this.characterShowcase = new CharacterShowcaseRenderer(canvasEl, summary.hordeShowcaseKinds);
+    }
+
+    this.root.querySelector('#btn-char-close')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onCloseCharacter(returnTo);
+    });
+  }
+
   private buildTitleEmbersHtml(): string {
     const sparks: string[] = [];
     for (let i = 0; i < 28; i++) {
@@ -518,6 +680,7 @@ export class OverlayManager {
 
   public showTitle(store: SaveStore): void {
     this.markOpened();
+    this.activeSceneScreen = 'title';
     this.padStatusEl = null;
     const activeSlot = getActiveSlot(store);
     const spent = getSpentTalentPoints(activeSlot.talents);
@@ -534,14 +697,18 @@ export class OverlayManager {
           : s.bestRealm > 0
             ? `Best R${s.bestRealm}`
             : 'New';
+        const slotDisplay = s.named ? escapeHtml(s.label) : `Slot ${s.slotIndex + 1} · Unnamed`;
         return `
-          <button class="save-slot-card ${isSel ? 'selected' : ''}" data-slot-idx="${s.slotIndex}">
-            <div class="save-slot-head">
-              <strong class="elem-font ${slotFontClasses[s.slotIndex]}">Slot ${s.slotIndex + 1}</strong>
-              <span class="elem-font el-font-gold">⭐ ${s.talentPoints} (${sSpent}/${MAX_TOTAL_TALENT_POINTS})</span>
-            </div>
-            <div class="save-slot-meta">${runTag}</div>
-          </button>
+          <div class="save-slot-wrap ${isSel ? 'selected' : ''}">
+            <button class="save-slot-card ${isSel ? 'selected' : ''}" data-slot-idx="${s.slotIndex}">
+              <div class="save-slot-head">
+                <strong class="elem-font ${slotFontClasses[s.slotIndex]}">${slotDisplay}</strong>
+                <span class="elem-font el-font-gold">⭐ ${s.talentPoints} (${sSpent}/${MAX_TOTAL_TALENT_POINTS})</span>
+              </div>
+              <div class="save-slot-meta">${runTag}</div>
+            </button>
+            <button type="button" class="save-slot-rename-btn" data-rename-slot="${s.slotIndex}" title="Rename Save Slot ${s.slotIndex + 1}">✏</button>
+          </div>
         `;
       })
       .join('');
@@ -567,12 +734,13 @@ export class OverlayManager {
 
           <div class="title-menu-stack">
             ${hasSavedRun
-        ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-resume-saved">Continue Slot ${activeSlot.slotIndex + 1} · Realm ${activeSlot.savedRun!.realmLevel}</button>`
+        ? `<button class="gothic-btn menu-item-btn elem-font el-font-gold" id="btn-resume-saved">Continue ${escapeHtml(activeSlot.label)} · Realm ${activeSlot.savedRun!.realmLevel}</button>`
         : ''
       }
             <button class="gothic-btn menu-item-btn elem-font el-font-lightning" id="btn-open-talents">
               Talent Tree (${activeSlot.talentPoints > 0 ? `${activeSlot.talentPoints} Pt` : `${spent}/${MAX_TOTAL_TALENT_POINTS}`})
             </button>
+            <button class="gothic-btn menu-item-btn elem-font el-font-necro" id="btn-open-character">Character</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-arcane" id="btn-start-skirmish">Endless Skirmish</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-forest" id="btn-open-music">Music</button>
             <button class="gothic-btn menu-item-btn elem-font el-font-ice" id="btn-open-audio-settings">Audio Settings</button>
@@ -589,6 +757,14 @@ export class OverlayManager {
         if (!this.canInteract()) return;
         const idx = Number(btn.dataset.slotIdx ?? '0');
         this.callbacks.onSelectSaveSlot(idx);
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-rename-slot]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!this.canInteract()) return;
+        const idx = Number(btn.dataset.renameSlot ?? '0');
+        this.callbacks.onRequestRenameSlot(idx);
       });
     });
 
@@ -615,6 +791,10 @@ export class OverlayManager {
       if (!this.canInteract()) return;
       this.callbacks.onOpenTalents('title');
     });
+    this.root.querySelector('#btn-open-character')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenCharacter('title');
+    });
     this.root.querySelector('#btn-start-skirmish')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onStartSkirmish();
@@ -636,10 +816,96 @@ export class OverlayManager {
       if (!this.canInteract()) return;
       if (!confirmDeleteArmed) {
         confirmDeleteArmed = true;
-        delBtn.textContent = `Confirm Wipe Slot ${activeSlot.slotIndex + 1}?`;
+        delBtn.textContent = `Confirm Wipe: ${activeSlot.label}?`;
         return;
       }
       this.callbacks.onDeleteSaveSlot(activeSlot.slotIndex);
+    });
+  }
+
+  /**
+   * Forced Save-Slot Naming Dialogue:
+   * Enforces naming a newly created save slot (or renaming an existing slot) with non-empty validation!
+   */
+  public showSaveSlotNamingModal(
+    slot: SaveSlotData,
+    opts: {
+      isCreation: boolean;
+      onConfirm: (cleanName: string) => void;
+      onCancel: () => void;
+    }
+  ): void {
+    this.markOpened(false);
+    this.padStatusEl = null;
+    const prefill = slot.named ? slot.label : '';
+    const heading = opts.isCreation
+      ? `Name New Save Slot ${slot.slotIndex + 1}`
+      : `Rename Save Slot ${slot.slotIndex + 1}`;
+    const subtitle = opts.isCreation
+      ? 'Carve your Necromancer’s name into this crypt slot before beginning your conquest.'
+      : 'Enter a new custom name for this save slot.';
+
+    this.root.innerHTML = `
+      <div class="overlay-backdrop title-fire">
+        ${this.buildTitleEmbersHtml()}
+        <div class="gothic-panel naming-modal gravestone-panel">
+          <div class="gravestone-cracks" aria-hidden="true"></div>
+          <div class="title-eyebrow" style="color:#ffd166">⚰ Crypt Registry · Slot ${slot.slotIndex + 1}</div>
+          <h2 class="gravestone-title" style="font-size:28px;margin-bottom:6px">${heading}</h2>
+          <p class="naming-sub">${subtitle}</p>
+          <form id="form-slot-naming" class="naming-form" autocomplete="off">
+            <input
+              type="text"
+              id="input-slot-name"
+              class="naming-input"
+              maxlength="${SAVE_SLOT_NAME_MAX_LEN}"
+              placeholder="e.g. Malakor the Undying"
+              value="${escapeHtml(prefill)}"
+              required
+            />
+            <div class="naming-error" id="naming-error" aria-live="polite"></div>
+            <div class="naming-actions">
+              <button type="submit" class="gothic-btn primary" id="btn-confirm-slot-name" ${sanitizeSaveSlotName(prefill) ? '' : 'disabled'}>
+                ${opts.isCreation ? 'Carve Name & Continue' : 'Save Name'}
+              </button>
+              <button type="button" class="gothic-btn" id="btn-cancel-slot-name">Back</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    const form = this.root.querySelector('#form-slot-naming') as HTMLFormElement;
+    const inputEl = this.root.querySelector('#input-slot-name') as HTMLInputElement;
+    const confirmBtn = this.root.querySelector('#btn-confirm-slot-name') as HTMLButtonElement;
+    const errEl = this.root.querySelector('#naming-error') as HTMLElement;
+
+    const syncValidity = (): string => {
+      const clean = sanitizeSaveSlotName(inputEl.value);
+      confirmBtn.disabled = clean.length === 0;
+      if (clean.length > 0) errEl.textContent = '';
+      return clean;
+    };
+
+    inputEl.addEventListener('input', syncValidity);
+    window.setTimeout(() => {
+      inputEl.focus();
+      inputEl.select();
+    }, 30);
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const clean = syncValidity();
+      if (!clean) {
+        errEl.textContent = 'Please enter a name for this save slot.';
+        inputEl.focus();
+        return;
+      }
+      opts.onConfirm(clean);
+    });
+
+    this.root.querySelector('#btn-cancel-slot-name')!.addEventListener('click', () => {
+      opts.onCancel();
     });
   }
 
@@ -1029,7 +1295,7 @@ export class OverlayManager {
   }
 
   public showMusicRoom(
-    activeTheme: TownTheme | 'default',
+    activeTheme: MusicThemeId,
     activeMood: MusicMood,
     musicMuted: boolean,
     allMuted: boolean
@@ -1386,6 +1652,7 @@ export class OverlayManager {
 
   public showWorldMap(state: CampaignState, unspentTalentPoints = 0): void {
     this.markOpened();
+    this.activeSceneScreen = 'world';
     this.padStatusEl = null;
     const availableIds = getAvailableNodeIds(state);
     const isSevenTier = state.totalTiers === 7;
@@ -1502,7 +1769,7 @@ export class OverlayManager {
               <div>Stolen Gold: <strong style="color:#ffd166">🪙 ${Math.floor(state.stolenGold)}g</strong></div>
               <div>Skeletons: <strong>${state.startingSkeletons} / ${state.skeletonCap}</strong></div>
               <div>Sustain: <strong style="color:#78e08f">+${state.soulSiphonHeal}/kill · +${state.hpRegen.toFixed(1)}/s</strong></div>
-              <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}</strong></div>
+              <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}${(state.squirrelKings?.length ?? 0) > 0 ? ` · 👑🐿${state.squirrelKings!.length}` : ''}${(state.zombieKings?.length ?? 0) > 0 ? ` · 🧟👑${state.zombieKings!.length}` : ''}</strong></div>
               <div>Spells: <strong>${spellIcons}</strong></div>
             </div>
           </div>
@@ -1542,6 +1809,7 @@ export class OverlayManager {
       }
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <button class="gothic-btn" id="btn-map-character">☠ Character</button>
               <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-map-talents">⭐ Talents${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
               <button class="gothic-btn gold" id="btn-map-shop">🪙 Dark Market (${Math.floor(state.stolenGold)}g)</button>
               <button class="gothic-btn" id="btn-map-title">Main Menu</button>
@@ -1637,6 +1905,10 @@ export class OverlayManager {
       this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusX, !isSevenTier)
     );
 
+    this.root.querySelector('#btn-map-character')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenCharacter('world');
+    });
     this.root.querySelector('#btn-map-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onOpenTalents('world');
@@ -1657,6 +1929,7 @@ export class OverlayManager {
    */
   public showRegionMap(state: CampaignState, unspentTalentPoints = 0): void {
     this.markOpened();
+    this.activeSceneScreen = 'region';
     this.padStatusEl = null;
 
     const availableIds = getAvailableRegionIds(state);
@@ -1766,6 +2039,7 @@ export class OverlayManager {
               Next Realm Scaling: <strong style="color:#ff865c">+${Math.round((nextLevel - 1) * 28)}% Enemy HP · +${Math.round((nextLevel - 1) * 18)}% Enemy Damage</strong> · Lieutenants fully repaired &amp; Royal Gold reset.
             </div>
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <button class="gothic-btn" id="btn-atlas-character">☠ Character</button>
               <button class="gothic-btn ${unspentTalentPoints > 0 ? 'gold' : ''}" id="btn-atlas-talents">⭐ Talents${unspentTalentPoints > 0 ? ` (${unspentTalentPoints})` : ''}</button>
               <button class="gothic-btn gold" id="btn-atlas-shop">🪙 Dark Market (${Math.floor(state.stolenGold)}g)</button>
               <button class="gothic-btn" id="btn-atlas-title">Main Menu</button>
@@ -1816,6 +2090,10 @@ export class OverlayManager {
       this.fitParchmentToTable(scrollEl, sizerEl, sheetEl, layout.width, layout.height, focusAtlasX, false)
     );
 
+    this.root.querySelector('#btn-atlas-character')!.addEventListener('click', () => {
+      if (!this.canInteract()) return;
+      this.callbacks.onOpenCharacter('region');
+    });
     this.root.querySelector('#btn-atlas-talents')!.addEventListener('click', () => {
       if (!this.canInteract()) return;
       this.callbacks.onOpenTalents('region');
@@ -2253,7 +2531,7 @@ export class OverlayManager {
             <div>Spells: <strong>${spellSummary}</strong></div>
             <div>Spell Power: <strong>${Math.round(state.spellPower * 100)}%</strong></div>
             <div>Skeleton Cap: <strong>${state.skeletonCap}</strong></div>
-            <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}</strong></div>
+            <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}${(state.squirrelKings?.length ?? 0) > 0 ? ` · 👑🐿${state.squirrelKings!.length}` : ''}${(state.zombieKings?.length ?? 0) > 0 ? ` · 🧟👑${state.zombieKings!.length}` : ''}</strong></div>
           </div>
           <div class="title-actions">
             <button class="gothic-btn gold" id="btn-win-talents">⭐ Spend Talent Points</button>
@@ -2384,7 +2662,7 @@ export class OverlayManager {
             <div>Spell Power: <strong>${Math.round(state.spellPower * 100)}%</strong></div>
             <div>Skeleton Cap: <strong>${state.skeletonCap}</strong></div>
             <div>Sustain: <strong>+${state.soulSiphonHeal}/kill · +${state.hpRegen.toFixed(1)}/s</strong></div>
-            <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}</strong></div>
+            <div>Lieutenants: <strong>🐉${state.dragons.length} · 🗿${state.golems.length} · 🧙${state.apprentices.length}${(state.squirrelKings?.length ?? 0) > 0 ? ` · 👑🐿${state.squirrelKings!.length}` : ''}${(state.zombieKings?.length ?? 0) > 0 ? ` · 🧟👑${state.zombieKings!.length}` : ''}</strong></div>
             <div style="width:100%;font-size:11px;border-top:1px solid rgba(255,255,255,0.06);padding-top:6px;">
               Conquest Trail: <strong>${recentTrail}</strong>
             </div>

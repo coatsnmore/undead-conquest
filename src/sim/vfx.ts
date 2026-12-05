@@ -10,13 +10,56 @@ interface Particle {
   life: number;
   maxLife: number;
   mesh: THREE.Mesh;
+  gravity?: number;
+  spinX?: number;
+  spinY?: number;
+  spinZ?: number;
+  bounce?: boolean;
+  fadeOpacity?: boolean;
 }
+
+export const TELEPORT_TRAIL_CONFIG = {
+  fadeDurationSec: 1.0,
+  particleCount: 22,
+  showSolidLine: true,
+  lineWidth: 0.26,
+  lineOpacity: 0.18,
+} as const;
+
+/**
+ * Computes the exact world midpoint, length, and Y-axis yaw for a flat XZ ribbon
+ * whose local length lies along the Z axis (e.g. `PlaneGeometry(w, dist).rotateX(-Math.PI / 2)`).
+ * Guarantees `(0, 0, ±length/2)` rotates directly onto `(toX, toZ)` and `(fromX, fromZ)` at every angle!
+ */
+export function computeTeleportStreakTransform(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number
+): { midX: number; midZ: number; length: number; yawY: number } {
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  return {
+    midX: (fromX + toX) * 0.5,
+    midZ: (fromZ + toZ) * 0.5,
+    length: Math.hypot(dx, dz),
+    yawY: Math.atan2(dx, dz),
+  };
+}
+
+export const CORPSE_EXPLOSION_VFX_CONFIG = {
+  bloodDropletCount: 28,
+  flyingBoneCount: 14,
+  skullChunkCount: 3,
+  bloodPoolLifeSec: 3.4,
+} as const;
 
 interface TransientMesh {
   mesh: THREE.Object3D;
   life: number;
   maxLife: number;
   expandRate?: number;
+  baseOpacity?: number;
 }
 
 interface FloatingText {
@@ -29,6 +72,9 @@ interface FloatingText {
 }
 
 const particleBoxGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+const boneShardGeo = new THREE.BoxGeometry(0.44, 0.09, 0.09);
+const skullShardGeo = new THREE.BoxGeometry(0.24, 0.22, 0.22);
+const bloodChunkGeo = new THREE.BoxGeometry(0.2, 0.16, 0.2);
 
 /**
  * Procedural 3D particle bursts, shockwave rings, fire pillars, ice spires,
@@ -441,6 +487,178 @@ export class VfxSystem {
     }
   }
 
+  /**
+   * Spawns a light, accurately aligned spectral streak + shimmering dashed particle trail
+   * connecting a teleport's origin and destination that fades cleanly out after ~1 second!
+   */
+  public spawnTeleportTrail(
+    fromX: number,
+    fromZ: number,
+    toX: number,
+    toZ: number,
+    primaryHex = 0x9b6eff,
+    secondaryHex = 0x78e08f
+  ): void {
+    const count = TELEPORT_TRAIL_CONFIG.particleCount;
+    const baseDur = TELEPORT_TRAIL_CONFIG.fadeDurationSec;
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.25) return;
+
+    // Light, ethereal spectral ribbon pre-laid flat along local Z so rotation.y aligns 100% with (dx, dz)!
+    if (TELEPORT_TRAIL_CONFIG.showSolidLine) {
+      const tr = computeTeleportStreakTransform(fromX, fromZ, toX, toZ);
+      const streakGeo = new THREE.PlaneGeometry(TELEPORT_TRAIL_CONFIG.lineWidth, tr.length);
+      streakGeo.rotateX(-Math.PI / 2);
+      const streak = new THREE.Mesh(
+        streakGeo,
+        new THREE.MeshBasicMaterial({
+          color: primaryHex,
+          transparent: true,
+          opacity: TELEPORT_TRAIL_CONFIG.lineOpacity,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      streak.rotation.y = tr.yawY;
+      streak.position.set(tr.midX, 0.42, tr.midZ);
+      this.scene.add(streak);
+      this.transients.push({
+        mesh: streak,
+        life: baseDur,
+        maxLife: baseDur,
+        baseOpacity: TELEPORT_TRAIL_CONFIG.lineOpacity,
+      });
+    }
+
+    // Shimmering dashed trail motes spaced along the path that drift slightly & fade over ~1s
+    for (let i = 0; i < count; i++) {
+      const t = i / Math.max(1, count - 1);
+      const px = fromX + dx * t + (Math.random() - 0.5) * 0.45;
+      const pz = fromZ + dz * t + (Math.random() - 0.5) * 0.45;
+      const py = 0.48 + Math.sin(t * Math.PI) * 0.55 + (Math.random() - 0.5) * 0.28;
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? primaryHex : secondaryHex,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const mesh = new THREE.Mesh(particleBoxGeo, mat);
+      mesh.position.set(px, py, pz);
+      mesh.scale.setScalar(0.85 + Math.random() * 0.55);
+      this.scene.add(mesh);
+      const life = baseDur * (0.85 + Math.random() * 0.3);
+      this.particles.push({
+        x: px,
+        y: py,
+        z: pz,
+        vx: (Math.random() - 0.5) * 0.9,
+        vy: 0.5 + Math.random() * 0.55,
+        vz: (Math.random() - 0.5) * 0.9,
+        life,
+        maxLife: life,
+        mesh,
+        gravity: 0.5,
+        spinX: (Math.random() - 0.5) * 4,
+        spinY: (Math.random() - 0.5) * 5,
+        fadeOpacity: true,
+      });
+    }
+  }
+
+  /**
+   * Visceral Corpse Explosion VFX: detonates a corpse with crimson blood spray, meat chunks,
+   * spinning 3D femur/rib bones & skull shards bouncing across the battlefield, plus a lingering blood pool!
+   */
+  public spawnCorpseExplosionVfx(x: number, z: number, blastRadius: number): void {
+    // 1. Expanding dark crimson ground blood splatter pool
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(Math.min(2.8, blastRadius * 0.36), 14),
+      new THREE.MeshBasicMaterial({
+        color: 0x7a0d16,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(x, 0.045, z);
+    this.scene.add(pool);
+    this.transients.push({
+      mesh: pool,
+      life: CORPSE_EXPLOSION_VFX_CONFIG.bloodPoolLifeSec,
+      maxLife: CORPSE_EXPLOSION_VFX_CONFIG.bloodPoolLifeSec,
+    });
+
+    // 2. Splattering arterial blood droplets & dark viscera flying everywhere
+    const bloodCols = [0xd91c24, 0xa8111b, 0x730c14, 0xff3b3b];
+    for (let i = 0; i < CORPSE_EXPLOSION_VFX_CONFIG.bloodDropletCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2.8 + Math.random() * 7.8;
+      const mat = new THREE.MeshBasicMaterial({
+        color: bloodCols[i % bloodCols.length],
+        transparent: true,
+        opacity: 0.94,
+      });
+      const mesh = new THREE.Mesh(i % 3 === 0 ? bloodChunkGeo : particleBoxGeo, mat);
+      mesh.position.set(x, 0.35, z);
+      this.scene.add(mesh);
+      const maxLife = 0.55 + Math.random() * 0.5;
+      this.particles.push({
+        x,
+        y: 0.35,
+        z,
+        vx: Math.cos(a) * sp,
+        vy: 3.4 + Math.random() * 5.8,
+        vz: Math.sin(a) * sp,
+        life: maxLife,
+        maxLife,
+        mesh,
+        gravity: 15.5,
+        spinX: (Math.random() - 0.5) * 9,
+        spinY: (Math.random() - 0.5) * 9,
+        bounce: true,
+        fadeOpacity: true,
+      });
+    }
+
+    // 3. Tumbling 3D bleached bones (femurs/ribs) & skull chunks spinning & bouncing everywhere!
+    const totalBones =
+      CORPSE_EXPLOSION_VFX_CONFIG.flyingBoneCount + CORPSE_EXPLOSION_VFX_CONFIG.skullChunkCount;
+    for (let i = 0; i < totalBones; i++) {
+      const isSkull = i >= CORPSE_EXPLOSION_VFX_CONFIG.flyingBoneCount;
+      const a = (i / totalBones) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const sp = 3.2 + Math.random() * 6.8;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isSkull ? 0xe8e0cf : i % 2 === 0 ? 0xd9d2c5 : 0xc2b8a3,
+        transparent: true,
+        opacity: 0.96,
+      });
+      const mesh = new THREE.Mesh(isSkull ? skullShardGeo : boneShardGeo, mat);
+      mesh.position.set(x, 0.42, z);
+      this.scene.add(mesh);
+      const maxLife = 0.85 + Math.random() * 0.55;
+      this.particles.push({
+        x,
+        y: 0.42,
+        z,
+        vx: Math.cos(a) * sp,
+        vy: 4.5 + Math.random() * 5.2,
+        vz: Math.sin(a) * sp,
+        life: maxLife,
+        maxLife,
+        mesh,
+        gravity: 16.0,
+        spinX: (Math.random() - 0.5) * 14,
+        spinY: (Math.random() - 0.5) * 12,
+        spinZ: (Math.random() - 0.5) * 14,
+        bounce: true,
+        fadeOpacity: true,
+      });
+    }
+  }
+
   public spawnFloatText(x: number, y: number, z: number, text: string, color: string): void {
     if (this.floatingTexts.length > 42) return;
     const el = document.createElement('div');
@@ -455,13 +673,38 @@ export class VfxSystem {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
-      p.vy -= 14 * dt;
+      const grav = p.gravity ?? 14;
+      p.vy -= grav * dt;
       p.x += p.vx * dt;
-      p.y = Math.max(0.08, p.y + p.vy * dt);
+      p.y += p.vy * dt;
+      if (p.y < 0.08) {
+        p.y = 0.08;
+        if (p.bounce && Math.abs(p.vy) > 1.2) {
+          p.vy = -p.vy * 0.38;
+          p.vx *= 0.62;
+          p.vz *= 0.62;
+        } else {
+          p.vy = 0;
+          if (p.bounce) {
+            p.vx *= 0.8;
+            p.vz *= 0.8;
+          }
+        }
+      }
       p.z += p.vz * dt;
       p.mesh.position.set(p.x, p.y, p.z);
-      const s = Math.max(0.01, p.life / p.maxLife);
-      p.mesh.scale.setScalar(s);
+      if (p.spinX) p.mesh.rotation.x += p.spinX * dt;
+      if (p.spinY) p.mesh.rotation.y += p.spinY * dt;
+      if (p.spinZ) p.mesh.rotation.z += p.spinZ * dt;
+
+      const ratio = Math.max(0.01, p.life / p.maxLife);
+      if (p.fadeOpacity) {
+        const mat = p.mesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.max(0, ratio);
+        p.mesh.scale.setScalar(0.45 + ratio * 0.55);
+      } else {
+        p.mesh.scale.setScalar(ratio);
+      }
 
       if (p.life <= 0) {
         this.scene.remove(p.mesh);
@@ -483,7 +726,7 @@ export class VfxSystem {
 
       const mat = (tr.mesh as THREE.Mesh).material as THREE.Material | undefined;
       if (mat && 'opacity' in mat) {
-        (mat as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - progress);
+        (mat as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - progress) * (tr.baseOpacity ?? 1));
       }
 
       if (tr.life <= 0) {

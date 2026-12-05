@@ -3,6 +3,8 @@ import { sound } from '../sim/audio';
 import {
   computePinchZoomFrustum,
   detectMobileDevice,
+  resolveDirectSpellTrigger,
+  resolveSpellNumberKeyIndex,
   routeWheelInput,
   TOUCH_CONTROL_TUNING,
 } from './mobileControls';
@@ -19,6 +21,7 @@ export interface InputSnapshot {
   recallHordePressed: boolean;
   cycleSpellDelta: number; // -1, 0, +1
   directSpellIndex: number | null; // 0..3
+  directSpellCast: boolean; // true when 1-4 is tapped or held to quick-cast directly
   toggleStancePressed: boolean;
   toggleDebugPressed: boolean;
   skipCutscenePressed: boolean;
@@ -70,12 +73,14 @@ export class InputManager {
   private skipQueued = false;
   private cycleDelta = 0;
   private directSpellIndex: number | null = null;
+  private heldSpellOrder: number[] = [];
   private zoomWheelDelta = 0;
   private zoomPinchTarget: number | null = null;
   private zoomResetQueued = false;
 
-  // External pause & telemetry bookmark callbacks (Escape/Start & F8)
+  // External pause, character sheet & telemetry bookmark callbacks (Escape/P/Start, C & F8)
   public onPauseToggle: (() => void) | null = null;
+  public onCharacterToggle: (() => void) | null = null;
   public onBookmarkPressed: (() => void) | null = null;
 
   // Gamepad state & edge-detection
@@ -166,6 +171,7 @@ export class InputManager {
     this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
+    this.heldSpellOrder = [];
     this.zoomWheelDelta = 0;
     this.zoomPinchTarget = null;
     this.zoomResetQueued = false;
@@ -383,12 +389,24 @@ export class InputManager {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     sound.unlockAndStartMusic();
+    // Never hijack typing when a text input (e.g. Save Slot Naming dialogue) has focus!
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      return;
+    }
     const code = e.code;
 
     if (code === 'Escape' || code === 'KeyP') {
       e.preventDefault();
       if (!e.repeat && this.onPauseToggle) {
         this.onPauseToggle();
+      }
+      return;
+    }
+
+    if (code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (!e.repeat && this.onCharacterToggle) {
+        this.onCharacterToggle();
       }
       return;
     }
@@ -403,6 +421,7 @@ export class InputManager {
 
     if (code === 'MetaLeft' || code === 'MetaRight' || code === 'AltLeft' || code === 'AltRight') {
       this.keys.clear();
+      this.heldSpellOrder = [];
       return;
     }
 
@@ -423,10 +442,14 @@ export class InputManager {
     if (code === 'Tab' || code === 'KeyG' || code === 'KeyF') this.stanceQueued = true;
     if (code === 'KeyQ') this.cycleDelta -= 1;
     if (code === 'KeyE') this.cycleDelta += 1;
-    if (code === 'Digit1') this.directSpellIndex = 0;
-    if (code === 'Digit2') this.directSpellIndex = 1;
-    if (code === 'Digit3') this.directSpellIndex = 2;
-    if (code === 'Digit4') this.directSpellIndex = 3;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const spellIdx = resolveSpellNumberKeyIndex(code);
+      if (spellIdx !== null) {
+        this.directSpellIndex = spellIdx;
+        this.heldSpellOrder = this.heldSpellOrder.filter((i) => i !== spellIdx);
+        this.heldSpellOrder.push(spellIdx);
+      }
+    }
     if (code === 'Equal' || code === 'NumpadAdd') this.zoomWheelDelta -= 100;
     if (code === 'Minus' || code === 'NumpadSubtract') this.zoomWheelDelta += 100;
     if (code === 'Digit0' || code === 'Numpad0') this.zoomResetQueued = true;
@@ -435,6 +458,13 @@ export class InputManager {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+    const spellIdx = resolveSpellNumberKeyIndex(e.code);
+    if (spellIdx !== null) {
+      const digitNum = spellIdx + 1;
+      if (!this.keys.has(`Digit${digitNum}`) && !this.keys.has(`Numpad${digitNum}`)) {
+        this.heldSpellOrder = this.heldSpellOrder.filter((i) => i !== spellIdx);
+      }
+    }
   };
 
   private onMouseMove = (e: MouseEvent): void => {
@@ -646,7 +676,10 @@ export class InputManager {
     let recallHordePressed = this.recallQueued;
     let toggleStancePressed = this.stanceQueued;
     let cycleSpellDelta = this.cycleDelta;
-    const directSpellIndex = this.directSpellIndex;
+    const { directSpellIndex, directSpellCast } = resolveDirectSpellTrigger(
+      this.directSpellIndex,
+      this.heldSpellOrder
+    );
     const toggleDebugPressed = this.debugQueued;
     let skipCutscenePressed = this.skipQueued;
     const zoomWheelDelta = this.zoomWheelDelta;
@@ -663,6 +696,7 @@ export class InputManager {
     this.skipQueued = false;
     this.cycleDelta = 0;
     this.directSpellIndex = null;
+    this.heldSpellOrder = [];
     this.zoomWheelDelta = 0;
     this.zoomPinchTarget = null;
     this.zoomResetQueued = false;
@@ -792,6 +826,7 @@ export class InputManager {
       recallHordePressed,
       cycleSpellDelta,
       directSpellIndex,
+      directSpellCast,
       toggleStancePressed,
       toggleDebugPressed,
       skipCutscenePressed,

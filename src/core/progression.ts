@@ -1,9 +1,10 @@
-import type {
-  CampaignState,
-  Difficulty,
-  RunScoreEntry,
-  TalentId,
-  TalentRanks,
+import {
+  UNIT_STATS,
+  type CampaignState,
+  type Difficulty,
+  type RunScoreEntry,
+  type TalentId,
+  type TalentRanks,
 } from '../types';
 
 export interface TalentDef {
@@ -166,6 +167,8 @@ export const MAX_TOTAL_TALENT_POINTS = TALENT_ORDER.reduce(
 export interface SaveSlotData {
   slotIndex: number;
   label: string;
+  /** True once the player has explicitly named this save slot via the creation/rename dialogue. */
+  named: boolean;
   updatedAt: string;
   talentPoints: number; // Unspent points (starts at 1 free point!)
   totalPointsEarned: number;
@@ -205,6 +208,7 @@ export function createEmptySaveSlot(slotIndex: number): SaveSlotData {
   return {
     slotIndex,
     label: `Crypt Slot ${slotIndex + 1}`,
+    named: false,
     updatedAt: new Date().toISOString(),
     talentPoints: 1, // Free starting talent point!
     totalPointsEarned: 1,
@@ -215,6 +219,43 @@ export function createEmptySaveSlot(slotIndex: number): SaveSlotData {
     highScores: [],
     savedRun: null,
   };
+}
+
+export const SAVE_SLOT_NAME_MAX_LEN = 24;
+
+/**
+ * Sanitizes a user-provided save slot name (trims whitespace, collapses spaces, strips HTML angle brackets, caps length).
+ * Returns empty string if invalid/blank so callers can enforce non-empty naming on slot creation.
+ */
+export function sanitizeSaveSlotName(raw: string): string {
+  return raw
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SAVE_SLOT_NAME_MAX_LEN);
+}
+
+/**
+ * True when a save slot has not yet been given a custom name by the player (new or freshly reset slot).
+ */
+export function needsSaveSlotNaming(slot: SaveSlotData): boolean {
+  return !slot.named;
+}
+
+/**
+ * Assigns a custom player name to a save slot and persists the store.
+ * Returns false if the sanitized name is empty.
+ */
+export function renameSaveSlot(store: SaveStore, slotIndex: number, rawName: string): boolean {
+  const clean = sanitizeSaveSlotName(rawName);
+  if (!clean) return false;
+  const idx = Math.max(0, Math.min(2, slotIndex));
+  const slot = store.slots[idx];
+  slot.label = clean;
+  slot.named = true;
+  slot.updatedAt = new Date().toISOString();
+  saveStore(store);
+  return true;
 }
 
 export function createDefaultSaveStore(): SaveStore {
@@ -257,14 +298,24 @@ export function loadSaveStore(): SaveStore {
       saveStore(fresh);
       return fresh;
     }
-    // Hydrate missing talent keys cleanly for forward compatibility
-    const slots = parsed.slots.map((s, idx) => ({
-      ...createEmptySaveSlot(idx),
-      ...s,
-      slotIndex: idx,
-      talents: { ...createEmptyTalents(), ...(s?.talents ?? {}) },
-      highScores: Array.isArray(s?.highScores) ? s.highScores : [],
-    })) as [SaveSlotData, SaveSlotData, SaveSlotData];
+    // Hydrate missing talent keys & legacy naming flag cleanly for forward compatibility
+    const slots = parsed.slots.map((s, idx) => {
+      const hasLegacyProgress = Boolean(
+        s?.savedRun || (s?.runsPlayed ?? 0) > 0 || (s?.bestRealm ?? 0) > 0
+      );
+      const named =
+        typeof s?.named === 'boolean'
+          ? s.named
+          : hasLegacyProgress || (typeof s?.label === 'string' && s.label !== `Crypt Slot ${idx + 1}`);
+      return {
+        ...createEmptySaveSlot(idx),
+        ...s,
+        slotIndex: idx,
+        named,
+        talents: { ...createEmptyTalents(), ...(s?.talents ?? {}) },
+        highScores: Array.isArray(s?.highScores) ? s.highScores : [],
+      };
+    }) as [SaveSlotData, SaveSlotData, SaveSlotData];
     return {
       version: 1,
       activeSlot: typeof parsed.activeSlot === 'number' && parsed.activeSlot >= 0 && parsed.activeSlot < 3 ? parsed.activeSlot : 0,
@@ -412,7 +463,7 @@ export function applyTalentsToCampaignState(state: CampaignState, talents: Talen
 
   // Conjuration Rank 3 Ultimate: start every campaign with a bound Clay Golem!
   if (t.talent_conjure >= 3 && state.golems.length === 0) {
-    const bonusHp = Math.round(380 * (1 + t.talent_command * 0.18));
+    const bonusHp = Math.round(UNIT_STATS.golem_clay.maxHp * (1 + t.talent_command * 0.18));
     state.golems.push({
       id: `talent_start_golem_${Date.now()}`,
       variant: 'clay',

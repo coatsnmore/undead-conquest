@@ -1,11 +1,16 @@
 import { applyTalentsToCampaignState, createEmptyTalents } from '../core/progression';
-import { computeBoneShieldMaxHp, ROYAL_GOLD_ACCRUAL } from '../sim/hordeRules';
+import {
+  computeBoneShieldMaxHp,
+  mapKingElementToAllyZombieKind,
+  ROYAL_GOLD_ACCRUAL,
+} from '../sim/hordeRules';
 import {
   ARCHMAGE_BOSS_NAMES,
   pickSpecialEventForNode,
   RIVAL_NECRO_BOSS_NAMES,
   shouldRealmHaveDragonLair,
   SPECIAL_EVENT_META,
+  SQUIRREL_EVENT_TUNING,
   SQUIRREL_KING_BOSS_NAMES,
 } from '../sim/specialEvents';
 import {
@@ -80,6 +85,12 @@ export const TOWN_THEME_META: Record<
     icon: '⛰',
     color: '#a8c2d6',
     rewardHint: 'Ossuary · Shield · Mana',
+  },
+  cave: {
+    label: 'Goblin Cave',
+    icon: '🕳',
+    color: '#d9a441',
+    rewardHint: 'Huge Gold Hoard (+250g)',
   },
   fire: {
     label: 'Fire',
@@ -249,6 +260,7 @@ export const DRAGON_ELEMENT_META: Record<
 const THEME_TOWN_NAMES: Record<TownTheme, string[]> = {
   neutral: ['Millbrook Hamlet', 'Oakhaven Village', 'Stonebridge Crossing', 'Wheatfield Parish'],
   mountain: ['Ironpeak Hold', 'Cragwatch Village', 'Highstone Ridge', 'Granite Hollow'],
+  cave: ['Grimfang Cavern', 'Gloomhollow Den', 'Skullcrag Grotto', 'Mossdeep Warren'],
   forest: ['Blackwood Clearing', 'Thornhollow Grove', 'Elderpine Woods', 'Briarwatch Timber'],
   temple: ['Hexspire Temple', 'Sanctum of Glyphs', 'Obsidian Altar', 'Moonwell Temple'],
   fire: ['Ashenforge Town', 'Emberhearth', 'Scorchwall Keep', 'Cinder Market'],
@@ -448,13 +460,14 @@ export function generateKingdomMap(
   // First town of the first two Realm Levels is a neutral non-magical village; all subsequent towns are magical!
   const firstTheme: TownTheme =
     realmLevel <= 2 ? 'neutral' : realmLevel % 2 === 1 ? 'forest' : 'mountain';
-  const easyCenterTheme: TownTheme = realmLevel % 2 === 1 ? 'mountain' : 'forest';
+  const easyCenterTheme: TownTheme =
+    realmLevel % 3 === 0 ? 'cave' : realmLevel % 2 === 1 ? 'mountain' : 'forest';
   const hasRareDragonLair = shouldRealmHaveDragonLair(realmLevel, totalTiers);
 
   const tierSpecs: TierNodeSpec[][] =
     totalTiers === 3
       ? [
-          // Easy (3-Tier): Entry -> Magical / Rare Dragon Lair / Mountain-or-Forest choice -> Castle
+          // Easy (3-Tier): Entry -> Magical / Rare Dragon Lair / Mountain-Forest-Cave choice -> Castle
           [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
           [
             hasRareDragonLair
@@ -467,7 +480,7 @@ export function generateKingdomMap(
         ]
       : totalTiers === 7
         ? [
-            // Hard (7-Tier): Deep gauntlet with Mountain strongholds, Treasuries, Foundries & at most 1 rare Dragon Lair!
+            // Hard (7-Tier): Deep gauntlet with Goblin Caves, Mountain strongholds, Treasuries, Foundries & at most 1 rare Dragon Lair!
             [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
             [
               { lane: 0, type: 'graveyard', townTheme: 'forest' },
@@ -476,7 +489,7 @@ export function generateKingdomMap(
             ],
             [
               { lane: 0, type: 'foundry', townTheme: primaryEl },
-              { lane: 1, type: 'treasury', townTheme: 'temple' },
+              { lane: 1, type: 'treasury', townTheme: 'cave' },
               { lane: 2, type: 'graveyard', townTheme: secondaryEl },
             ],
             [
@@ -497,7 +510,7 @@ export function generateKingdomMap(
             [{ lane: 1, type: 'castle', townTheme: kingElement }],
           ]
         : [
-            // Normal (5-Tier): 4 towns + King's Castle (at most 1 rare Dragon Lair on selected realms!)
+            // Normal (5-Tier): 4 towns + King's Castle (includes Goblin Cave, Mountain, Forest, Temple & Elemental towns!)
             [{ lane: 1, type: 'graveyard', townTheme: firstTheme }],
             [
               { lane: 0, type: 'graveyard', townTheme: 'forest' },
@@ -506,7 +519,7 @@ export function generateKingdomMap(
             ],
             [
               { lane: 0, type: 'foundry', townTheme: primaryEl },
-              { lane: 1, type: 'graveyard', townTheme: secondaryEl },
+              { lane: 1, type: 'treasury', townTheme: 'cave' },
               { lane: 2, type: 'treasury', townTheme: 'temple' },
             ],
             [
@@ -523,6 +536,7 @@ export function generateKingdomMap(
   const themeCounters: Record<TownTheme, number> = {
     neutral: 0,
     mountain: 0,
+    cave: 0,
     fire: 0,
     ice: 0,
     lightning: 0,
@@ -564,7 +578,13 @@ export function generateKingdomMap(
         const tIdx = themeCounters[spec.townTheme]++;
         const bIdx = bossCounters[spec.type]++;
         name = pick(THEME_TOWN_NAMES[spec.townTheme], seed + tIdx);
-        bossName = pick(BOSS_NAMES[spec.type], seed + bIdx);
+        bossName =
+          spec.townTheme === 'cave'
+            ? pick(
+                ['Goblin King Grishnak', 'Warchief Bogjaw', 'Goblin King Rottooth', 'Ironaxe Snarlfang'],
+                seed + tIdx
+              )
+            : pick(BOSS_NAMES[spec.type], seed + bIdx);
       }
 
       const evPick = pickSpecialEventForNode({
@@ -733,6 +753,8 @@ export function createInitialCampaignState(
           maxHp: UNIT_STATS.apprentice_fire.maxHp,
         },
       ],
+      squirrelKings: [],
+      zombieKings: [],
       conqueredCount: 0,
       kingsSlain: 0,
       dragonsSlain: 0,
@@ -791,6 +813,8 @@ export function createInitialCampaignState(
     golems: [],
     dragons: [],
     apprentices: [],
+    squirrelKings: [],
+    zombieKings: [],
     conqueredCount: 0,
     kingsSlain: 0,
     dragonsSlain: 0,
@@ -822,6 +846,12 @@ export function enterRegion(state: CampaignState, region: RegionNode): void {
   });
   state.apprentices.forEach((a) => {
     a.hp = a.maxHp;
+  });
+  (state.squirrelKings ?? []).forEach((sk) => {
+    sk.hp = sk.maxHp;
+  });
+  (state.zombieKings ?? []).forEach((zk) => {
+    zk.hp = zk.maxHp;
   });
   state.startingSkeletons = Math.min(
     state.skeletonCap,
@@ -1181,6 +1211,21 @@ function makeThematicReward(node: CampaignNode, state: CampaignState): RewardOpt
           s.armorBonus += 2;
         },
       };
+    case 'cave':
+      return {
+        id: 'cave_goblin_gold_hoard',
+        icon: '🪙',
+        title: "Goblin King's Treasure Hoard (+250g)",
+        description:
+          'Plunder the Goblin King’s mountain of stolen cavern gold: +250 Stolen Gold for the Dark Market, -15% Royal Gold Pool, and +4 Skeleton Cap!',
+        tag: '🕳 Cavern Hoard · Huge Gold',
+        apply: (s) => {
+          s.stolenGold += 250;
+          s.royalGold = Math.max(0, s.royalGold - 15);
+          s.skeletonCap += 4;
+          s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 3);
+        },
+      };
     case 'neutral':
     default:
       return {
@@ -1210,33 +1255,69 @@ export function buildKingSlayRewards(state: CampaignState): RewardOption[] {
   };
   primary.description += ' Also grants +20% Spell Power and +35 Max HP.';
 
+  // Chosen Reward: Bind the defeated Sovereign King as a persistent Zombified King Lieutenant!
+  const allyKind = mapKingElementToAllyZombieKind(state.activeKingElement);
+  const cmdScale = 1 + (state.talents?.talent_command ?? 0) * 0.18;
+  const baseKingHp = Math.round(UNIT_STATS[allyKind].maxHp * cmdScale);
+  const rawKingName = state.activeKingName || meta.label;
+  const zombieName = rawKingName.startsWith('Zombified') ? rawKingName : `Zombified ${rawKingName}`;
+  const existingSameKing = (state.zombieKings ?? []).find((zk) => zk.kind === allyKind);
+
+  const recruitZombieKing: RewardOption = existingSameKing
+    ? {
+        id: 'ascend_zombie_king',
+        icon: '🧟👑',
+        title: `Empower ${existingSameKing.name} (+220 HP & +16 DMG)`,
+        description: `Infuse ${rawKingName}'s sovereign soul into your bound ${existingSameKing.name}: +220 Max HP, +16 Damage, full heal, and +6 Max Skeleton Cap.`,
+        tag: 'Zombified King Mastery',
+        apply: (s) => {
+          if (!s.zombieKings) s.zombieKings = [];
+          const target = s.zombieKings.find((zk) => zk.kind === allyKind);
+          if (target) {
+            target.maxHp += 220;
+            target.hp = target.maxHp;
+            target.damageBonus += 16;
+          }
+          s.skeletonCap += 6;
+          s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 4);
+        },
+      }
+    : {
+        id: 'recruit_zombie_king',
+        icon: '🧟👑',
+        title: `Raise ${zombieName} (King Lieutenant)`,
+        description: `Zombify and bind ${rawKingName} (${baseKingHp} HP) as a persistent Zombified King Lieutenant riding an undead warhorse into every battle with Necrotic Sovereign Waves!`,
+        tag: 'Recruit Zombified King',
+        apply: (s) => {
+          if (!s.zombieKings) s.zombieKings = [];
+          s.zombieKings.push({
+            id: `ally_zking_${allyKind}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: allyKind,
+            name: zombieName,
+            hp: baseKingHp,
+            maxHp: baseKingHp,
+            damageBonus: 0,
+          });
+        },
+      };
+
   return [
+    recruitZombieKing,
     primary,
-    {
-      id: 'king_legion',
-      icon: '💀',
-      title: 'Royal Ossuary (+14 Skeleton Cap)',
-      description:
-        'Claim the fallen King’s catacombs: +14 Max Skeleton Cap, +8 starting skeletons, and +25% Spell Power.',
-      tag: 'Sovereign Legion',
-      apply: (s) => {
-        s.skeletonCap += 14;
-        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 8);
-        s.spellPower += 0.25;
-      },
-    },
     {
       id: 'king_immortality',
       icon: '👑',
       title: 'Crown of Undying Life',
       description:
-        '+3.5 HP/sec passive regeneration, +2 HP Soul Siphon on kill, +60 Bone Shield HP, and +6 Mana/s.',
+        '+3.5 HP/sec passive regeneration, +2 HP Soul Siphon on kill, +60 Bone Shield HP, +6 Mana/s, and +10 Skeleton Cap.',
       tag: 'Sovereign Vitality',
       apply: (s) => {
         s.hpRegen += 3.5;
         s.soulSiphonHeal += 2;
         s.shieldHpBonus += 60;
         s.manaRegenBonus += 6;
+        s.skeletonCap += 10;
+        s.startingSkeletons = Math.min(s.skeletonCap, s.startingSkeletons + 6);
       },
     },
   ];
@@ -1418,13 +1499,54 @@ export function buildNodeRewards(node: CampaignNode, state: CampaignState): Rewa
   }
 
   if (node.specialEvent === 'forest_squirrels') {
+    const existingKings = state.squirrelKings ?? [];
+    const maxSquirrelKings = 2 + Math.floor((state.maxLieutenantsBonus ?? 0) / 2);
+    const cmdScale = 1 + (state.talents?.talent_command ?? 0) * 0.18;
+    const baseKingHp = Math.round(UNIT_STATS.ally_squirrel_king.maxHp * cmdScale);
+    const recruitSquirrelHorde: RewardOption =
+      existingKings.length < maxSquirrelKings
+        ? {
+            id: 'recruit_squirrel_king',
+            icon: '👑🐿',
+            title: `Zombify & Recruit ${node.bossName} & Squirrel Horde`,
+            description: `Raise ${node.bossName} (${baseKingHp} HP) and his canopy swarm as a persistent Zombified Squirrel King Lieutenant! Enters every battle with ${SQUIRREL_EVENT_TUNING.allyInitialSwarmSize} allied squirrels, continuously summons +${SQUIRREL_EVENT_TUNING.allySummonBatch} more, and unleashes Acorn Barrage & Tail Cyclone.`,
+            tag: `Recruit Zombified Squirrel Horde (${existingKings.length + 1}/${maxSquirrelKings})`,
+            apply: (s) => {
+              if (!s.squirrelKings) s.squirrelKings = [];
+              s.squirrelKings.push({
+                id: `ally_sq_king_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                name: node.bossName,
+                hp: baseKingHp,
+                maxHp: baseKingHp,
+                damageBonus: 0,
+                swarmSize: SQUIRREL_EVENT_TUNING.allyInitialSwarmSize,
+              });
+            },
+          }
+        : {
+            id: 'ascend_squirrel_king',
+            icon: '👑🐿',
+            title: 'Empower Squirrel King & Horde (+240 HP & +4 Swarm)',
+            description: `Your Squirrel Monarch roster is full (${maxSquirrelKings}/${maxSquirrelKings})! Permanently empower all recruited Squirrel Kings with +240 Max HP, +16 Damage, +4 allied starting squirrels, and a full heal.`,
+            tag: 'Squirrel Horde Mastery',
+            apply: (s) => {
+              if (!s.squirrelKings) s.squirrelKings = [];
+              s.squirrelKings.forEach((sk) => {
+                sk.maxHp += 240;
+                sk.hp = sk.maxHp;
+                sk.damageBonus += 16;
+                sk.swarmSize += 4;
+              });
+            },
+          };
+
     const squirrelSpoils: RewardOption = {
       id: 'squirrel_spoils',
       icon: SPECIAL_EVENT_META.forest_squirrels.icon,
       title: 'Squirrel King Hoard (+10% Speed & +6 Cap)',
       description:
         `Plunder ${node.bossName}'s golden acorn hoard: +10% Move Speed, +6 Skeleton Cap (+4 starting skeletons), and +60g Stolen Gold.`,
-      tag: 'Squirrel King Event',
+      tag: 'Squirrel King Hoard',
       apply: (s) => {
         s.moveSpeedMult += 0.1;
         s.skeletonCap += 6;
@@ -1432,7 +1554,7 @@ export function buildNodeRewards(node: CampaignNode, state: CampaignState): Rewa
         s.stolenGold += 60;
       },
     };
-    return [squirrelSpoils, options[0], options[1]].slice(0, 3);
+    return [recruitSquirrelHorde, squirrelSpoils, options[0]].slice(0, 3);
   }
 
   if (node.specialEvent === 'rival_necromancer') {
@@ -1590,7 +1712,12 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
         },
       };
 
-  const totalLieuts = state.golems.length + state.dragons.length + state.apprentices.length;
+  const totalLieuts =
+    state.golems.length +
+    state.dragons.length +
+    state.apprentices.length +
+    (state.squirrelKings?.length ?? 0) +
+    (state.zombieKings?.length ?? 0);
   const golemItem: ShopItem =
     totalLieuts === 0
       ? {
@@ -1617,7 +1744,7 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
           id: 'shop_fortify_lieutenants',
           icon: '⚒',
           title: 'Fortify All Lieutenants (+65 HP)',
-          description: `Fully restore all ${totalLieuts} persistent Lieutenant(s) (Dragons, Golems & Cultists) to 100% HP and grant +65 Max HP each.`,
+          description: `Fully restore all ${totalLieuts} persistent Lieutenant(s) (Dragons, Squirrel Kings, Golems & Cultists) to 100% HP and grant +65 Max HP each.`,
           cost: 65,
           tag: 'Lieutenant Upgrade',
           apply: (s) => {
@@ -1632,6 +1759,14 @@ export function buildShopItems(state: CampaignState): ShopItem[] {
             s.apprentices.forEach((a) => {
               a.maxHp += 65;
               a.hp = a.maxHp;
+            });
+            (s.squirrelKings ?? []).forEach((sk) => {
+              sk.maxHp += 65;
+              sk.hp = sk.maxHp;
+            });
+            (s.zombieKings ?? []).forEach((zk) => {
+              zk.maxHp += 65;
+              zk.hp = zk.maxHp;
             });
           },
         };

@@ -24,30 +24,197 @@ export const SOUL_ECONOMY = {
   soulLifetimeSec: 22.0,
   soulManaRestorePerPoint: 2.5,
   soulOverflowShieldPerPoint: 10,
+  soulPriorityHealBase: 10,
+  soulPriorityHealSiphonMult: 3,
+  soulMeterHealDrainPerSec: 3.5,
 } as const;
 
 export const MINION_DEATH_ANIM_DURATION_SEC = 1.2;
 
-export function computeMaxSouls(skeletonCap: number): number {
-  return Math.max(18, Math.round(SOUL_ECONOMY.baseMaxSouls + skeletonCap * SOUL_ECONOMY.maxSoulsPerCap));
+export function computeMaxSouls(skeletonCap: number, soulMeterUpgradeBonus = 0): number {
+  return (
+    Math.max(18, Math.round(SOUL_ECONOMY.baseMaxSouls + skeletonCap * SOUL_ECONOMY.maxSoulsPerCap)) +
+    Math.max(0, Math.round(soulMeterUpgradeBonus))
+  );
+}
+
+export const RIVAL_SOUL_STEAL_TUNING = {
+  cooldownSec: 7.5,
+  soulsDrainedBase: 2.5,
+  soulsDrainedPerSkeleton: 0.25,
+  maxSoulsDrainedPerCast: 5.0,
+  soulMeterUpgradePerSteal: 4,
+  maxSoulMeterUpgradeBonus: 32,
+  rivalDamageBuffPerSteal: 5,
+} as const;
+
+/**
+ * Pure rule for enemy necromancers stealing horde magic from the player & active skeletons:
+ * drains stored Souls from the player while permanently stretching & upgrading the Soul Meter capacity!
+ */
+export function applyRivalHordeMagicSteal(params: {
+  currentSouls: number;
+  currentUpgradeBonus: number;
+  livingSkeletonCount: number;
+}): {
+  soulsStolen: number;
+  newSouls: number;
+  upgradeBonusGain: number;
+  newUpgradeBonus: number;
+  rivalDamageBuff: number;
+} {
+  const rawDrain = Math.min(
+    RIVAL_SOUL_STEAL_TUNING.maxSoulsDrainedPerCast,
+    RIVAL_SOUL_STEAL_TUNING.soulsDrainedBase +
+      Math.max(0, params.livingSkeletonCount) * RIVAL_SOUL_STEAL_TUNING.soulsDrainedPerSkeleton
+  );
+  const soulsStolen = Math.min(Math.max(0, params.currentSouls), rawDrain);
+  const newSouls = Math.max(0, params.currentSouls - soulsStolen);
+  const currentBonus = Math.max(0, Math.round(params.currentUpgradeBonus));
+  const remainingRoom = Math.max(0, RIVAL_SOUL_STEAL_TUNING.maxSoulMeterUpgradeBonus - currentBonus);
+  const upgradeBonusGain = Math.min(remainingRoom, RIVAL_SOUL_STEAL_TUNING.soulMeterUpgradePerSteal);
+  return {
+    soulsStolen,
+    newSouls,
+    upgradeBonusGain,
+    newUpgradeBonus: currentBonus + upgradeBonusGain,
+    rivalDamageBuff: RIVAL_SOUL_STEAL_TUNING.rivalDamageBuffPerSteal,
+  };
 }
 
 export function computeStartingSouls(skeletonCap: number): number {
   return Math.max(8, Math.round(computeMaxSouls(skeletonCap) * SOUL_ECONOMY.startSoulRatio));
 }
 
+export type EnemySoulTier = 'basic' | 'elite' | 'miniboss' | 'boss';
+export type EnemySoulShape = 'wisp' | 'crystal' | 'crown_orb' | 'sovereign_core';
+
+export const SOUL_TIER_VALUES: Record<EnemySoulTier, number> = {
+  basic: 1,
+  elite: 3,
+  miniboss: 5,
+  boss: 9,
+};
+
+export interface EnemySoulDropSpec {
+  tier: EnemySoulTier;
+  value: number;
+  shape: EnemySoulShape;
+  primaryHex: number;
+  secondaryHex: number;
+  cssColor: string;
+  scale: number;
+}
+
 /**
- * Soul value dropped when an enemy is slain.
+ * Classifies any enemy kind into the 4-tier Soul recovery ladder:
+ * basic (1) < elite (3) < miniboss (5) < boss (9).
+ */
+export function getEnemySoulTier(kind: UnitKind, isBoss = false): EnemySoulTier {
+  if (
+    isBoss ||
+    kind === 'champion' ||
+    kind === 'squirrel_king' ||
+    kind === 'goblin_king' ||
+    kind === 'arcane_archmage' ||
+    kind === 'dragon_fire' ||
+    kind === 'dragon_ice' ||
+    kind === 'dragon_lightning' ||
+    kind === 'king' ||
+    kind === 'king_fire' ||
+    kind === 'king_ice' ||
+    kind === 'king_lightning' ||
+    kind === 'omniking'
+  ) {
+    return 'boss';
+  }
+  if (
+    kind === 'bear' ||
+    kind === 'bear_king' ||
+    kind === 'raccoon_king' ||
+    kind === 'lightning_eagle' ||
+    kind === 'yeti' ||
+    kind === 'ogre' ||
+    kind === 'rival_necromancer'
+  ) {
+    return 'miniboss';
+  }
+  if (
+    kind === 'giant' ||
+    kind === 'knight' ||
+    kind === 'mage' ||
+    kind === 'cleric' ||
+    kind === 'crossbowman' ||
+    kind === 'flying_demon' ||
+    kind === 'fire_elemental' ||
+    kind === 'polar_bear' ||
+    kind === 'spider'
+  ) {
+    return 'elite';
+  }
+  return 'basic';
+}
+
+/**
+ * Returns full thematic color, unique 3D shape, scale, and Soul recovery value for any defeated enemy,
+ * strictly graded basic < elite < miniboss < boss and visually themed to the character!
+ */
+export function getEnemySoulDropSpec(kind: UnitKind, isBoss = false): EnemySoulDropSpec {
+  const tier = getEnemySoulTier(kind, isBoss);
+  const value = SOUL_TIER_VALUES[tier];
+  const shape: EnemySoulShape =
+    tier === 'boss'
+      ? 'sovereign_core'
+      : tier === 'miniboss'
+        ? 'crown_orb'
+        : tier === 'elite'
+          ? 'crystal'
+          : 'wisp';
+  const scale =
+    tier === 'boss' ? 1.62 : tier === 'miniboss' ? 1.36 : tier === 'elite' ? 1.12 : 0.86;
+
+  // Character-thematic color palette layered onto the tier identity!
+  if (kind === 'king_fire' || kind === 'dragon_fire' || kind === 'fire_elemental' || kind === 'flying_demon' || kind === 'imp') {
+    return { tier, value, shape, primaryHex: 0xff6b24, secondaryHex: 0xffd166, cssColor: '#ff8a47', scale };
+  }
+  if (kind === 'king_ice' || kind === 'dragon_ice' || kind === 'yeti' || kind === 'polar_bear') {
+    return { tier, value, shape, primaryHex: 0x7ce8ff, secondaryHex: 0xe6fbff, cssColor: '#7ce8ff', scale };
+  }
+  if (kind === 'king_lightning' || kind === 'dragon_lightning' || kind === 'lightning_eagle') {
+    return { tier, value, shape, primaryHex: 0xb78cff, secondaryHex: 0x8af0ff, cssColor: '#cfa6ff', scale };
+  }
+  if (kind === 'goblin_king' || kind === 'ogre' || kind === 'goblin') {
+    return { tier, value, shape, primaryHex: tier === 'boss' ? 0xffd147 : 0x76b843, secondaryHex: 0xffd166, cssColor: tier === 'boss' ? '#ffd166' : '#8fd458', scale };
+  }
+  if (kind === 'squirrel_king' || kind === 'bear_king' || kind === 'raccoon_king' || kind === 'bear' || kind === 'wolf' || kind === 'squirrel' || kind === 'snake' || kind === 'spider' || kind === 'lumberjack') {
+    return { tier, value, shape, primaryHex: tier === 'basic' ? 0x78e08f : kind === 'spider' ? 0x52d681 : 0xffc83d, secondaryHex: 0x8df078, cssColor: tier === 'basic' ? '#78e08f' : '#ffd166', scale };
+  }
+  if (kind === 'rival_necromancer') {
+    return { tier, value, shape, primaryHex: 0xff3864, secondaryHex: 0xdf78ff, cssColor: '#ff5c82', scale };
+  }
+  if (kind === 'arcane_archmage' || kind === 'mage' || kind === 'bat') {
+    return { tier, value, shape, primaryHex: 0xdf78ff, secondaryHex: 0x9cf0ff, cssColor: '#df78ff', scale };
+  }
+  if (kind === 'omniking' || kind === 'king') {
+    return { tier, value, shape, primaryHex: 0xffe07a, secondaryHex: 0xffffff, cssColor: '#ffe07a', scale };
+  }
+  if (tier === 'boss') {
+    return { tier, value, shape, primaryHex: 0xff5252, secondaryHex: 0xffd166, cssColor: '#ff7675', scale };
+  }
+  if (tier === 'miniboss') {
+    return { tier, value, shape, primaryHex: 0xffb830, secondaryHex: 0xffe89e, cssColor: '#ffd166', scale };
+  }
+  if (tier === 'elite') {
+    return { tier, value, shape, primaryHex: 0x9b6eff, secondaryHex: 0xd9b8ff, cssColor: '#c094ff', scale };
+  }
+  return { tier, value, shape, primaryHex: 0x56f0c8, secondaryHex: 0xc2fff0, cssColor: '#6df2cf', scale };
+}
+
+/**
+ * Soul value dropped when an enemy is slain (basic=1 < elite=3 < miniboss=5 < boss=9).
  */
 export function getEnemySoulDropValue(kind: UnitKind, isBoss = false): number {
-  if (isBoss) return 6;
-  if (kind === 'giant' || kind === 'bear' || kind === 'rival_necromancer' || kind === 'champion') {
-    return 3;
-  }
-  if (kind === 'knight' || kind === 'mage' || kind === 'cleric' || kind === 'flying_demon') {
-    return 2;
-  }
-  return 1;
+  return getEnemySoulDropSpec(kind, isBoss).value;
 }
 
 /**
@@ -116,16 +283,137 @@ export function stepSoulMeterUpkeep(
 }
 
 /**
- * Whether the player can raise a corpse into a new Skeleton (requires cap space AND sufficient Souls).
+ * Whether the player can raise a corpse into a new Skeleton:
+ * requires cap space, sufficient Souls, AND the player must not currently need Souls to heal first!
  */
 export function canRaiseCorpseWithSouls(
   skeletonCount: number,
   skeletonCap: number,
   currentSouls: number,
-  spiritRootsRank = 0
+  spiritRootsRank = 0,
+  playerNeedsHealing = false
 ): boolean {
+  if (playerNeedsHealing) return false;
   const cost = computeHordeReplenishSpiritCost(spiritRootsRank);
   return skeletonCount < skeletonCap && currentSouls >= cost;
+}
+
+/**
+ * Computes HP healed per 1.0 Soul point when Souls prioritize healing an injured Necromancer first.
+ */
+export function computeSoulHealPerPoint(soulSiphonHeal: number): number {
+  return Math.max(
+    SOUL_ECONOMY.soulPriorityHealBase,
+    Math.max(0, soulSiphonHeal) * SOUL_ECONOMY.soulPriorityHealSiphonMult
+  );
+}
+
+export interface SoulPickupAllocationResult {
+  hpAfter: number;
+  hpGained: number;
+  soulsSpentOnHeal: number;
+  soulsAddedToMeter: number;
+  soulsAfter: number;
+  overflowSouls: number;
+  shieldHpAfter: number;
+  shieldGained: number;
+}
+
+/**
+ * Resolves picking up a dropped Soul orb with Heal-First priority:
+ * 1. If the Necromancer is injured (`playerHp < playerMaxHp`), collected Souls heal the player FIRST.
+ * 2. Any leftover Souls after reaching full HP flow into the Soul Meter (for summoning/sustaining horde).
+ * 3. If the Soul Meter is already full, overflow Souls regenerate Bone Shield HP up to `maxShieldHp`.
+ */
+export function resolveSoulPickupAllocation(params: {
+  playerHp: number;
+  playerMaxHp: number;
+  currentSouls: number;
+  maxSouls: number;
+  pickedSoulValue: number;
+  soulSiphonHeal: number;
+  currentShieldHp: number;
+  maxShieldHp: number;
+}): SoulPickupAllocationResult {
+  const safeVal = Math.max(0, params.pickedSoulValue);
+  const missingHp = Math.max(0, params.playerMaxHp - params.playerHp);
+  const healPerSoul = computeSoulHealPerPoint(params.soulSiphonHeal);
+
+  let soulsSpentOnHeal = 0;
+  let hpGained = 0;
+  if (missingHp > 0.001 && safeVal > 0) {
+    const soulsNeeded = missingHp / healPerSoul;
+    soulsSpentOnHeal = Math.min(safeVal, soulsNeeded);
+    hpGained = Math.min(missingHp, soulsSpentOnHeal * healPerSoul);
+  }
+
+  const hpAfter = Math.min(params.playerMaxHp, params.playerHp + hpGained);
+  const soulsForMeter = Math.max(0, safeVal - soulsSpentOnHeal);
+  const meterRes = computeSoulOverflowShieldGain(
+    params.currentSouls,
+    params.maxSouls,
+    soulsForMeter,
+    params.currentShieldHp,
+    params.maxShieldHp
+  );
+
+  return {
+    hpAfter,
+    hpGained: +hpGained.toFixed(3),
+    soulsSpentOnHeal: +soulsSpentOnHeal.toFixed(4),
+    soulsAddedToMeter: +Math.max(0, meterRes.soulsAfter - params.currentSouls).toFixed(4),
+    soulsAfter: meterRes.soulsAfter,
+    overflowSouls: meterRes.overflowSouls,
+    shieldHpAfter: meterRes.shieldHpAfter,
+    shieldGained: meterRes.shieldGained,
+  };
+}
+
+export interface SoulMeterHealStepResult {
+  hpAfter: number;
+  hpGained: number;
+  soulsAfter: number;
+  soulsSpent: number;
+  isHealing: boolean;
+}
+
+/**
+ * Channels stored Souls from the Soul Meter into healing an injured Necromancer FIRST
+ * before corpses can consume Souls to summon new skeletons.
+ */
+export function stepSoulMeterHealFirst(params: {
+  playerHp: number;
+  playerMaxHp: number;
+  currentSouls: number;
+  soulSiphonHeal: number;
+  dt: number;
+}): SoulMeterHealStepResult {
+  const missingHp = Math.max(0, params.playerMaxHp - params.playerHp);
+  const safeSouls = Math.max(0, params.currentSouls);
+  const safeDt = Math.max(0, params.dt);
+  if (missingHp <= 0.001 || safeSouls <= 0.0001 || safeDt <= 0) {
+    return {
+      hpAfter: params.playerHp,
+      hpGained: 0,
+      soulsAfter: safeSouls,
+      soulsSpent: 0,
+      isHealing: false,
+    };
+  }
+
+  const healPerSoul = computeSoulHealPerPoint(params.soulSiphonHeal);
+  const maxDrain = SOUL_ECONOMY.soulMeterHealDrainPerSec * safeDt;
+  const soulsNeeded = missingHp / healPerSoul;
+  const soulsSpent = Math.min(safeSouls, maxDrain, soulsNeeded);
+  const hpGained = Math.min(missingHp, soulsSpent * healPerSoul);
+
+  return {
+    hpAfter: Math.min(params.playerMaxHp, params.playerHp + hpGained),
+    hpGained: +hpGained.toFixed(3),
+    soulsAfter: Math.max(0, safeSouls - soulsSpent),
+    soulsSpent: +soulsSpent.toFixed(4),
+    isHealing: hpGained > 0,
+  };
 }
 
 /**

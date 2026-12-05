@@ -41,6 +41,8 @@ import {
   detectMobileDevice,
   isFullscreenActive,
   isMobileDeviceSignals,
+  resolveDirectSpellTrigger,
+  resolveSpellNumberKeyIndex,
   routeWheelInput,
   TOUCH_CONTROL_TUNING,
 } from '../src/core/mobileControls';
@@ -820,7 +822,12 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(mountainExtras.bats, 0);
 
     const forestExtras = computeThemedWaveExtras({ theme: 'forest', tier: 1, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
-    assert.ok(forestExtras.imps >= 1 && forestExtras.wolves >= 2, 'Forest towns should spawn imps & wolves');
+    assert.equal(forestExtras.imps, 0, 'Forest towns must only have animal enemies (no imps)');
+    assert.ok(
+      forestExtras.squirrels > forestExtras.wolves + forestExtras.spiders + forestExtras.snakes + forestExtras.bearKings + forestExtras.raccoonKings,
+      'Majority of Forest enemy force must be squirrels'
+    );
+    assert.ok(forestExtras.spiders >= 2 && forestExtras.snakes >= 3 && forestExtras.wolves >= 2, 'Forest towns should spawn spiders, basic snakes & wolves');
 
     const townExtras = computeThemedWaveExtras({ theme: 'neutral', tier: 0, waveIndex: 1, realmLevel: 1, difficulty: 'standard' });
     assert.ok(townExtras.chickens >= 3, 'Neutral towns should spawn village chickens');
@@ -898,10 +905,10 @@ describe('Mountain Town & Special Events Invariants', () => {
     assert.equal(finished.phase, 'done');
     assert.equal(finished.progress, 1);
 
-    // 7. Boss Music Vault catalog covers all 9 distinct procedural boss themes
-    assert.equal(BOSS_MUSIC_TRACKS.length, 9);
+    // 7. Boss Music Vault catalog covers all 11 distinct procedural boss themes (including Squirrel King & Cave)
+    assert.equal(BOSS_MUSIC_TRACKS.length, 11);
     const trackIds = new Set(BOSS_MUSIC_TRACKS.map((t) => t.id));
-    for (const expected of ['fire', 'ice', 'lightning', 'omni', 'temple', 'forest', 'mountain', 'neutral', 'default'] as const) {
+    for (const expected of ['squirrel_king', 'cave', 'fire', 'ice', 'lightning', 'omni', 'temple', 'forest', 'mountain', 'neutral', 'default'] as const) {
       assert.ok(trackIds.has(expected), `Boss Music Vault must include theme "${expected}"`);
     }
     assert.ok(BOSS_MUSIC_TRACKS.every((t) => t.defaultMood === 'boss' && t.title.length > 0 && t.instruments.length > 0));
@@ -2007,5 +2014,42 @@ describe('Mountain Town & Special Events Invariants', () => {
         'Empowered Rival Necromancers with maxTier=2 must consistently cast Tier II spells'
       );
     }
+
+    // 35. Keyboard 1-4 / Numpad 1-4 direct spell quick-cast triggers
+    assert.equal(resolveSpellNumberKeyIndex('Digit1'), 0);
+    assert.equal(resolveSpellNumberKeyIndex('Digit2'), 1);
+    assert.equal(resolveSpellNumberKeyIndex('Digit3'), 2);
+    assert.equal(resolveSpellNumberKeyIndex('Digit4'), 3);
+    assert.equal(resolveSpellNumberKeyIndex('Numpad1'), 0);
+    assert.equal(resolveSpellNumberKeyIndex('Numpad4'), 3);
+    assert.equal(resolveSpellNumberKeyIndex('Digit0'), null);
+    assert.equal(resolveSpellNumberKeyIndex('Digit5'), null);
+    assert.equal(resolveSpellNumberKeyIndex('KeyQ'), null);
+
+    // Quick tap (even if released before poll) selects and immediately casts that spell
+    assert.deepEqual(resolveDirectSpellTrigger(2, []), {
+      directSpellIndex: 2,
+      directSpellCast: true,
+    });
+    // Holding a number key continuously casts that spell
+    assert.deepEqual(resolveDirectSpellTrigger(null, [0]), {
+      directSpellIndex: 0,
+      directSpellCast: true,
+    });
+    // Overlapping held keys prioritize the most recently pressed spell key
+    assert.deepEqual(resolveDirectSpellTrigger(null, [0, 3]), {
+      directSpellIndex: 3,
+      directSpellCast: true,
+    });
+    // Fresh tap overrides an older held key on that frame
+    assert.deepEqual(resolveDirectSpellTrigger(1, [0]), {
+      directSpellIndex: 1,
+      directSpellCast: true,
+    });
+    // Idle when neither tapped nor held
+    assert.deepEqual(resolveDirectSpellTrigger(null, []), {
+      directSpellIndex: null,
+      directSpellCast: false,
+    });
   });
 });

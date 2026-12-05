@@ -41,8 +41,8 @@ export const SPECIAL_EVENT_META: Record<SpecialEventId, SpecialEventMeta> = {
     icon: '🐿',
     accentColor: '#8df078',
     description:
-      'Massive waves of frenzied woodland squirrels rain from the canopy trees, led by the Squirrel King who endlessly summons fresh squirrels as long as he lives!',
-    rewardHint: 'Squirrel King Spoils · +Horde & Speed',
+      'Huge waves of frenzied woodland squirrels rain from the canopy trees, led by a colossal Squirrel King who endlessly summons massive squirrel swarms as long as he lives!',
+    rewardHint: 'Recruit Squirrel King & Horde · Hoard',
     eligibleThemes: ['forest'],
   },
   rival_necromancer: {
@@ -155,8 +155,24 @@ export function stepRoyalRetinueTrigger(
 }
 
 /**
+ * Tuning constants for the intensified Canopy Squirrel Ambush & colossal Squirrel King horde:
+ * much larger squirrel swarms, faster ambush cadence, higher active cap, and recruitable allied swarms.
+ */
+export const SQUIRREL_EVENT_TUNING = {
+  ambushMaxWaves: 6,
+  ambushIntervalSec: 7.2,
+  bossLivingSquirrelCap: 46,
+  bossSummonCooldownSec: 6.0,
+  bossInitialGuardMult: 1.5,
+  allyInitialSwarmSize: 8,
+  allySummonBatch: 6,
+  allySummonCooldownSec: 8.5,
+  allyMaxLivingBonus: 6,
+} as const;
+
+/**
  * Computes squirrel counts for the intensified Canopy Squirrel Ambush waves
- * and for the Squirrel King's continuous canopy summons while alive.
+ * and for the colossal Squirrel King's continuous canopy summons while alive.
  */
 export function computeSquirrelEventWaveCount(
   realmLevel: number,
@@ -164,11 +180,11 @@ export function computeSquirrelEventWaveCount(
   isKingSummon = false
 ): number {
   const diffBonus = difficulty === 'hard' ? 2 : difficulty === 'easy' ? -1 : 0;
-  const realmBonus = Math.min(4, Math.floor(Math.max(1, realmLevel) / 2));
+  const realmBonus = Math.min(5, Math.floor(Math.max(1, realmLevel) / 2));
   if (isKingSummon) {
-    return Math.max(3, 5 + Math.floor(realmBonus / 2) + diffBonus);
+    return Math.max(9, 12 + realmBonus + diffBonus * 2);
   }
-  return Math.max(7, 9 + realmBonus + diffBonus);
+  return Math.max(14, 18 + realmBonus * 2 + diffBonus * 2);
 }
 
 /**

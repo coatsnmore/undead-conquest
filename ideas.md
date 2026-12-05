@@ -2,6 +2,7 @@
 
 ## Ideas
 <!-- Queue new ideas here as "- ..." bullets -->
+- 
 
 ## Blocked
 Section Note: Queue any deferred open loops here for developer review — including blocked/ambiguous backlog items, sensitive tool approvals, or risky items (security or high complexity). Format: `- <item> — Blocked: <reason & decision needed>`.
@@ -21,11 +22,62 @@ Section Note: Queue any deferred open loops here for developer review — includ
   - *Shipped static layer:* `src/sim/balanceMetrics.ts` computes composite Threat Index $T(r,t,d,g)$ from armor-adjusted Effective HP and raw wave DPS, Wave TTK, and estimated full-run duration, guarded by `tests/invariants.test.ts` and `npm run balance:report`.
   - *Open next step:* Decouple `GameEngine` state stepping from Three.js rendering behind a thin `SceneBridge` so headless Monte Carlo bots (`npm run balance:sim`) can validate target guardrail bands (`minHpRatio`, `oomPct`, spell damage share `<55%`, horde churn, and Easy/Normal/Hard clear rates) using the exact same JSONL telemetry analyzer.
 - **[Done] Ideal run length & pacing ("faster and more fun" without losing tactical weight):**
-  - *Research sweet spot:* Pure horde survivors peak at **20–30 min** (*Vampire Survivors*, *Brotato*); room-based roguelikes with safe shop/map breaks sustain **30–45 min** (*Hades*).
+  - *Research sweet spot:* Pure horde survivors peak at **20–30 min** (*Vampire Survivors*, *Brotato*); room-based roguelikes with safe shop/map breaks sustain **30–45 min** (*exHades*).
   - *Shipped alignment:* Difficulty tied directly to session arc — **Easy (3 towns/realm, ~18–22 min)**, **Normal (5 towns/realm, ~32–38 min)**, **Hard (7 towns/realm, ~48–55 min with mid-run auto-save/resume)** — paired with brisk wave breathers (`1.4s`), `1/2/3` reward hotkeys, Special Events, Dragon Eggs, and Talent Ultimates.
 
 ## Done
 
+- endless skirmish level should be random everytime.
+- fix teleportation streak line alignment so it follows the dashed particle trail collinearly and renders lighter (`opacity: 0.18`).
+- the teleportation line currentl shows a line and a trail. only show the dashed trail, not the line. the line was not in line with the trail anyways.
+- make the zombies lumber around a bit more, they should look slower and a little more disoriented.
+- the corpose explosion should look like corposes exploding and include some blood and bones flying everywhere.
+- add a bit of a particle trail when teleporting which fades after a second
+- make the dragons 40% larger in size
+- make the golems 30% larger in size
+- in the character screen, allow the player to zoom in/out, click/drag around the scene. create a large invisible box around the entire scene and don't let the camera escape. make sure the box comfortably fits the entire horde.
+- the necromancer should revive from a graveyard in every level. make sure it includes some feature specific to that level's environment. forest should have some stone tomb ruins, ice should have a frozen coffen, fire should have a sarcophaus, arcane should have a wizard tower, and the cave should have some skeleton remains.
+- enviornmental hazards for the cave should be spiders dropping from the ceiling, and falling rocks from the cave roof.
+- ther scenery of the cave levle should look like a goblin encampment inside of a cave, with some cave drawings on the walls, tents, weapon racks, rotten food, etc.
+- create new music for the cave, which sounds a little echoey
+- add a cave level with goblins as the primary enemy, bears, skeletons, bats. the boss should be a goblin king with a giant swinging axe and one of the rewards should be a huge amount of gold. goblins should have special mini-bosses that are Ogres, which should be huge and strong.
+- in the character menu, add some braziers flaming in the background
+- in the skill tree menu, add trees in the background outside of the graveyard fencing
+- add some basic lumberjacks to the forest
+- add some light snow effects to the ice level
+- ice blizzards should be bigger, include multiple waves, and do more damage
+- the fire levels should have flame tornadoes travelling slowly around the stage
+- expand the graveyard setting and make it fill the entire scene. the circumeference of the circle should look like a broken gate of a graveyard, and the rest the town around the graveyard
+- add spiders to the forest enemies who can also become zombified and join the horde. make it so the forest only has animal enemies. also add snakes to the forest, but they are basic. the majority of the enemy force should be squirrels.
+- remove the horns from the ice king music; develop the ice-specific sounds melody more instead.
+- bears and raccoons can become automatically zombified and join the horde when the player is not in their scene. squirrel kings should only be zombified if chosen as a reward. do not ally the situation where they become zombies immediately and i get to choose one as a reward. kings/bosses should only become part of the horde as a chosen reward.
+- add the character screen option in the campaign menu that shows the character that you are playing as and their stats, and the spells they have. also add an option see the character screen in the map scene.
+- add unique sets for each scenes. each king's castle should have ruins, forest should have old temple ruins, arcanes should have bookshelves, fire should have magma running down the mountainside through the map, ice should have a frozen river running through the map. magama and frozen river should harm the player.
+- enemy necromancers should cast some unique spells as well as the spells the player knows. enemy necromancers should upgrade the soul meter by stealing horde magic from the player.
+- give bears a running charge attack
+- add more environment hazards. in the arcane zone, the purple lightning strikes, on the ground, the ice zones floor can crack, and lava geysers appear in the fire levels. These should be forecasted with some type of warning icon so the player can avoid them.
+- add more environmental texture in every level. give extra grass in the forest levels, extra rocks in the mountain levels, some lava in the fire levels.
+- allow all enemy dragons the jump/fly attack, and let them pounce far longer than they currently can.
+- every king, including the raccoon and the bear king, should join the horde as a zombified king luitenant.
+- give the squirrel king its own music
+- add name customization to the save slot, add a naming dialogue to force a name of the save slot when it is created.
+- make all the king character models more realistic in the animations and models. give them all large heads and beards. they should all be on horses, except for the squirrel king who riding a bear.
+- reward higher soul recovery for higher level enemies, graded from basic < elite < miniboss < boss, which should all be different color and unique looking and thematic to the character.
+- increase the number of aggressive animals and creates thematic to each environment. add an electrical eagle miniboss in the lightning environment, a bear king and raccoon king as mini bosses in the forest, necromancers in the arcane environment who summon their own hordes, fire elements in the fire environment that hover and look similar to minecraft blazes that shoot huge but slow fireballs at the player, polar bear and yeti in the ice envirnment
+- add bats as part of the horde.
+- add name customization to the save slot, add a naming dialogue to force a name of the save slot when it is created. 
+- make all the king character models more realistic in the animations and models. give them all large heads and beards. they should all be on horses, except for the squirrel king who riding a bear.
+- reward higher soul recovery for higher level enemies, graded from basic < elite < miniboss < boss, which should all be different color and unique looking and thematic to the character.
+- increase the number of aggressive animals and creates thematic to each environment. add an electrical eagle miniboss in the lightning environment, a bear king and raccoon king as mini bosses in the forest, necromancers in the arcane environment who summon their own hordes, fire elements in the fire environment that hover and look similar to minecraft blazes that shoot huge but slow fireballs at the player, polar bear and yeti in the ice envirnment
+- add bats as part of the horde. 
+- add a graveyard to the scene where the necromancer rises at the beginning of the level. It should have gravestones, glowing eyes, and maybe some friendly skeleton ghosts. the ghosts always help the player, but they cannot be recruited. 
+- add a new Character screen, which is trigger by 'C' on the keyboard as well as in the pause menu. it show the necromancer character model and all the stats that contribute to the game. it should include a frame of the the player character and the horde. behind him. show them animated in an idle scene. Put them in a graveyard scene.
+- add more texture on the ground that relates to the environment. also add more hazards. 
+- make the Squirrel King much larger with more HP. change it so when the player receives the reward for the Squirrel King Hoard, it should always include a rward that where the player can recruit the Horad, including the Squirrel
+- make the squirrel king horde much larger, with many more squirrels.
+- make the horde stronger.. they are dying too easily
+- make it so souls heal you first before summoning new horde
+- make it so the number buttons on they keyboard can trigger the spells instead of just the mouse LMB
 - no boss hit should do more than the player's full health
 - souls should regenerate bone shield if the soul meter is full
 - in the lightning towns, the clouds should cast lightning bolts periodically onto the ground underneatht them as environmental hazards. these should be forecasted.

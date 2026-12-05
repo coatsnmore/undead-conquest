@@ -374,6 +374,7 @@ export function resolveUniqueTownArtId(
   const fallbackByTheme: Record<TownTheme, TownArtId> = {
     neutral: 'oakhaven_village',
     mountain: 'ironpeak_hold',
+    cave: 'granite_hollow',
     forest: 'blackwood_clearing',
     temple: 'hexspire_temple',
     fire: 'scorchwall_keep',

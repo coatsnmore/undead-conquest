@@ -509,6 +509,37 @@ export function buildTalentTreeGraveyardGatesSvg(soilY: number, width: number): 
         <path d="M 0 ${horizonY + 8} Q 240 ${horizonY - 16} 520 ${horizonY - 6} T ${width} ${horizonY + 6} L ${width} ${soilY + 10} L 0 ${soilY + 10} Z"
           fill="url(#distantHillGrad)" />
 
+        <!-- Atmospheric Gothic Trees rising in the background outside of the graveyard fencing! -->
+        <g class="tree-outside-forest" id="tree-outside-forest" opacity="0.72">
+          <!-- Left woodland pines & gnarled dead oaks outside the cemetery wall -->
+          <path d="M 38 ${horizonY - 8} L 46 ${horizonY - 122} L 54 ${horizonY - 8} Z" fill="#18212b" />
+          <polygon points="46,${horizonY - 156} 14,${horizonY - 88} 78,${horizonY - 88}" fill="#1b262c" />
+          <polygon points="46,${horizonY - 134} 6,${horizonY - 56} 86,${horizonY - 56}" fill="#172026" />
+          <path d="M 118 ${horizonY - 8} L 122 ${horizonY - 118} L 129 ${horizonY - 118} L 132 ${horizonY - 8} Z" fill="#1e2430" />
+          <path d="M 124 ${horizonY - 96} Q 96 ${horizonY - 116} 82 ${horizonY - 136} M 126 ${horizonY - 108} Q 152 ${horizonY - 128} 166 ${horizonY - 142} M 123 ${horizonY - 76} Q 100 ${horizonY - 88} 90 ${horizonY - 98}"
+            fill="none" stroke="#222a38" stroke-width="5" stroke-linecap="round" />
+          <polygon points="212,${horizonY - 144} 182,${horizonY - 82} 242,${horizonY - 82}" fill="#1a242b" />
+          <polygon points="212,${horizonY - 120} 174,${horizonY - 52} 250,${horizonY - 52}" fill="#161f26" />
+          <rect x="208" y="${horizonY - 56}" width="8" height="48" fill="#1b1e26" />
+          <polygon points="298,${horizonY - 126} 274,${horizonY - 70} 322,${horizonY - 70}" fill="#19232a" />
+          <polygon points="298,${horizonY - 104} 268,${horizonY - 46} 328,${horizonY - 46}" fill="#151d24" />
+          <rect x="295" y="${horizonY - 50}" width="6" height="42" fill="#1a1d26" />
+
+          <!-- Right woodland pines & gnarled dead oaks outside the cemetery wall -->
+          <polygon points="742,${horizonY - 128} 718,${horizonY - 72} 766,${horizonY - 72}" fill="#19232a" />
+          <polygon points="742,${horizonY - 106} 712,${horizonY - 46} 772,${horizonY - 46}" fill="#151d24" />
+          <rect x="739" y="${horizonY - 50}" width="6" height="42" fill="#1a1d26" />
+          <polygon points="828,${horizonY - 148} 796,${horizonY - 84} 860,${horizonY - 84}" fill="#1a242b" />
+          <polygon points="828,${horizonY - 122} 788,${horizonY - 52} 868,${horizonY - 52}" fill="#161f26" />
+          <rect x="824" y="${horizonY - 56}" width="8" height="48" fill="#1b1e26" />
+          <path d="M 908 ${horizonY - 8} L 912 ${horizonY - 122} L 919 ${horizonY - 122} L 922 ${horizonY - 8} Z" fill="#1e2430" />
+          <path d="M 914 ${horizonY - 98} Q 886 ${horizonY - 118} 872 ${horizonY - 138} M 917 ${horizonY - 108} Q 944 ${horizonY - 126} 960 ${horizonY - 142} M 916 ${horizonY - 78} Q 938 ${horizonY - 90} 950 ${horizonY - 100}"
+            fill="none" stroke="#222a38" stroke-width="5" stroke-linecap="round" />
+          <polygon points="994,${horizonY - 154} 962,${horizonY - 86} 1026,${horizonY - 86}" fill="#1b262c" />
+          <polygon points="994,${horizonY - 130} 954,${horizonY - 54} 1034,${horizonY - 54}" fill="#172026" />
+          <rect x="990" y="${horizonY - 58}" width="8" height="50" fill="#1b1e26" />
+        </g>
+
         <!-- Tiny distant crooked headstones & crosses behind the far iron fence -->
         <g opacity="0.52" fill="#2f3747">
           <path d="M 82 ${horizonY - 6} L 83 ${horizonY - 34} Q 91 ${horizonY - 42} 99 ${horizonY - 34} L 100 ${horizonY - 6} Z" />

@@ -75,6 +75,7 @@ export interface HudSnapshot {
   maxSouls: number;
   soulUpkeepPerSec: number;
   soulsStarving: boolean;
+  soulsHealingPlayer: boolean;
   droppedSoulCount: number;
   cutscene: CutsceneBannerState;
 }
@@ -233,9 +234,9 @@ export class HudView {
       </div>
 
       <div class="gothic-panel controls-hint" id="hud-controls-hint">
-        <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
+        <b>WASD</b> Move • <b>1-4 / LMB</b> Cast Spells • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E / Wheel</b> Spells • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>C</b> Character • <b>Esc</b> Pause
       </div>
 
       <div class="hud-bottom">
@@ -253,7 +254,7 @@ export class HudView {
         </div>
 
         <div class="hud-center-deck">
-          <div class="gothic-panel soul-meter-wrap" id="hud-soul-wrap" title="Soul Meter — Collect Souls dropped by slain enemies to raise corpses, heal via Soul Siphon, and sustain your horde!">
+          <div class="gothic-panel soul-meter-wrap" id="hud-soul-wrap" title="Soul Meter — Collected & stored Souls heal YOU first when injured, then summon & sustain your horde (overflow regenerates Bone Shield)!">
             <div class="soul-meter-head">
               <span class="soul-meter-title">👻 Soul Meter</span>
               <span class="soul-meter-val" id="hud-soul-val">12 / 30</span>
@@ -767,7 +768,9 @@ export class HudView {
     this.soulWrapEl.classList.toggle('starving', s.soulsStarving);
     this.soulWrapEl.classList.toggle('low', !s.soulsStarving && s.souls < 3);
     const dropHint = s.droppedSoulCount > 0 ? ` · ${s.droppedSoulCount} on ground` : '';
-    if (s.soulsStarving) {
+    if (s.soulsHealingPlayer) {
+      this.soulStatusEl.textContent = `💚 Healing You First${dropHint}`;
+    } else if (s.soulsStarving) {
       this.soulStatusEl.textContent = `⚠ STARVING (-${s.soulUpkeepPerSec.toFixed(1)}/s)${dropHint}`;
     } else if (s.soulUpkeepPerSec > 0) {
       this.soulStatusEl.textContent = `Drain -${s.soulUpkeepPerSec.toFixed(1)}/s${dropHint}`;
@@ -789,7 +792,8 @@ export class HudView {
     this.stanceEl.className = `stance-badge ${s.stance}`;
 
     // Spells (display individual Base Power & Tier I/II/III)
-    for (const spellId of SPELL_ORDER) {
+    for (let idx = 0; idx < SPELL_ORDER.length; idx++) {
+      const spellId = SPELL_ORDER[idx];
       const slot = this.spellSlots.get(spellId)!;
       const unlocked = s.unlockedSpells.includes(spellId);
       const tier = s.spellLevels[spellId] ?? 1;
@@ -804,7 +808,7 @@ export class HudView {
       slot.powerEl.textContent = `${dmg} DMG`;
       slot.tierEl.textContent = ROMAN_TIER[tier] ?? 'I';
       slot.costEl.textContent = `${spec.manaCost}`;
-      slot.el.title = `${spec.tierName} · Base Power: ${dmg} · ${spec.summary}`;
+      slot.el.title = `[${idx + 1}] ${spec.tierName} · Base Power: ${dmg} · ${spec.summary} (Press ${idx + 1} to cast)`;
 
       const cd = s.spellCooldowns[spellId] ?? 0;
       if (unlocked && cd > 0.05) {
@@ -930,9 +934,9 @@ export class HudView {
       this.shieldKeyEl.textContent = 'MMB';
       this.explosionKeyEl.textContent = 'SPC';
       this.controlsHintEl.innerHTML = `
-        <b>WASD</b> Move • <b>LMB</b> Cast • <b>RMB</b> Teleport<br/>
+        <b>WASD</b> Move • <b>1-4 / LMB</b> Cast Spells • <b>RMB</b> Teleport<br/>
         <b>MMB / Shift</b> Bone Shield • <b>Space</b> Explode<br/>
-        <b>1-4 / Q-E / Wheel</b> Spells • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>Esc</b> Pause
+        <b>Q-E / Wheel</b> Cycle • <b>Ctrl+Wheel</b> Zoom • <b>R</b> Recall • <b>C</b> Character • <b>Esc</b> Pause
       `;
     }
   }

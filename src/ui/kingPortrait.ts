@@ -42,11 +42,11 @@ export class KingPortraitRenderer {
     this.scene.background = new THREE.Color(palette.bg);
     this.scene.fog = new THREE.FogExp2(palette.bg, 0.14);
 
-    // Dramatic slightly low-angle closeup bust camera!
-    this.camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 30);
+    // Dramatic slightly low-angle closeup portrait camera framing the mounted, bearded Sovereign King!
+    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 30);
     const isOmni = element === 'omni';
-    this.camera.position.set(0.55, isOmni ? 1.55 : 1.32, isOmni ? 3.25 : 2.65);
-    this.camera.lookAt(0, isOmni ? 1.25 : 1.05, 0);
+    this.camera.position.set(0.75, isOmni ? 2.55 : 2.28, isOmni ? 4.15 : 3.5);
+    this.camera.lookAt(0, isOmni ? 2.02 : 1.88, 0.08);
 
     // Dramatic dark-fantasy 3-point portrait lighting
     const hemi = new THREE.HemisphereLight(palette.key, palette.bg, 0.85);

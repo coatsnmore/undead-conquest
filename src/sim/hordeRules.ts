@@ -1,4 +1,4 @@
-import type { Difficulty, Faction, SkeletonKind, UnitKind } from '../types';
+import type { Difficulty, Faction, KingElement, SkeletonKind, UnitKind, ZombieKingAllyKind } from '../types';
 
 export interface SkeletonBreakdown {
   basic: number;
@@ -307,6 +307,74 @@ export function computeUnitScaling(params: {
   };
 }
 
+export const HORDE_RESILIENCE_TUNING = {
+  /** Player horde minions take 22% reduced incoming damage so packs survive skirmishes & AoEs */
+  incomingDamageMult: 0.78,
+  /** Cap any single incoming hit on a player horde minion to 55% of its max HP (prevents instant AoE wipes) */
+  maxSingleHitHpRatio: 0.55,
+  /** Campaign per-realm HP & damage scaling so skeletons keep pace with later Realms */
+  campaignHpPerRealm: 0.18,
+  campaignHpPerTier: 0.08,
+  campaignDmgPerRealm: 0.14,
+  campaignDmgPerTier: 0.06,
+  /** Endless skirmish per-wave horde scaling */
+  skirmishHpPerWave: 0.12,
+  skirmishDmgPerWave: 0.09,
+} as const;
+
+/**
+ * Progressive HP, Damage, and Armor scaling for player undead minions so the horde
+ * stays formidable across higher Town Tiers, later Realms, and Endless Skirmish waves.
+ */
+export function computePlayerHordeScaling(params: {
+  realmLevel: number;
+  nodeTier: number | null;
+  isCampaign: boolean;
+  skirmishWave?: number;
+}): { hpMult: number; dmgMult: number; bonusArmor: number } {
+  if (!params.isCampaign && params.skirmishWave !== undefined && params.skirmishWave > 0) {
+    const w = Math.max(0, Math.floor(params.skirmishWave) - 1);
+    return {
+      hpMult: +(1 + w * HORDE_RESILIENCE_TUNING.skirmishHpPerWave).toFixed(3),
+      dmgMult: +(1 + w * HORDE_RESILIENCE_TUNING.skirmishDmgPerWave).toFixed(3),
+      bonusArmor: Math.min(8, Math.floor(w / 2)),
+    };
+  }
+
+  const realmOffset = Math.max(0, Math.floor(params.realmLevel) - 1);
+  const tierOffset = Math.max(0, Math.floor(params.nodeTier ?? 0));
+  const hpMult =
+    1 +
+    realmOffset * HORDE_RESILIENCE_TUNING.campaignHpPerRealm +
+    tierOffset * HORDE_RESILIENCE_TUNING.campaignHpPerTier;
+  const dmgMult =
+    1 +
+    realmOffset * HORDE_RESILIENCE_TUNING.campaignDmgPerRealm +
+    tierOffset * HORDE_RESILIENCE_TUNING.campaignDmgPerTier;
+  const bonusArmor = Math.min(8, Math.floor(realmOffset / 2) + (tierOffset >= 3 ? 1 : 0));
+
+  return {
+    hpMult: +hpMult.toFixed(3),
+    dmgMult: +dmgMult.toFixed(3),
+    bonusArmor,
+  };
+}
+
+/**
+ * Mitigates incoming damage against friendly undead horde minions (skeletons & lieutenants)
+ * and prevents a single AoE/boss blow from one-shotting healthy minions.
+ */
+export function applyHordeIncomingDamageMitigation(
+  rawDamage: number,
+  targetMaxHp: number,
+  isHordeMinion: boolean
+): number {
+  if (!isHordeMinion) return rawDamage;
+  const mitigated = rawDamage * HORDE_RESILIENCE_TUNING.incomingDamageMult;
+  const maxSingleHit = Math.max(1, Math.floor(targetMaxHp * HORDE_RESILIENCE_TUNING.maxSingleHitHpRatio));
+  return Math.min(mitigated, maxSingleHit);
+}
+
 export function getBossDialogue(kind: UnitKind, bossName: string): BossDialogueInfo {
   switch (kind) {
     case 'dragon_fire':
@@ -377,6 +445,13 @@ export function getBossDialogue(kind: UnitKind, bossName: string): BossDialogueI
         role: 'Squirrel King · Canopy Sovereign',
         quote: `"CHITTER! The canopy belongs to ${bossName}! As long as I draw breath, a thousand claws shall rain from the boughs!"`,
         colorHex: 0xffb824,
+        colorCss: '#ffd166',
+      };
+    case 'goblin_king':
+      return {
+        role: 'Goblin King · Cavern Warchief',
+        quote: `"GRAAAH! Touch one coin of ${bossName}'s cave hoard and my giant war-axe splits your skull in two!"`,
+        colorHex: 0xd9a441,
         colorCss: '#ffd166',
       };
     default:
@@ -505,6 +580,153 @@ export function isAllyDragonKind(kind: UnitKind): boolean {
   );
 }
 
+export function isAllyZombieKingKind(kind: UnitKind): kind is ZombieKingAllyKind {
+  return (
+    kind === 'ally_king' ||
+    kind === 'ally_king_fire' ||
+    kind === 'ally_king_ice' ||
+    kind === 'ally_king_lightning' ||
+    kind === 'ally_omniking' ||
+    kind === 'ally_bear_king' ||
+    kind === 'ally_raccoon_king'
+  );
+}
+
+/**
+ * Maps any defeated King (Sovereign Kings, Omniking, Bear King, Raccoon King, Squirrel King)
+ * to its corresponding Zombified King Lieutenant unit kind so every slain king joins the horde!
+ */
+export function mapDefeatedKingToAllyKind(
+  kind: UnitKind
+): ZombieKingAllyKind | 'ally_squirrel_king' | null {
+  switch (kind) {
+    case 'king':
+      return 'ally_king';
+    case 'king_fire':
+      return 'ally_king_fire';
+    case 'king_ice':
+      return 'ally_king_ice';
+    case 'king_lightning':
+      return 'ally_king_lightning';
+    case 'omniking':
+      return 'ally_omniking';
+    case 'bear_king':
+      return 'ally_bear_king';
+    case 'raccoon_king':
+      return 'ally_raccoon_king';
+    case 'squirrel_king':
+      return 'ally_squirrel_king';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Only wandering mini-boss animal kings (Bear King & Raccoon King, which have no dedicated boss reward screen)
+ * automatically zombify on kill. Squirrel Kings and ALL Sovereign Kings/Bosses MUST ONLY join the horde
+ * if explicitly chosen on their post-battle reward screen!
+ */
+export function shouldAutoZombifyKingOnKill(kind: UnitKind, isBoss = false): boolean {
+  if (isBoss) return false;
+  return kind === 'bear_king' || kind === 'raccoon_king';
+}
+
+export const FOREST_ANIMAL_ENEMY_KINDS: readonly UnitKind[] = [
+  'squirrel',
+  'snake',
+  'spider',
+  'wolf',
+  'bear',
+  'bear_king',
+  'raccoon_king',
+  'squirrel_king',
+];
+
+export function shouldZombifySpiderOnKill(kind: UnitKind): boolean {
+  return kind === 'spider';
+}
+
+/**
+ * Tuning constants for lumbering, slower, slightly disoriented zombie/undead movement & gait.
+ */
+export const ZOMBIE_LUMBER_TUNING = {
+  speedMult: 0.85,
+  wanderAngleAmpRad: 0.34,
+  wanderFreqHz: 1.65,
+  strideFreqMult: 0.72,
+  torsoRollAmpRad: 0.17,
+  forwardSlouchRad: 0.14,
+  limpAsymmetry: 0.55,
+} as const;
+
+export function isLumberingUndeadKind(kind: UnitKind): boolean {
+  return (
+    kind === 'skeleton' ||
+    kind === 'skeleton_archer' ||
+    kind === 'skeleton_healer' ||
+    kind === 'skeleton_brute' ||
+    kind === 'skeleton_mage' ||
+    kind === 'ally_king' ||
+    kind === 'ally_king_fire' ||
+    kind === 'ally_king_ice' ||
+    kind === 'ally_king_lightning' ||
+    kind === 'ally_omniking' ||
+    kind === 'ally_bear_king' ||
+    kind === 'ally_raccoon_king' ||
+    kind === 'ally_squirrel_king'
+  );
+}
+
+/**
+ * Computes a slow, limping, slightly disoriented shambling gait for undead/zombie horde units.
+ */
+export function computeZombieLumberGait(
+  elapsedSec: number,
+  unitId: number,
+  walkPhase: number
+): {
+  wanderAngleRad: number;
+  torsoRollZ: number;
+  torsoPitchX: number;
+  leftLegX: number;
+  rightLegX: number;
+  bobY: number;
+} {
+  const phaseOffset = unitId * 1.93;
+  const wanderAngleRad =
+    Math.sin(elapsedSec * ZOMBIE_LUMBER_TUNING.wanderFreqHz + phaseOffset) *
+      ZOMBIE_LUMBER_TUNING.wanderAngleAmpRad +
+    Math.cos(elapsedSec * 0.72 + phaseOffset * 0.6) * 0.12;
+  const step = Math.sin(walkPhase);
+  return {
+    wanderAngleRad,
+    torsoRollZ: step * ZOMBIE_LUMBER_TUNING.torsoRollAmpRad,
+    torsoPitchX: ZOMBIE_LUMBER_TUNING.forwardSlouchRad + Math.abs(step) * 0.06,
+    leftLegX: step * 0.48,
+    rightLegX: -step * 0.48 * ZOMBIE_LUMBER_TUNING.limpAsymmetry - 0.12, // Dragging zombie limp!
+    bobY: Math.abs(step) * 0.075,
+  };
+}
+
+/**
+ * Maps a Sovereign Region's King element to its corresponding Zombified King Lieutenant kind
+ * when chosen as a post-battle King reward.
+ */
+export function mapKingElementToAllyZombieKind(element: KingElement): ZombieKingAllyKind {
+  switch (element) {
+    case 'fire':
+      return 'ally_king_fire';
+    case 'ice':
+      return 'ally_king_ice';
+    case 'lightning':
+      return 'ally_king_lightning';
+    case 'omni':
+      return 'ally_omniking';
+    default:
+      return 'ally_king';
+  }
+}
+
 /**
  * Only tamed Undead Dragon Lieutenants (`ally_dragon_*`) wear golden binding chains around their necks.
  * No dragons (wild or tamed) wear crowns.
@@ -525,31 +747,95 @@ export function hasTamedDragonNeckChains(kind: UnitKind): boolean {
  * Tuning constants for Friendly Undead Dragon Lieutenants' Sky-Swoop Fly-Dash ability.
  */
 export const ALLY_DRAGON_FLY_DASH = {
-  durationSec: 0.78,
-  cooldownSec: 7.2,
+  durationSec: 0.85,
+  cooldownSec: 7.0,
   minRange: 5.5,
-  maxRange: 17.5,
-  peakAltitude: 3.4,
+  maxRange: 24.0,
+  peakAltitude: 3.8,
   impactRadius: 4.4,
   damageMult: 1.55,
   trailDamageMult: 0.55,
 } as const;
 
 /**
- * Pure deterministic aerial trajectory curve for a Friendly Dragon's Fly-Dash swoop:
+ * Tuning constants for Enemy & Rogue Dragons' long-range aerial Jump/Fly Pounce attack:
+ * leaps high into the sky and pounces across far longer distances (up to 28m!) onto distant targets.
+ */
+export const ENEMY_DRAGON_FLY_POUNCE = {
+  durationSec: 1.05,
+  cooldownSec: 6.2,
+  minRange: 5.0,
+  maxRange: 28.0,
+  peakAltitude: 5.2,
+  impactRadius: 5.4,
+  damageMult: 1.45,
+  trailDamageMult: 0.48,
+} as const;
+
+/**
+ * Pure deterministic aerial trajectory curve for Dragon Fly-Dash / Sky-Pounce swoops:
  * rises smoothly to peakAltitude mid-flight, noses upward on takeoff and downward on slam.
  */
-export function computeFlyDashArc(progress: number): {
+export function computeFlyDashArc(
+  progress: number,
+  peakAltitude: number = ALLY_DRAGON_FLY_DASH.peakAltitude
+): {
   altitude: number;
   pitchRad: number;
   wingFlapRate: number;
 } {
   const p = Math.max(0, Math.min(1, progress));
   return {
-    altitude: Math.sin(p * Math.PI) * ALLY_DRAGON_FLY_DASH.peakAltitude,
-    pitchRad: -Math.cos(p * Math.PI) * 0.34,
-    wingFlapRate: 12.5,
+    altitude: Math.sin(p * Math.PI) * peakAltitude,
+    pitchRad: -Math.cos(p * Math.PI) * 0.36,
+    wingFlapRate: 13.5,
   };
+}
+
+export function isBearKind(kind: UnitKind): boolean {
+  return (
+    kind === 'bear' ||
+    kind === 'bear_king' ||
+    kind === 'polar_bear' ||
+    kind === 'ally_bear_king'
+  );
+}
+
+/**
+ * Tuning constants for Bear running charge attacks (Dire Bears, Polar Bears, Bear Kings & Zombified Bear Kings).
+ */
+export const BEAR_CHARGE_TUNING = {
+  cooldownSec: 6.4,
+  windupSec: 0.65,
+  durationSec: 1.05,
+  minRange: 4.5,
+  maxRange: 17.5,
+  speedMult: 2.55,
+  damageMult: 1.45,
+  hitRadius: 2.2,
+  knockbackDist: 2.6,
+} as const;
+
+export type RivalUniqueSpellId = 'bone_prison' | 'soul_rend' | 'plague_nova' | 'wraith_barrage';
+
+export interface RivalUniqueSpellSpec {
+  id: RivalUniqueSpellId;
+  name: string;
+  colorHex: number;
+  cssColor: string;
+  stealsHordeMagic: boolean;
+}
+
+export const RIVAL_UNIQUE_SPELLS: readonly RivalUniqueSpellSpec[] = [
+  { id: 'bone_prison', name: 'BONE PRISON!', colorHex: 0xdf58ff, cssColor: '#e890ff', stealsHordeMagic: false },
+  { id: 'soul_rend', name: 'SOUL REND SIPHON!', colorHex: 0xff3864, cssColor: '#ff5c82', stealsHordeMagic: true },
+  { id: 'plague_nova', name: 'BLIGHT MIASMA!', colorHex: 0x62e688, cssColor: '#78f59a', stealsHordeMagic: false },
+  { id: 'wraith_barrage', name: 'WRAITH SKULL VOLLEY!', colorHex: 0xc05cff, cssColor: '#d999ff', stealsHordeMagic: false },
+];
+
+export function pickRivalUniqueSpell(cycleIndex: number): RivalUniqueSpellSpec {
+  const idx = ((Math.floor(cycleIndex) % RIVAL_UNIQUE_SPELLS.length) + RIVAL_UNIQUE_SPELLS.length) % RIVAL_UNIQUE_SPELLS.length;
+  return RIVAL_UNIQUE_SPELLS[idx];
 }
 
 /**

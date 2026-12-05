@@ -4187,3 +4187,265 @@ body.touch-ui-active .controls-hint {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
   user-select: none;
 }
+
+/* Character Screen ('C' hotkey & Pause Menu) with Live 3D Graveyard Showcase */
+.character-modal {
+  width: min(940px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 20px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.character-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(212, 166, 68, 0.28);
+  padding-bottom: 10px;
+}
+
+.character-title {
+  margin: 0;
+  font-size: 26px;
+  color: #f3e6c8;
+  letter-spacing: 0.05em;
+  text-shadow: 0 2px 10px rgba(98, 230, 136, 0.35);
+}
+
+.character-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.15fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.character-diorama-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.character-diorama-frame {
+  border: 2px solid rgba(98, 230, 136, 0.45);
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 35%, #121c22 0%, #090d12 100%);
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.85), 0 0 18px rgba(98, 230, 136, 0.18);
+  overflow: hidden;
+}
+
+.character-diorama-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 440 / 340;
+}
+
+.character-diorama-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 11px;
+  color: #b7c8be;
+  background: rgba(8, 12, 16, 0.9);
+  border-top: 1px solid rgba(98, 230, 136, 0.22);
+}
+
+.character-stats-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.char-stat-card {
+  background: rgba(16, 14, 20, 0.88);
+  border: 1px solid rgba(212, 166, 68, 0.26);
+  border-radius: 5px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.char-section-title {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 800;
+  color: #ffd166;
+  margin-bottom: 3px;
+}
+
+.char-stat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 12.5px;
+  padding: 2px 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+.char-stat-row:last-child {
+  border-bottom: none;
+}
+
+.char-stat-label {
+  color: #b5ab9c;
+}
+
+.char-stat-val {
+  font-weight: 700;
+}
+
+.char-spells-section {
+  background: rgba(16, 14, 20, 0.88);
+  border: 1px solid rgba(212, 166, 68, 0.26);
+  border-radius: 5px;
+  padding: 10px 12px;
+}
+
+.char-spell-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.char-spell-chip {
+  background: rgba(24, 20, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 4px;
+  padding: 7px 9px;
+  font-family: 'Trebuchet MS', sans-serif;
+}
+
+.char-spell-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #f0e4cd;
+  margin-bottom: 3px;
+}
+
+.char-spell-tier {
+  font-size: 10px;
+  color: #ffd166;
+  font-weight: 700;
+}
+
+.char-spell-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #a9b4c4;
+}
+
+@media (max-width: 760px) {
+  .character-layout {
+    grid-template-columns: 1fr;
+  }
+  .char-spell-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Save Slot Customization & Forced Naming Dialogue */
+.save-slot-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+
+.save-slot-wrap .save-slot-card {
+  width: 100%;
+  padding-right: 28px;
+}
+
+.save-slot-rename-btn {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 166, 68, 0.4);
+  background: rgba(18, 16, 22, 0.88);
+  color: #ffd166;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+
+.save-slot-rename-btn:hover {
+  border-color: #ffe07a;
+  background: rgba(54, 42, 24, 0.95);
+  transform: scale(1.08);
+}
+
+.naming-modal {
+  width: min(460px, 92vw);
+  padding: 26px 28px 22px;
+  text-align: center;
+}
+
+.naming-sub {
+  margin: 0 0 16px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 13px;
+  color: #c8beae;
+  line-height: 1.45;
+}
+
+.naming-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.naming-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 14px;
+  font-size: 16px;
+  font-family: Georgia, serif;
+  color: #f7ebd2;
+  background: rgba(10, 9, 14, 0.92);
+  border: 2px solid rgba(212, 166, 68, 0.55);
+  border-radius: 5px;
+  outline: none;
+  text-align: center;
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.75);
+}
+
+.naming-input:focus {
+  border-color: #78e08f;
+  box-shadow: 0 0 14px rgba(120, 224, 143, 0.35), inset 0 2px 10px rgba(0, 0, 0, 0.75);
+}
+
+.naming-error {
+  min-height: 16px;
+  font-family: 'Trebuchet MS', sans-serif;
+  font-size: 12px;
+  color: #ff6b8a;
+}
+
+.naming-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 4px;
+}

@@ -89,6 +89,8 @@ export function resolveRewardArtDescriptor(item: {
     kind = 'grimoire';
   } else if (id.includes('dragon_egg') || id.includes('consume_dragon') || title.includes('egg')) {
     kind = 'dragon_egg';
+  } else if (id.includes('squirrel') || title.includes('squirrel')) {
+    kind = 'squirrel_hoard';
   } else if (id.includes('tame_dragon') || id.includes('tame_ascend_dragons') || title.includes('dragon lieutenant') || title.includes('your dragons')) {
     kind = 'dragon';
   } else if (id.includes('apprentice') || id.includes('cultist') || title.includes('apprentice') || title.includes('cultist')) {
@@ -97,7 +99,12 @@ export function resolveRewardArtDescriptor(item: {
     kind = 'golem';
   } else if (id.includes('shield') || title.includes('aegis') || title.includes('shield')) {
     kind = 'bone_shield';
-  } else if (id.includes('king_immortality') || title.includes('crown of') || id.includes('crown')) {
+  } else if (
+    id.includes('king_immortality') ||
+    id.includes('zombie_king') ||
+    title.includes('crown of') ||
+    id.includes('crown')
+  ) {
     kind = 'crown';
   } else if (id.includes('heist') || title.includes('coffers') || title.includes('vault')) {
     kind = 'treasury_chest';

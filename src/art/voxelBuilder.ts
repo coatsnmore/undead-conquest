@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { pickOuterStructureKind } from '../scene/ambientWorldSpec';
 import { BOSS_CROWN_SPECS, type BossCrownSpec } from '../sim/hordeRules';
+import type { EnemySoulDropSpec } from '../sim/soulEconomy';
 import type { Faction, UnitKind, UnitVisualRig } from '../types';
 
 /**
@@ -272,6 +273,10 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
   const rightLeg = new THREE.Group();
   let leftWing: THREE.Object3D | undefined;
   let rightWing: THREE.Object3D | undefined;
+  let mountLegs: [THREE.Object3D, THREE.Object3D, THREE.Object3D, THREE.Object3D] | undefined;
+  let mountHead: THREE.Object3D | undefined;
+  let riderGroup: THREE.Object3D | undefined;
+  let orbitRing: THREE.Object3D | undefined;
   const isRivalSkel = faction === 'enemy';
   const skelEyeGlow = isRivalSkel ? 0xff3864 : PALETTE.necroGlow;
 
@@ -525,6 +530,319 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       break;
     }
 
+    case 'skeleton_ghost': {
+      // Friendly translucent spectral Skeleton Ghost — hovers above the graveyard, glowing cyan-emerald skull & wispy shroud
+      const ghostMat = new THREE.MeshStandardMaterial({
+        color: 0xc2fff2,
+        emissive: 0x3ad9b6,
+        emissiveIntensity: 0.95,
+        transparent: true,
+        opacity: 0.64,
+        roughness: 0.35,
+        flatShading: true,
+      });
+      const ghostCloakMat = new THREE.MeshStandardMaterial({
+        color: 0x4bc4a8,
+        emissive: 0x1d8a72,
+        emissiveIntensity: 0.72,
+        transparent: true,
+        opacity: 0.46,
+        roughness: 0.45,
+        flatShading: true,
+      });
+      const addGhostBox = (
+        parent: THREE.Object3D,
+        w: number,
+        h: number,
+        d: number,
+        x: number,
+        y: number,
+        z: number,
+        mat: THREE.Material
+      ): void => {
+        const m = new THREE.Mesh(unitBoxGeo, mat);
+        m.scale.set(w, h, d);
+        m.position.set(x, y, z);
+        parent.add(m);
+      };
+
+      // Ethereal wispy lower shroud (no legs — floats effortlessly!)
+      addGhostBox(body, 0.36, 0.32, 0.24, 0, 0.44, 0, ghostCloakMat);
+      addGhostBox(body, 0.24, 0.26, 0.18, 0, 0.22, -0.04, ghostCloakMat);
+      addGhostBox(body, 0.12, 0.18, 0.12, -0.07, 0.08, -0.08, ghostCloakMat);
+      addGhostBox(body, 0.1, 0.16, 0.1, 0.08, 0.1, -0.06, ghostCloakMat);
+
+      // Spectral ribcage, hood & bright cyan-white glowing eye sockets
+      addGhostBox(body, 0.42, 0.42, 0.24, 0, 0.78, 0, ghostMat);
+      addGhostBox(body, 0.5, 0.14, 0.28, 0, 0.96, -0.02, ghostCloakMat);
+      addGhostBox(body, 0.34, 0.34, 0.34, 0, 1.24, 0.02, ghostMat);
+      addGhostBox(body, 0.4, 0.1, 0.4, 0, 1.42, -0.02, ghostCloakMat);
+      addBox(body, 0.08, 0.07, 0.05, -0.08, 1.26, 0.19, 0xe8ffff, undefined, 0x7be8c4, 3.0);
+      addBox(body, 0.08, 0.07, 0.05, 0.08, 1.26, 0.19, 0xe8ffff, undefined, 0x7be8c4, 3.0);
+
+      // Floating spectral arms & glowing soul lantern wisp
+      addGhostBox(body, 0.11, 0.34, 0.11, -0.3, 0.78, 0.06, ghostMat);
+      weaponPivot.position.set(0.32, 0.82, 0.08);
+      addGhostBox(weaponPivot, 0.11, 0.34, 0.11, 0, -0.1, 0.04, ghostMat);
+      addBox(weaponPivot, 0.16, 0.16, 0.16, 0, 0.08, 0.16, 0x9cf0ff, undefined, 0x56f0c8, 2.8);
+      break;
+    }
+
+    case 'ally_bat': {
+      // Friendly Undead Horde Bat — sleek midnight-violet vampire bat with glowing emerald eyes & flapping wings!
+      const batBody = 0x261d33;
+      const batWing = 0x3b2c4f;
+      addBox(body, 0.24, 0.22, 0.34, 0, 0.24, 0, batBody, hitCollector);
+      addBox(body, 0.2, 0.18, 0.2, 0, 0.3, 0.2, batBody, hitCollector);
+      // Pointed bat ears & tiny fangs
+      addBox(body, 0.06, 0.14, 0.05, -0.08, 0.43, 0.18, batBody, hitCollector);
+      addBox(body, 0.06, 0.14, 0.05, 0.08, 0.43, 0.18, batBody, hitCollector);
+      addBox(body, 0.04, 0.05, 0.04, -0.04, 0.22, 0.31, PALETTE.bone, hitCollector);
+      addBox(body, 0.04, 0.05, 0.04, 0.04, 0.22, 0.31, PALETTE.bone, hitCollector);
+      // Glowing necrotic emerald eyes
+      addBox(body, 0.05, 0.045, 0.04, -0.06, 0.32, 0.3, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.8);
+      addBox(body, 0.05, 0.045, 0.04, 0.06, 0.32, 0.3, PALETTE.necroGlow, undefined, PALETTE.necroGlow, 2.8);
+
+      const lw = new THREE.Group();
+      lw.position.set(-0.12, 0.28, 0.02);
+      addBox(lw, 0.48, 0.05, 0.28, -0.24, 0, 0, batWing, hitCollector);
+      addBox(lw, 0.28, 0.04, 0.18, -0.54, 0.03, -0.04, 0x1d1629, hitCollector);
+      body.add(lw);
+      leftWing = lw;
+
+      const rw = new THREE.Group();
+      rw.position.set(0.12, 0.28, 0.02);
+      addBox(rw, 0.48, 0.05, 0.28, 0.24, 0, 0, batWing, hitCollector);
+      addBox(rw, 0.28, 0.04, 0.18, 0.54, 0.03, -0.04, 0x1d1629, hitCollector);
+      body.add(rw);
+      rightWing = rw;
+      break;
+    }
+
+    case 'lightning_eagle': {
+      // Electrical Eagle Mini-Boss — huge crackling storm-feathered raptor with hooked golden beak & blazing cyan wingtips!
+      const featherDark = 0x1f2b4d;
+      const featherMid = 0x354b82;
+      const stormArc = 0x8af0ff;
+      addBox(body, 0.54, 0.42, 0.88, 0, 0.38, 0, featherDark, hitCollector);
+      addBox(body, 0.44, 0.34, 0.62, 0, 0.32, 0.12, featherMid, hitCollector);
+      // Tail feathers
+      addBox(body, 0.46, 0.08, 0.44, 0, 0.36, -0.62, featherDark, hitCollector);
+      addBox(body, 0.36, 0.06, 0.18, 0, 0.37, -0.86, stormArc, undefined, stormArc, 2.2);
+      // Fierce eagle head, crest plumes & hooked golden beak
+      addBox(body, 0.38, 0.36, 0.42, 0, 0.62, 0.46, 0xe8effa, hitCollector);
+      addBox(body, 0.28, 0.12, 0.24, 0, 0.82, 0.36, stormArc, undefined, stormArc, 1.9);
+      addBox(body, 0.14, 0.14, 0.26, 0, 0.56, 0.72, 0xffc83d, hitCollector);
+      addBox(body, 0.1, 0.12, 0.1, 0, 0.48, 0.84, 0xd49b24, hitCollector);
+      addBox(body, 0.08, 0.07, 0.06, -0.14, 0.66, 0.65, stormArc, undefined, stormArc, 3.0);
+      addBox(body, 0.08, 0.07, 0.06, 0.14, 0.66, 0.65, stormArc, undefined, stormArc, 3.0);
+      // Hanging golden talons
+      addBox(leftLeg, 0.1, 0.28, 0.12, -0.16, 0.14, 0.06, 0xffc83d, hitCollector);
+      addBox(rightLeg, 0.1, 0.28, 0.12, 0.16, 0.14, 0.06, 0xffc83d, hitCollector);
+
+      // Massive articulated crackling wings!
+      const lw = new THREE.Group();
+      lw.position.set(-0.28, 0.48, 0.05);
+      addBox(lw, 0.88, 0.1, 0.56, -0.44, 0, 0, featherMid, hitCollector);
+      addBox(lw, 0.66, 0.08, 0.42, -1.16, 0.06, -0.08, featherDark, hitCollector);
+      addBox(lw, 0.32, 0.07, 0.3, -1.58, 0.1, -0.14, stormArc, undefined, stormArc, 2.5);
+      body.add(lw);
+      leftWing = lw;
+
+      const rw = new THREE.Group();
+      rw.position.set(0.28, 0.48, 0.05);
+      addBox(rw, 0.88, 0.1, 0.56, 0.44, 0, 0, featherMid, hitCollector);
+      addBox(rw, 0.66, 0.08, 0.42, 1.16, 0.06, -0.08, featherDark, hitCollector);
+      addBox(rw, 0.32, 0.07, 0.3, 1.58, 0.1, -0.14, stormArc, undefined, stormArc, 2.5);
+      body.add(rw);
+      rightWing = rw;
+      break;
+    }
+
+    case 'bear_king':
+    case 'ally_bear_king': {
+      // Colossal Forest Bear King (or Zombified Bear King Lieutenant with decayed green-moss fur & blazing emerald eyes!)
+      const isZombieBear = kind === 'ally_bear_king' || faction === 'player';
+      const furMain = isZombieBear ? 0x3b4d38 : 0x4f321e;
+      const furDark = isZombieBear ? 0x222d21 : 0x301d11;
+      const snoutTan = isZombieBear ? 0x799175 : 0x8f6b4a;
+      const eyeCol = isZombieBear ? PALETTE.necroGlow : 0xffd166;
+      const eyeGlow = isZombieBear ? PALETTE.necroGlow : 0xffa826;
+      if (isZombieBear) {
+        const zAura = new THREE.Mesh(
+          new THREE.RingGeometry(0.66, 0.86, 20),
+          new THREE.MeshBasicMaterial({ color: PALETTE.necroGlow, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false })
+        );
+        zAura.rotation.x = -Math.PI / 2;
+        zAura.position.y = 0.03;
+        root.add(zAura);
+      }
+      addBox(leftLeg, 0.28, 0.48, 0.34, -0.26, 0.24, 0, furDark, hitCollector);
+      addBox(rightLeg, 0.28, 0.48, 0.34, 0.26, 0.24, 0, furDark, hitCollector);
+      addBox(body, 0.86, 0.82, 0.72, 0, 0.84, 0, furMain, hitCollector);
+      addBox(body, 0.62, 0.54, 0.76, 0, 0.78, 0.04, isZombieBear ? 0x526b4e : 0x6b472b, hitCollector);
+      if (isZombieBear) {
+        // Exposed pale bone ribs on zombified chest
+        addBox(body, 0.42, 0.08, 0.78, 0, 0.9, 0.05, PALETTE.bone, hitCollector);
+        addBox(body, 0.36, 0.08, 0.78, 0, 0.74, 0.05, PALETTE.bone, hitCollector);
+      }
+      // Gilded forest pauldrons & emerald royal cloak
+      addBox(body, 0.3, 0.26, 0.38, -0.5, 1.14, 0, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.3, 0.26, 0.38, 0.5, 1.14, 0, PALETTE.kingGold, hitCollector);
+      addBox(body, 0.76, 0.92, 0.12, 0, 0.78, -0.4, 0x1c592d, hitCollector);
+      // Huge grizzly head, ears, roaring jaws & spiked Forest King Crown!
+      addBox(body, 0.58, 0.52, 0.54, 0, 1.44, 0.12, furMain, hitCollector);
+      addBox(body, 0.36, 0.28, 0.3, 0, 1.34, 0.42, snoutTan, hitCollector);
+      addBox(body, 0.14, 0.1, 0.1, 0, 1.42, 0.56, 0x1a120d, hitCollector);
+      addBox(body, 0.14, 0.16, 0.12, -0.24, 1.72, 0.08, furDark, hitCollector);
+      addBox(body, 0.14, 0.16, 0.12, 0.24, 1.72, 0.08, furDark, hitCollector);
+      addBox(body, 0.09, 0.08, 0.06, -0.15, 1.5, 0.39, eyeCol, undefined, eyeGlow, 2.7);
+      addBox(body, 0.09, 0.08, 0.06, 0.15, 1.5, 0.39, eyeCol, undefined, eyeGlow, 2.7);
+      addBossCrown(body, BOSS_CROWN_SPECS.squirrel_king!, {
+        y: 1.72,
+        z: 0.12,
+        bandColor: PALETTE.kingGold,
+        spireColor: 0xffe07a,
+        gemColors: [0x62e688, 0xffb824, 0x62e688],
+      });
+      weaponPivot.position.set(0.54, 0.94, 0.14);
+      addBox(weaponPivot, 0.24, 0.52, 0.28, 0, -0.16, 0.08, furDark, hitCollector);
+      addBox(weaponPivot, 0.26, 0.08, 0.2, 0, -0.44, 0.18, PALETTE.bone, hitCollector);
+      break;
+    }
+
+    case 'raccoon_king':
+    case 'ally_raccoon_king': {
+      // Forest Raccoon King (or Zombified Raccoon King Lieutenant with necrotic pale-green fur & emerald eyes!)
+      const isZombieRaccoon = kind === 'ally_raccoon_king' || faction === 'player';
+      const furGray = isZombieRaccoon ? 0x546b5c : 0x70747d;
+      const furDark = isZombieRaccoon ? 0x1b2620 : 0x23252b;
+      const furLight = isZombieRaccoon ? 0x9fc2a8 : 0xbec4cf;
+      const rEyeCol = isZombieRaccoon ? PALETTE.necroGlow : 0xffd166;
+      const rEyeGlow = isZombieRaccoon ? PALETTE.necroGlow : 0xffb824;
+      if (isZombieRaccoon) {
+        const zAura = new THREE.Mesh(
+          new THREE.RingGeometry(0.54, 0.72, 20),
+          new THREE.MeshBasicMaterial({ color: PALETTE.necroGlow, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false })
+        );
+        zAura.rotation.x = -Math.PI / 2;
+        zAura.position.y = 0.03;
+        root.add(zAura);
+      }
+      addBox(leftLeg, 0.18, 0.34, 0.2, -0.16, 0.17, 0, furDark, hitCollector);
+      addBox(rightLeg, 0.18, 0.34, 0.2, 0.16, 0.17, 0, furDark, hitCollector);
+      addBox(body, 0.52, 0.56, 0.44, 0, 0.6, 0, furGray, hitCollector);
+      addBox(body, 0.38, 0.42, 0.46, 0, 0.58, 0.04, furLight, hitCollector);
+      // Bandit scarf & shoulder cape
+      addBox(body, 0.58, 0.16, 0.48, 0, 0.86, 0.02, isZombieRaccoon ? 0x1f6e44 : 0x992434, hitCollector);
+      // Pointed raccoon head with iconic black bandit eye-mask & glowing eyes!
+      addBox(body, 0.46, 0.38, 0.42, 0, 1.12, 0.08, furGray, hitCollector);
+      addBox(body, 0.48, 0.16, 0.14, 0, 1.14, 0.25, furDark, hitCollector);
+      addBox(body, 0.26, 0.16, 0.24, 0, 1.03, 0.34, furLight, hitCollector);
+      addBox(body, 0.09, 0.07, 0.08, 0, 1.07, 0.47, 0x111216, hitCollector);
+      addBox(body, 0.11, 0.16, 0.09, -0.16, 1.36, 0.06, furGray, hitCollector);
+      addBox(body, 0.11, 0.16, 0.09, 0.16, 1.36, 0.06, furGray, hitCollector);
+      addBox(body, 0.08, 0.07, 0.05, -0.12, 1.15, 0.32, rEyeCol, undefined, rEyeGlow, 2.7);
+      addBox(body, 0.08, 0.07, 0.05, 0.12, 1.15, 0.32, rEyeCol, undefined, rEyeGlow, 2.7);
+      addBossCrown(body, BOSS_CROWN_SPECS.champion!, {
+        y: 1.32,
+        z: 0.08,
+        bandColor: PALETTE.kingGold,
+        spireColor: 0xffe484,
+        gemColors: [0xff5252, 0xffd166],
+      });
+      // Iconic black-and-gray ringed bushy raccoon tail!
+      addBox(body, 0.24, 0.22, 0.26, 0, 0.46, -0.34, furGray, hitCollector);
+      addBox(body, 0.26, 0.24, 0.24, 0, 0.58, -0.54, furDark, hitCollector);
+      addBox(body, 0.26, 0.24, 0.24, 0, 0.72, -0.72, furLight, hitCollector);
+      addBox(body, 0.22, 0.22, 0.22, 0, 0.84, -0.88, furDark, hitCollector);
+      // Glinting curved bandit blade
+      weaponPivot.position.set(0.36, 0.72, 0.12);
+      addBox(weaponPivot, 0.08, 0.68, 0.12, 0, 0.24, 0.18, PALETTE.steelBright, hitCollector);
+      addBox(weaponPivot, 0.22, 0.07, 0.1, 0, -0.06, 0.18, PALETTE.kingGold, hitCollector);
+      break;
+    }
+
+    case 'fire_elemental': {
+      // Minecraft-Blaze-inspired hovering Fire Elemental: fiery core head, smoke column & spinning orbiting blaze rods!
+      const blazeGold = 0xffb824;
+      const blazeCore = 0xff5a18;
+      const smokeCol = 0x2b1d1a;
+      // Smoky central core pillar
+      addBox(body, 0.28, 0.84, 0.28, 0, 0.62, 0, smokeCol, hitCollector);
+      addBox(body, 0.34, 0.34, 0.34, 0, 0.72, 0, blazeCore, undefined, blazeCore, 2.0);
+      // Iconic cubic fiery Blaze head with glowing yellow-white eyes & ember brow
+      addBox(body, 0.52, 0.52, 0.52, 0, 1.32, 0, blazeGold, undefined, blazeCore, 1.65);
+      addBox(body, 0.54, 0.12, 0.54, 0, 1.56, 0, 0xd4380c, undefined, 0xff4d14, 1.4);
+      addBox(body, 0.12, 0.09, 0.06, -0.12, 1.34, 0.27, 0xfff8c4, undefined, 0xffe866, 3.2);
+      addBox(body, 0.12, 0.09, 0.06, 0.12, 1.34, 0.27, 0xfff8c4, undefined, 0xffe866, 3.2);
+
+      // Orbiting ring of 10 glowing vertical Blaze Rods in two staggered rings!
+      const ring = new THREE.Group();
+      ring.position.set(0, 0.75, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        addBox(ring, 0.11, 0.62, 0.11, Math.cos(a) * 0.64, 0.18, Math.sin(a) * 0.64, blazeGold, undefined, blazeCore, 2.3);
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addBox(ring, 0.1, 0.52, 0.1, Math.cos(a) * 0.44, -0.26, Math.sin(a) * 0.44, 0xffd166, undefined, blazeGold, 2.4);
+      }
+      body.add(ring);
+      orbitRing = ring;
+      break;
+    }
+
+    case 'polar_bear': {
+      // Aggressive Ice Polar Bear — snow-white & frost-blue arctic grizzly beast!
+      const furWhite = 0xe6f0f7;
+      const furIce = 0xb9d6e8;
+      addBox(leftLeg, 0.24, 0.42, 0.3, -0.24, 0.21, 0, furIce, hitCollector);
+      addBox(rightLeg, 0.24, 0.42, 0.3, 0.24, 0.21, 0, furIce, hitCollector);
+      addBox(body, 0.78, 0.66, 0.88, 0, 0.68, 0, furWhite, hitCollector);
+      addBox(body, 0.62, 0.28, 0.68, 0, 0.96, -0.05, furIce, hitCollector);
+      // Arctic bear head, dark nose, ears & piercing frost-cyan eyes
+      addBox(body, 0.48, 0.44, 0.48, 0, 0.96, 0.44, furWhite, hitCollector);
+      addBox(body, 0.28, 0.22, 0.26, 0, 0.88, 0.7, furIce, hitCollector);
+      addBox(body, 0.12, 0.09, 0.09, 0, 0.95, 0.83, 0x161c24, hitCollector);
+      addBox(body, 0.12, 0.12, 0.1, -0.18, 1.2, 0.38, furWhite, hitCollector);
+      addBox(body, 0.12, 0.12, 0.1, 0.18, 1.2, 0.38, furWhite, hitCollector);
+      addBox(body, 0.08, 0.07, 0.05, -0.13, 1.02, 0.68, 0x7ce8ff, undefined, 0x7ce8ff, 2.4);
+      addBox(body, 0.08, 0.07, 0.05, 0.13, 1.02, 0.68, 0x7ce8ff, undefined, 0x7ce8ff, 2.4);
+      weaponPivot.position.set(0.46, 0.68, 0.26);
+      addBox(weaponPivot, 0.22, 0.44, 0.24, 0, -0.14, 0.08, furIce, hitCollector);
+      addBox(weaponPivot, 0.22, 0.07, 0.18, 0, -0.38, 0.16, 0x7ce8ff, undefined, 0x7ce8ff, 1.5);
+      break;
+    }
+
+    case 'yeti': {
+      // Towering Frost Yeti Mini-Boss — hunched abominable snow titan with curved horns, icicle shoulders & frost fists!
+      const yetiWhite = 0xdcebf7;
+      const yetiSlate = 0x7e99b3;
+      const yetiFace = 0x4b637a;
+      const iceCrystal = 0x7ce8ff;
+      addBox(leftLeg, 0.3, 0.54, 0.34, -0.28, 0.27, 0, yetiSlate, hitCollector);
+      addBox(rightLeg, 0.3, 0.54, 0.34, 0.28, 0.27, 0, yetiSlate, hitCollector);
+      addBox(body, 0.96, 0.92, 0.68, 0, 0.96, 0, yetiWhite, hitCollector);
+      addBox(body, 0.72, 0.58, 0.72, 0, 0.9, 0.04, yetiSlate, hitCollector);
+      // Jagged ice spires erupting from Yeti's broad shoulders
+      addBox(body, 0.16, 0.52, 0.16, -0.52, 1.48, -0.05, iceCrystal, undefined, iceCrystal, 1.9);
+      addBox(body, 0.16, 0.56, 0.16, 0.52, 1.5, -0.05, iceCrystal, undefined, iceCrystal, 1.9);
+      // Fierce browed Yeti head & curved glacial horns
+      addBox(body, 0.56, 0.52, 0.5, 0, 1.56, 0.1, yetiWhite, hitCollector);
+      addBox(body, 0.42, 0.3, 0.14, 0, 1.52, 0.32, yetiFace, hitCollector);
+      addBox(body, 0.1, 0.08, 0.06, -0.12, 1.58, 0.39, 0x9ef4ff, undefined, 0x7ce8ff, 2.8);
+      addBox(body, 0.1, 0.08, 0.06, 0.12, 1.58, 0.39, 0x9ef4ff, undefined, 0x7ce8ff, 2.8);
+      addBox(body, 0.12, 0.34, 0.12, -0.32, 1.82, 0.12, 0x5c7288, hitCollector);
+      addBox(body, 0.12, 0.34, 0.12, 0.32, 1.82, 0.12, 0x5c7288, hitCollector);
+      // Left massive arm + right frost-hammer arm
+      addBox(body, 0.28, 0.78, 0.28, -0.62, 0.88, 0.1, yetiWhite, hitCollector);
+      weaponPivot.position.set(0.62, 1.12, 0.1);
+      addBox(weaponPivot, 0.3, 0.78, 0.3, 0, -0.28, 0.08, yetiWhite, hitCollector);
+      addBox(weaponPivot, 0.38, 0.34, 0.38, 0, -0.66, 0.14, iceCrystal, undefined, iceCrystal, 1.8);
+      break;
+    }
+
     case 'apprentice_fire':
     case 'apprentice_ice':
     case 'apprentice_lightning': {
@@ -745,11 +1063,18 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     }
 
     case 'squirrel': {
-      // Agile woodland ambusher — compact chestnut body, light tan belly, twitchy ears, amber eyes & bushy curled tail
-      const furMain = 0x9c4620;
-      const furDark = 0x6e2e14;
-      const furHighlight = 0xba5b2d;
-      const bellyTan = 0xdcc096;
+      // Agile woodland ambusher — compact chestnut body, light tan belly, twitchy ears, amber/emerald eyes & bushy curled tail
+      const isAllySq = faction === 'player';
+      const furMain = isAllySq ? 0x6f4328 : 0x9c4620;
+      const furDark = isAllySq ? 0x3b2419 : 0x6e2e14;
+      const furHighlight = isAllySq ? 0x8e5d38 : 0xba5b2d;
+      const bellyTan = isAllySq ? 0xc2d4b8 : 0xdcc096;
+      const sqEyeColor = isAllySq ? PALETTE.necroGlow : 0xffb824;
+
+      if (isAllySq) {
+        // Spectral emerald collar marking allied canopy squirrels
+        addBox(body, 0.34, 0.08, 0.32, 0, 0.42, 0.16, 0x2c9e5b, undefined, PALETTE.necroGlow, 1.3);
+      }
 
       // Agile crouched hind legs & tiny paws
       addBox(leftLeg, 0.14, 0.22, 0.2, -0.15, 0.11, -0.06, furDark, hitCollector);
@@ -774,9 +1099,9 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       addBox(body, 0.06, 0.1, 0.06, -0.12, 0.76, 0.24, furDark, hitCollector);
       addBox(body, 0.09, 0.15, 0.08, 0.11, 0.66, 0.24, furMain, hitCollector);
       addBox(body, 0.06, 0.1, 0.06, 0.12, 0.76, 0.24, furDark, hitCollector);
-      // Glowing fierce amber eyes
-      addBox(body, 0.06, 0.06, 0.05, -0.1, 0.52, 0.42, 0xffb824, undefined, 0xffb824, 2.3);
-      addBox(body, 0.06, 0.06, 0.05, 0.1, 0.52, 0.42, 0xffb824, undefined, 0xffb824, 2.3);
+      // Glowing fierce eyes (amber for hostile, emerald necrotic glow for recruited allied squirrels)
+      addBox(body, 0.06, 0.06, 0.05, -0.1, 0.52, 0.42, sqEyeColor, undefined, sqEyeColor, 2.3);
+      addBox(body, 0.06, 0.06, 0.05, 0.1, 0.52, 0.42, sqEyeColor, undefined, sqEyeColor, 2.3);
 
       // Large curved upward bushy voxel tail (classic S-curve silhouette!)
       addBox(body, 0.22, 0.22, 0.24, 0, 0.34, -0.34, furDark, hitCollector);
@@ -792,18 +1117,26 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       break;
     }
 
-    case 'squirrel_king': {
-      // Colossal Sovereign Squirrel King — chestnut-and-gold armored rodent monarch with Acorn Crown, emerald cape & Golden Acorn Scepter!
-      const furMain = 0x9c4620;
-      const furDark = 0x5e2510;
+    case 'squirrel_king':
+    case 'ally_squirrel_king': {
+      // Colossal Bear-Riding Sovereign Squirrel King!
+      // Articulated 4-legged War-Bear Mount + Large-Headed Bearded Squirrel Monarch seated in the saddle!
+      const isAllyKing = kind === 'ally_squirrel_king' || faction === 'player';
+      const bearFur = isAllyKing ? 0x3b2a22 : 0x59361e;
+      const bearDark = isAllyKing ? 0x241914 : 0x382010;
+      const bearSnout = isAllyKing ? 0x6f5e4f : 0x8f6b4a;
+      const furMain = isAllyKing ? 0x764526 : 0x9c4620;
+      const furDark = isAllyKing ? 0x3b2216 : 0x5e2510;
       const furGold = 0xdba038;
-      const bellyCream = 0xe8cfa4;
-      const capeGreen = 0x1f5c2e;
+      const bellyCream = isAllyKing ? 0xcfdcc4 : 0xe8cfa4;
+      const capeGreen = isAllyKing ? 0x1e7d45 : 0x1f5c2e;
+      const eyeGlow = isAllyKing ? PALETTE.necroGlow : 0xffd166;
+      const auraColor = isAllyKing ? PALETTE.necroGlow : 0xffb824;
 
       const kingAura = new THREE.Mesh(
-        new THREE.RingGeometry(0.62, 0.84, 24),
+        new THREE.RingGeometry(0.76, 0.98, 24),
         new THREE.MeshBasicMaterial({
-          color: 0xffb824,
+          color: auraColor,
           transparent: true,
           opacity: 0.56,
           side: THREE.DoubleSide,
@@ -814,45 +1147,91 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       kingAura.position.y = 0.03;
       root.add(kingAura);
 
-      // Sturdy legs & armored greaves
-      addBox(leftLeg, 0.18, 0.28, 0.24, -0.18, 0.14, -0.04, furDark, hitCollector);
-      addBox(rightLeg, 0.18, 0.28, 0.24, 0.18, 0.14, -0.04, furDark, hitCollector);
+      // 4 Articulated War-Bear Legs!
+      const bFL = new THREE.Group();
+      bFL.position.set(-0.34, 0.48, 0.42);
+      addBox(bFL, 0.24, 0.48, 0.26, 0, -0.24, 0, bearDark, hitCollector);
+      addBox(bFL, 0.26, 0.1, 0.3, 0, -0.44, 0.06, 0x241810, hitCollector);
+      body.add(bFL);
 
-      // Broad regal torso with golden chestplate, cream belly & emerald forest cape
-      addBox(body, 0.52, 0.48, 0.56, 0, 0.46, 0, furMain, hitCollector);
-      addBox(body, 0.38, 0.34, 0.48, 0, 0.4, 0.08, bellyCream, hitCollector);
-      addBox(body, 0.56, 0.16, 0.58, 0, 0.62, 0.02, furGold, hitCollector);
-      addBox(body, 0.52, 0.62, 0.1, 0, 0.46, -0.32, capeGreen, hitCollector);
+      const bFR = new THREE.Group();
+      bFR.position.set(0.34, 0.48, 0.42);
+      addBox(bFR, 0.24, 0.48, 0.26, 0, -0.24, 0, bearDark, hitCollector);
+      addBox(bFR, 0.26, 0.1, 0.3, 0, -0.44, 0.06, 0x241810, hitCollector);
+      body.add(bFR);
 
-      // Left paw holding a buckler acorn-shield
-      addBox(body, 0.14, 0.28, 0.16, -0.32, 0.42, 0.16, furDark, hitCollector);
-      addBox(body, 0.1, 0.34, 0.3, -0.4, 0.46, 0.24, furGold, hitCollector);
+      const bBL = new THREE.Group();
+      bBL.position.set(-0.34, 0.48, -0.44);
+      addBox(bBL, 0.26, 0.48, 0.28, 0, -0.24, 0, bearDark, hitCollector);
+      addBox(bBL, 0.26, 0.1, 0.3, 0, -0.44, 0.05, 0x241810, hitCollector);
+      body.add(bBL);
 
-      // Fierce royal squirrel head, pointed ears, blazing amber eyes & Golden Acorn Crown!
-      addBox(body, 0.42, 0.36, 0.38, 0, 0.86, 0.18, furMain, hitCollector);
-      addBox(body, 0.3, 0.18, 0.24, 0, 0.78, 0.36, bellyCream, hitCollector);
-      addBox(body, 0.1, 0.08, 0.08, 0, 0.82, 0.48, 0x1c120e, hitCollector);
-      addBox(body, 0.11, 0.2, 0.1, -0.16, 1.1, 0.14, furMain, hitCollector);
-      addBox(body, 0.11, 0.2, 0.1, 0.16, 1.1, 0.14, furMain, hitCollector);
-      addBox(body, 0.08, 0.07, 0.06, -0.12, 0.9, 0.36, 0xffd166, undefined, 0xffb824, 2.6);
-      addBox(body, 0.08, 0.07, 0.06, 0.12, 0.9, 0.36, 0xffd166, undefined, 0xffb824, 2.6);
-      // Glowing Golden Acorn Coronet Crown
-      addBossCrown(body, BOSS_CROWN_SPECS.squirrel_king!, {
+      const bBR = new THREE.Group();
+      bBR.position.set(0.34, 0.48, -0.44);
+      addBox(bBR, 0.26, 0.48, 0.28, 0, -0.24, 0, bearDark, hitCollector);
+      addBox(bBR, 0.26, 0.1, 0.3, 0, -0.44, 0.05, 0x241810, hitCollector);
+      body.add(bBR);
+      mountLegs = [bFL, bFR, bBL, bBR];
+
+      // Hulking War-Bear Torso, Armored Saddle & Harness
+      addBox(body, 0.86, 0.62, 1.18, 0, 0.66, 0, bearFur, hitCollector);
+      addBox(body, 0.9, 0.18, 0.64, 0, 0.92, -0.04, isAllyKing ? 0x1d6b3c : 0x6b2814, hitCollector);
+      addBox(body, 0.72, 0.14, 0.54, 0, 1.0, -0.06, furGold, hitCollector);
+
+      // Articulated War-Bear Head, Snout, Ears & Glowing Eyes
+      const bearHead = new THREE.Group();
+      bearHead.position.set(0, 0.82, 0.68);
+      addBox(bearHead, 0.56, 0.48, 0.48, 0, 0, 0.1, bearFur, hitCollector);
+      addBox(bearHead, 0.34, 0.24, 0.28, 0, -0.08, 0.38, bearSnout, hitCollector);
+      addBox(bearHead, 0.14, 0.1, 0.1, 0, -0.02, 0.52, 0x17100c, hitCollector);
+      addBox(bearHead, 0.14, 0.14, 0.1, -0.22, 0.26, 0.06, bearDark, hitCollector);
+      addBox(bearHead, 0.14, 0.14, 0.1, 0.22, 0.26, 0.06, bearDark, hitCollector);
+      addBox(bearHead, 0.09, 0.07, 0.06, -0.14, 0.06, 0.34, eyeGlow, undefined, auraColor, 2.2);
+      addBox(bearHead, 0.09, 0.07, 0.06, 0.14, 0.06, 0.34, eyeGlow, undefined, auraColor, 2.2);
+      body.add(bearHead);
+      mountHead = bearHead;
+
+      // Large-Headed, Bearded Sovereign Squirrel King Rider seated atop the War-Bear!
+      const rider = new THREE.Group();
+      rider.position.set(0, 1.02, -0.02);
+      body.add(rider);
+      riderGroup = rider;
+
+      // Squirrel King torso, golden chestplate, cream belly & emerald cape
+      addBox(rider, 0.46, 0.44, 0.44, 0, 0.28, 0, furMain, hitCollector);
+      addBox(rider, 0.34, 0.32, 0.42, 0, 0.24, 0.06, bellyCream, hitCollector);
+      addBox(rider, 0.52, 0.14, 0.48, 0, 0.44, 0.02, furGold, hitCollector);
+      addBox(rider, 0.5, 0.62, 0.1, 0, 0.24, -0.28, capeGreen, hitCollector);
+
+      // LARGE Royal Squirrel Head + Full Sculpted Royal Beard + Golden Acorn Coronet Crown!
+      addBox(rider, 0.56, 0.5, 0.5, 0, 0.78, 0.08, furMain, hitCollector);
+      addBox(rider, 0.4, 0.22, 0.26, 0, 0.68, 0.32, bellyCream, hitCollector);
+      addBox(rider, 0.12, 0.09, 0.09, 0, 0.74, 0.46, 0x1c120e, hitCollector);
+      // Full Flowing Royal Squirrel Beard & Mustache!
+      addBox(rider, 0.44, 0.14, 0.22, 0, 0.6, 0.34, 0xe8dec5, hitCollector);
+      addBox(rider, 0.36, 0.28, 0.2, 0, 0.44, 0.32, 0xd9ccb0, hitCollector);
+      addBox(rider, 0.24, 0.18, 0.16, 0, 0.26, 0.3, 0xc7b897, hitCollector);
+      // Tall pointed squirrel ears & blazing eyes
+      addBox(rider, 0.13, 0.24, 0.11, -0.22, 1.08, 0.06, furMain, hitCollector);
+      addBox(rider, 0.13, 0.24, 0.11, 0.22, 1.08, 0.06, furMain, hitCollector);
+      addBox(rider, 0.1, 0.08, 0.06, -0.15, 0.84, 0.34, eyeGlow, undefined, auraColor, 2.7);
+      addBox(rider, 0.1, 0.08, 0.06, 0.15, 0.84, 0.34, eyeGlow, undefined, auraColor, 2.7);
+      addBossCrown(rider, BOSS_CROWN_SPECS.squirrel_king!, {
         y: 1.05,
-        z: 0.18,
+        z: 0.08,
         bandColor: furGold,
         spireColor: 0xffe478,
         gemColors: [0xffb824, 0x8df078, 0xffd166],
       });
 
-      // Massive towering golden-tipped bushy royal tail!
-      addBox(body, 0.3, 0.3, 0.3, 0, 0.44, -0.44, furDark, hitCollector);
-      addBox(body, 0.42, 0.44, 0.36, 0, 0.74, -0.58, furMain, hitCollector);
-      addBox(body, 0.48, 0.52, 0.42, 0, 1.12, -0.56, 0xc76832, hitCollector);
-      addBox(body, 0.42, 0.38, 0.44, 0, 1.44, -0.34, furGold, undefined, 0xffaa22, 0.45);
+      // Massive towering golden-tipped bushy royal squirrel tail curving behind the saddle!
+      addBox(rider, 0.3, 0.3, 0.3, 0, 0.28, -0.38, furDark, hitCollector);
+      addBox(rider, 0.42, 0.44, 0.36, 0, 0.58, -0.52, furMain, hitCollector);
+      addBox(rider, 0.48, 0.52, 0.42, 0, 0.96, -0.5, 0xc76832, hitCollector);
+      addBox(rider, 0.42, 0.38, 0.44, 0, 1.28, -0.28, furGold, undefined, 0xffaa22, 0.45);
 
-      // Golden Acorn Scepter / War-Mace in weaponPivot
-      weaponPivot.position.set(0.34, 0.62, 0.18);
+      // Golden Acorn Scepter / War-Mace in weaponPivot (mounted at rider's shoulder height)
+      weaponPivot.position.set(0.38, 1.48, 0.14);
       addBox(weaponPivot, 0.09, 1.22, 0.09, 0, 0.24, 0.16, PALETTE.woodDark, hitCollector);
       addBox(weaponPivot, 0.32, 0.34, 0.32, 0, 0.88, 0.16, 0xffb824, undefined, 0xffaa22, 2.0);
       addBox(weaponPivot, 0.38, 0.14, 0.38, 0, 1.06, 0.16, furDark, hitCollector);
@@ -1409,97 +1788,244 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
       break;
     }
 
-    case 'champion':
+    case 'champion': {
+      addBox(leftLeg, 0.2, 0.4, 0.22, -0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
+      addBox(rightLeg, 0.2, 0.4, 0.22, 0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
+      addBox(body, 0.6, 0.64, 0.42, 0, 0.7, 0, PALETTE.championArmor, hitCollector);
+      addBox(body, 0.24, 0.24, 0.34, -0.4, 0.94, 0, PALETTE.knightTrim, hitCollector);
+      addBox(body, 0.24, 0.24, 0.34, 0.4, 0.94, 0, PALETTE.knightTrim, hitCollector);
+      addBox(body, 0.56, 0.86, 0.1, 0, 0.62, -0.26, PALETTE.championCape, hitCollector);
+      addBox(body, 0.36, 0.36, 0.36, 0, 1.2, 0, PALETTE.championArmor, hitCollector);
+      addBossCrown(body, BOSS_CROWN_SPECS.champion!, {
+        y: 1.38,
+        z: 0,
+        bandColor: PALETTE.steelBright,
+        spireColor: PALETTE.kingGold,
+        gemColors: [PALETTE.kingGold, PALETTE.kingGold],
+        velvetColor: 0x521218,
+      });
+      weaponPivot.position.set(0.42, 0.78, 0.12);
+      addBox(weaponPivot, 0.13, 1.28, 0.16, 0, 0.52, 0.22, PALETTE.steelBright, hitCollector);
+      addBox(weaponPivot, 0.4, 0.1, 0.14, 0, -0.04, 0.22, PALETTE.kingGold, hitCollector);
+      break;
+    }
+
     case 'king':
     case 'king_fire':
     case 'king_ice':
     case 'king_lightning':
-    case 'omniking': {
-      const isOmni = kind === 'omniking';
-      const isKing = kind !== 'champion';
+    case 'omniking':
+    case 'ally_king':
+    case 'ally_king_fire':
+    case 'ally_king_ice':
+    case 'ally_king_lightning':
+    case 'ally_omniking': {
+      // Mounted Sovereign Kings (and Zombified King Lieutenants on undead Warhorses with decayed pale-green skin & emerald eyes!)
+      const isZombieKing =
+        kind === 'ally_king' ||
+        kind === 'ally_king_fire' ||
+        kind === 'ally_king_ice' ||
+        kind === 'ally_king_lightning' ||
+        kind === 'ally_omniking' ||
+        faction === 'player';
+      const baseKind =
+        kind === 'ally_omniking'
+          ? 'omniking'
+          : kind === 'ally_king_fire'
+            ? 'king_fire'
+            : kind === 'ally_king_ice'
+              ? 'king_ice'
+              : kind === 'ally_king_lightning'
+                ? 'king_lightning'
+                : kind === 'ally_king'
+                  ? 'king'
+                  : kind;
+      const isOmni = baseKind === 'omniking';
       const armor =
-        kind === 'king_fire'
-          ? 0x7c251d
-          : kind === 'king_ice'
-            ? 0x4f7694
-            : kind === 'king_lightning'
-              ? 0x483f78
+        baseKind === 'king_fire'
+          ? isZombieKing ? 0x45201e : 0x7c251d
+          : baseKind === 'king_ice'
+            ? isZombieKing ? 0x2f4d57 : 0x4f7694
+            : baseKind === 'king_lightning'
+              ? isZombieKing ? 0x322d4d : 0x483f78
               : isOmni
-                ? 0x1d1924
-                : isKing
-                  ? PALETTE.kingGold
-                  : PALETTE.championArmor;
+                ? 0x181c1d
+                : isZombieKing ? 0x5c5b3e : PALETTE.kingGold;
       const trim =
-        kind === 'king_fire'
-          ? 0xff7b29
-          : kind === 'king_ice'
-            ? 0x7ce8ff
-            : kind === 'king_lightning'
-              ? 0xc68aff
-              : isOmni
-                ? 0xf2c14e
-                : isKing
-                  ? PALETTE.kingCape
-                  : PALETTE.knightTrim;
+        isZombieKing
+          ? PALETTE.necroGlow
+          : baseKind === 'king_fire'
+            ? 0xff7b29
+            : baseKind === 'king_ice'
+              ? 0x7ce8ff
+              : baseKind === 'king_lightning'
+                ? 0xc68aff
+                : isOmni
+                  ? 0xf2c14e
+                  : PALETTE.kingCape;
       const cape =
-        kind === 'king_fire'
-          ? 0x8f1d14
-          : kind === 'king_ice'
-            ? 0x26445e
-            : kind === 'king_lightning'
-              ? 0x2a1f4d
-              : isOmni
-                ? 0x5c1124
-                : isKing
-                  ? PALETTE.kingCape
-                  : PALETTE.championCape;
+        isZombieKing
+          ? 0x1a422b
+          : baseKind === 'king_fire'
+            ? 0x8f1d14
+            : baseKind === 'king_ice'
+              ? 0x26445e
+              : baseKind === 'king_lightning'
+                ? 0x2a1f4d
+                : isOmni
+                  ? 0x5c1124
+                  : PALETTE.kingCape;
       const crownGlow =
-        kind === 'king_fire'
-          ? 0xff6b24
-          : kind === 'king_ice'
-            ? 0x7beeff
-            : kind === 'king_lightning'
+        isZombieKing
+          ? PALETTE.necroGlow
+          : baseKind === 'king_fire'
+            ? 0xff6b24
+            : baseKind === 'king_ice'
+              ? 0x7beeff
+              : baseKind === 'king_lightning'
+                ? 0xb78cff
+                : isOmni
+                  ? 0xffe484
+                  : PALETTE.kingGold;
+      const horseCoat = isZombieKing
+        ? 0x29332b
+        : baseKind === 'king_fire'
+          ? 0x2b1512
+          : baseKind === 'king_ice'
+            ? 0xdcebf7
+            : baseKind === 'king_lightning'
+              ? 0x242842
+              : isOmni
+                ? 0x15121d
+                : 0x593a24;
+      const horseMane = isZombieKing
+        ? PALETTE.necroGlow
+        : baseKind === 'king_fire'
+          ? 0xff5a18
+          : baseKind === 'king_ice'
+            ? 0x7ce8ff
+            : baseKind === 'king_lightning'
               ? 0xb78cff
               : isOmni
-                ? 0xffe484
-                : PALETTE.kingGold;
+                ? 0xffe07a
+                : 0x24170f;
+      const beardColor = isZombieKing
+        ? 0x627364
+        : baseKind === 'king_fire'
+          ? 0x6e2618
+          : baseKind === 'king_ice'
+            ? 0xe8f6ff
+            : baseKind === 'king_lightning'
+              ? 0xc8d2e8
+              : isOmni
+                ? 0xf7efe0
+                : 0x8c7a66;
+      const skinTone = isZombieKing ? 0x7c9c78 : baseKind === 'king_ice' ? 0xcfdce8 : 0xdcb898;
 
-      if (isKing) {
-        const kingAura = new THREE.Mesh(
-          new THREE.RingGeometry(0.62, 0.82, 24),
-          new THREE.MeshBasicMaterial({
-            color: crownGlow,
-            transparent: true,
-            opacity: isOmni ? 0.65 : 0.45,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          })
-        );
-        kingAura.rotation.x = -Math.PI / 2;
-        kingAura.position.y = 0.03;
-        root.add(kingAura);
-      }
+      const kingAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.76, 0.98, 24),
+        new THREE.MeshBasicMaterial({
+          color: crownGlow,
+          transparent: true,
+          opacity: isOmni ? 0.65 : 0.45,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      kingAura.rotation.x = -Math.PI / 2;
+      kingAura.position.y = 0.03;
+      root.add(kingAura);
 
-      addBox(leftLeg, 0.2, 0.4, 0.22, -0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
-      addBox(rightLeg, 0.2, 0.4, 0.22, 0.15, 0.2, 0, PALETTE.ironDark, hitCollector);
-      addBox(body, 0.6, 0.64, 0.42, 0, 0.7, 0, armor, hitCollector);
-      addBox(body, 0.24, 0.24, 0.34, -0.4, 0.94, 0, trim, hitCollector);
-      addBox(body, 0.24, 0.24, 0.34, 0.4, 0.94, 0, trim, hitCollector);
-      // Flowing royal cape
-      addBox(body, 0.56, 0.86, 0.1, 0, 0.62, -0.26, cape, hitCollector);
-      // Helm + Varied-Size Boss / Sovereign King / GIANT Omniking Crown!
-      addBox(body, 0.36, 0.36, 0.36, 0, 1.2, 0, armor, hitCollector);
-      const royalCrownSpec = BOSS_CROWN_SPECS[kind] ?? BOSS_CROWN_SPECS.champion!;
-      addBossCrown(body, royalCrownSpec, {
-        y: 1.38,
-        z: 0,
-        bandColor: isOmni ? 0xffe07a : isKing ? PALETTE.kingGold : PALETTE.steelBright,
+      // 4 Articulated Warhorse Legs (galloping cycle animated in engine.ts!)
+      const hFL = new THREE.Group();
+      hFL.position.set(-0.24, 0.66, 0.48);
+      addBox(hFL, 0.16, 0.62, 0.18, 0, -0.31, 0, horseCoat, hitCollector);
+      addBox(hFL, 0.18, 0.14, 0.2, 0, -0.58, 0.02, 0x1a1718, hitCollector);
+      body.add(hFL);
+
+      const hFR = new THREE.Group();
+      hFR.position.set(0.24, 0.66, 0.48);
+      addBox(hFR, 0.16, 0.62, 0.18, 0, -0.31, 0, horseCoat, hitCollector);
+      addBox(hFR, 0.18, 0.14, 0.2, 0, -0.58, 0.02, 0x1a1718, hitCollector);
+      body.add(hFR);
+
+      const hBL = new THREE.Group();
+      hBL.position.set(-0.24, 0.66, -0.48);
+      addBox(hBL, 0.17, 0.62, 0.2, 0, -0.31, 0, horseCoat, hitCollector);
+      addBox(hBL, 0.18, 0.14, 0.2, 0, -0.58, 0.02, 0x1a1718, hitCollector);
+      body.add(hBL);
+
+      const hBR = new THREE.Group();
+      hBR.position.set(0.24, 0.66, -0.48);
+      addBox(hBR, 0.17, 0.62, 0.2, 0, -0.31, 0, horseCoat, hitCollector);
+      addBox(hBR, 0.18, 0.14, 0.2, 0, -0.58, 0.02, 0x1a1718, hitCollector);
+      body.add(hBR);
+      mountLegs = [hFL, hFR, hBL, hBR];
+
+      // Armored Warhorse Barrel, Barding Caparison, Saddle & Flowing Tail
+      addBox(body, 0.66, 0.52, 1.32, 0, 0.84, 0, horseCoat, hitCollector);
+      addBox(body, 0.72, 0.44, 0.96, 0, 0.78, 0, cape, hitCollector);
+      addBox(body, 0.74, 0.1, 0.98, 0, 0.58, 0, trim, hitCollector);
+      addBox(body, 0.56, 0.14, 0.52, 0, 1.12, -0.04, 0x3b2416, hitCollector);
+      // Swishing horse tail
+      addBox(body, 0.14, 0.48, 0.16, 0, 0.78, -0.74, horseMane, hitCollector);
+
+      // Articulated Warhorse Neck, Armored Chamfron Head, Ears, Mane & Glowing Eyes!
+      const hHead = new THREE.Group();
+      hHead.position.set(0, 1.06, 0.58);
+      addBox(hHead, 0.3, 0.52, 0.34, 0, 0.22, 0.08, horseCoat, hitCollector);
+      addBox(hHead, 0.1, 0.54, 0.14, 0, 0.24, -0.08, horseMane, hitCollector);
+      addBox(hHead, 0.32, 0.3, 0.52, 0, 0.46, 0.28, horseCoat, hitCollector);
+      addBox(hHead, 0.34, 0.12, 0.34, 0, 0.56, 0.32, armor, hitCollector);
+      addBox(hHead, 0.08, 0.16, 0.08, -0.11, 0.68, 0.14, horseCoat, hitCollector);
+      addBox(hHead, 0.08, 0.16, 0.08, 0.11, 0.68, 0.14, horseCoat, hitCollector);
+      addBox(hHead, 0.06, 0.06, 0.06, -0.16, 0.5, 0.34, crownGlow, undefined, crownGlow, 2.4);
+      addBox(hHead, 0.06, 0.06, 0.06, 0.16, 0.5, 0.34, crownGlow, undefined, crownGlow, 2.4);
+      body.add(hHead);
+      mountHead = hHead;
+
+      // Realistic Sovereign King Rider seated proudly in the Warhorse Saddle!
+      const rider = new THREE.Group();
+      rider.position.set(0, 1.14, -0.04);
+      body.add(rider);
+      riderGroup = rider;
+
+      // Rider armored boots gripping stirrups
+      addBox(rider, 0.16, 0.4, 0.2, -0.36, -0.04, 0.08, PALETTE.ironDark, hitCollector);
+      addBox(rider, 0.16, 0.4, 0.2, 0.36, -0.04, 0.08, PALETTE.ironDark, hitCollector);
+      // Realistic broad armored torso, layered royal cape, left shield-arm & pauldrons
+      addBox(rider, 0.58, 0.64, 0.4, 0, 0.36, 0, armor, hitCollector);
+      addBox(rider, 0.24, 0.24, 0.34, -0.4, 0.6, 0, trim, hitCollector);
+      addBox(rider, 0.24, 0.24, 0.34, 0.4, 0.6, 0, trim, hitCollector);
+      addBox(rider, 0.16, 0.44, 0.18, -0.4, 0.32, 0.1, armor, hitCollector);
+      addBox(rider, 0.58, 0.92, 0.1, 0, 0.26, -0.26, cape, hitCollector);
+
+      // LARGE Sculpted King Head + Detailed Face + Full Flowing Royal Beard + Grand Crown!
+      addBox(rider, 0.54, 0.52, 0.5, 0, 0.96, 0.04, skinTone, hitCollector);
+      // Brow ridge, nose & blazing royal eyes
+      addBox(rider, 0.48, 0.09, 0.1, 0, 1.08, 0.28, beardColor, hitCollector);
+      addBox(rider, 0.1, 0.12, 0.12, 0, 0.96, 0.31, skinTone, hitCollector);
+      addBox(rider, 0.1, 0.07, 0.06, -0.14, 1.01, 0.29, crownGlow, undefined, crownGlow, 2.5);
+      addBox(rider, 0.1, 0.07, 0.06, 0.14, 1.01, 0.29, crownGlow, undefined, crownGlow, 2.5);
+      // Side locks of royal hair framing the large head
+      addBox(rider, 0.12, 0.42, 0.42, -0.28, 0.94, -0.02, beardColor, hitCollector);
+      addBox(rider, 0.12, 0.42, 0.42, 0.28, 0.94, -0.02, beardColor, hitCollector);
+      addBox(rider, 0.56, 0.44, 0.14, 0, 0.96, -0.22, beardColor, hitCollector);
+      // Full Tiered Sculpted Royal Beard & Mustache cascading over the cuirass!
+      addBox(rider, 0.46, 0.14, 0.18, 0, 0.84, 0.28, beardColor, hitCollector);
+      addBox(rider, 0.44, 0.3, 0.2, 0, 0.66, 0.27, beardColor, hitCollector);
+      addBox(rider, 0.34, 0.26, 0.18, 0, 0.44, 0.25, beardColor, hitCollector);
+      addBox(rider, 0.2, 0.18, 0.14, 0, 0.26, 0.23, trim, undefined, crownGlow, isOmni ? 1.1 : 0.45);
+
+      const royalCrownSpec = BOSS_CROWN_SPECS[baseKind] ?? BOSS_CROWN_SPECS.king!;
+      addBossCrown(rider, royalCrownSpec, {
+        y: 1.24,
+        z: 0.04,
+        bandColor: isOmni ? 0xffe07a : PALETTE.kingGold,
         spireColor: crownGlow,
         gemColors: isOmni
           ? [0xffe07a, 0xff6b24, 0x7beeff, 0xc68aff]
-          : isKing
-            ? [crownGlow, 0xffe89e]
-            : [PALETTE.kingGold, crownGlow],
+          : [crownGlow, 0xffe89e],
         velvetColor:
           kind === 'king_ice'
             ? 0x15354f
@@ -1507,28 +2033,221 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
               ? 0x2a1852
               : 0x521218,
       });
+
       if (isOmni) {
-        // Floating tri-elemental sovereign crystals flanking the Omniking's shoulders & Giant Crown!
-        addBox(body, 0.2, 0.28, 0.2, -0.72, 1.62, 0.05, 0xff6b24, undefined, 0xff6b24, 2.5);
-        addBox(body, 0.2, 0.28, 0.2, 0.72, 1.62, 0.05, 0x7beeff, undefined, 0x7beeff, 2.5);
-        addBox(body, 0.22, 0.3, 0.22, 0, 2.66, -0.04, 0xc68aff, undefined, 0xc68aff, 2.7);
+        // Floating tri-elemental sovereign crystals flanking The Omniking's shoulders & Giant Crown!
+        addBox(rider, 0.2, 0.28, 0.2, -0.78, 1.48, 0.06, 0xff6b24, undefined, 0xff6b24, 2.5);
+        addBox(rider, 0.2, 0.28, 0.2, 0.78, 1.48, 0.06, 0x7beeff, undefined, 0x7beeff, 2.5);
+        addBox(rider, 0.22, 0.3, 0.22, 0, 2.54, 0, 0xc68aff, undefined, 0xc68aff, 2.7);
       }
-      // Greatsword (elementally infused for Kings & Omniking)
-      weaponPivot.position.set(0.42, 0.78, 0.12);
+
+      // Elemental Sovereign Greatsword held high from the saddle!
+      weaponPivot.position.set(0.46, 1.66, 0.1);
       addBox(
         weaponPivot,
         0.13,
-        isOmni ? 1.5 : 1.28,
+        isOmni ? 1.58 : 1.34,
         0.16,
         0,
-        0.52,
+        0.54,
         0.22,
-        isKing ? crownGlow : PALETTE.steelBright,
-        isKing ? undefined : hitCollector,
-        isKing ? crownGlow : 0x000000,
-        isKing ? 1.3 : 0
+        crownGlow,
+        undefined,
+        crownGlow,
+        1.35
       );
-      addBox(weaponPivot, 0.4, 0.1, 0.14, 0, -0.04, 0.22, PALETTE.kingGold, hitCollector);
+      addBox(weaponPivot, 0.42, 0.1, 0.14, 0, -0.04, 0.22, PALETTE.kingGold, hitCollector);
+      break;
+    }
+
+    case 'spider':
+    case 'ally_spider': {
+      const isZombieSpider = kind === 'ally_spider';
+      const carapace = isZombieSpider ? 0x2a4534 : 0x1c1721;
+      const abdomenCol = isZombieSpider ? 0x3b6344 : 0x2c1b2e;
+      const stripeCol = isZombieSpider ? PALETTE.necroGlow : 0xb82038;
+      const eyeCol = isZombieSpider ? PALETTE.necroGlow : 0xff2e44;
+
+      if (isZombieSpider) {
+        const spiderAura = new THREE.Mesh(
+          new THREE.RingGeometry(0.44, 0.58, 16),
+          new THREE.MeshBasicMaterial({
+            color: PALETTE.necroGlow,
+            transparent: true,
+            opacity: 0.42,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        spiderAura.rotation.x = -Math.PI / 2;
+        spiderAura.position.y = 0.03;
+        root.add(spiderAura);
+      }
+
+      // Bulbous spider abdomen + hourglass/necrotic marking + cephalothorax head
+      addBox(body, 0.54, 0.36, 0.6, 0, 0.46, -0.28, abdomenCol, hitCollector);
+      addBox(body, 0.24, 0.08, 0.28, 0, 0.65, -0.28, stripeCol, undefined, stripeCol, isZombieSpider ? 1.7 : 0.9);
+      addBox(body, 0.38, 0.26, 0.36, 0, 0.4, 0.2, carapace, hitCollector);
+      // 4 glowing spider eyes + venomous mandibles
+      addBox(body, 0.06, 0.06, 0.05, -0.1, 0.46, 0.38, eyeCol, undefined, eyeCol, 2.6);
+      addBox(body, 0.06, 0.06, 0.05, 0.1, 0.46, 0.38, eyeCol, undefined, eyeCol, 2.6);
+      addBox(body, 0.05, 0.05, 0.05, -0.04, 0.48, 0.39, eyeCol, undefined, eyeCol, 2.4);
+      addBox(body, 0.05, 0.05, 0.05, 0.04, 0.48, 0.39, eyeCol, undefined, eyeCol, 2.4);
+      addBox(body, 0.06, 0.14, 0.06, -0.09, 0.3, 0.42, isZombieSpider ? PALETTE.bone : 0xd9e0c5, hitCollector);
+      addBox(body, 0.06, 0.14, 0.06, 0.09, 0.3, 0.42, isZombieSpider ? PALETTE.bone : 0xd9e0c5, hitCollector);
+
+      // 8 articulated bent spider legs (4 left attached to leftLeg, 4 right attached to rightLeg so they scuttle!)
+      for (let li = 0; li < 4; li++) {
+        const lz = 0.24 - li * 0.17;
+        const lUpper = addBox(leftLeg, 0.34, 0.07, 0.07, -0.26, 0.24, lz, carapace, hitCollector);
+        lUpper.rotation.z = 0.42;
+        const lLower = addBox(leftLeg, 0.07, 0.42, 0.07, -0.44, 0.06, lz, carapace, hitCollector);
+        lLower.rotation.z = -0.22;
+
+        const rUpper = addBox(rightLeg, 0.34, 0.07, 0.07, 0.26, 0.24, lz, carapace, hitCollector);
+        rUpper.rotation.z = -0.42;
+        const rLower = addBox(rightLeg, 0.07, 0.42, 0.07, 0.44, 0.06, lz, carapace, hitCollector);
+        rLower.rotation.z = 0.22;
+      }
+      break;
+    }
+
+    case 'snake': {
+      // Slithering basic forest viper: S-curved emerald & ochre scales, raised hood head & red forked tongue!
+      const scaleDark = 0x2d5e2e;
+      const scaleLight = 0x5c9c3d;
+      const bellyCol = 0xc7b462;
+      // S-curved body segments hugging the ground
+      addBox(body, 0.16, 0.12, 0.26, -0.1, 0.08, -0.46, scaleDark, hitCollector);
+      addBox(body, 0.2, 0.14, 0.28, 0.08, 0.09, -0.22, scaleLight, hitCollector);
+      addBox(body, 0.22, 0.15, 0.28, -0.08, 0.1, 0.02, scaleDark, hitCollector);
+      addBox(body, 0.2, 0.18, 0.24, 0.04, 0.18, 0.22, scaleLight, hitCollector);
+      addBox(body, 0.16, 0.08, 0.22, 0.04, 0.14, 0.25, bellyCol, hitCollector);
+      // Raised viper head, glowing yellow eyes & flickering red tongue
+      addBox(body, 0.24, 0.16, 0.28, 0.02, 0.36, 0.34, scaleDark, hitCollector);
+      addBox(body, 0.05, 0.05, 0.05, -0.07, 0.41, 0.45, 0xffd147, undefined, 0xffd147, 2.2);
+      addBox(body, 0.05, 0.05, 0.05, 0.11, 0.41, 0.45, 0xffd147, undefined, 0xffd147, 2.2);
+      addBox(body, 0.04, 0.03, 0.18, 0.02, 0.33, 0.54, 0xff3b52, undefined, 0xff3b52, 1.5);
+      break;
+    }
+
+    case 'lumberjack': {
+      // Basic Forest Lumberjack: red-black plaid tunic, suspenders, fur cap, bushy beard & woodsman axe!
+      addBox(leftLeg, 0.17, 0.46, 0.18, 0, -0.23, 0, 0x2d3a4b, hitCollector);
+      addBox(rightLeg, 0.17, 0.46, 0.18, 0, -0.23, 0, 0x2d3a4b, hitCollector);
+      addBox(body, 0.48, 0.56, 0.3, 0, 0.78, 0, 0x992626, hitCollector);
+      addBox(body, 0.49, 0.12, 0.31, 0, 0.78, 0, 0x1c181a, hitCollector);
+      addBox(body, 0.07, 0.54, 0.32, -0.14, 0.78, 0, 0x3b2a1d, hitCollector);
+      addBox(body, 0.07, 0.54, 0.32, 0.14, 0.78, 0, 0x3b2a1d, hitCollector);
+      addBox(body, 0.34, 0.34, 0.34, 0, 1.24, 0, 0xd9b391, hitCollector);
+      // Bushy lumberjack beard & fur trapper hat
+      addBox(body, 0.36, 0.2, 0.24, 0, 1.12, 0.12, 0x4a2f1d, hitCollector);
+      addBox(body, 0.38, 0.16, 0.38, 0, 1.44, 0, 0x5c3a22, hitCollector);
+      addBox(body, 0.09, 0.18, 0.14, -0.2, 1.32, 0, 0x472d1b, hitCollector);
+      addBox(body, 0.09, 0.18, 0.14, 0.2, 1.32, 0, 0x472d1b, hitCollector);
+      // Woodsman chopping axe
+      weaponPivot.position.set(0.32, 0.92, 0.12);
+      addBox(weaponPivot, 0.08, 0.92, 0.08, 0, 0.22, 0.14, PALETTE.woodMuted, hitCollector);
+      addBox(weaponPivot, 0.06, 0.32, 0.28, 0, 0.58, 0.24, 0x9aa4b2, hitCollector);
+      break;
+    }
+
+    case 'goblin': {
+      // Hunched Cave Goblin: olive-green skin, big pointed ears, ragged hide tunic & spiked club/dagger!
+      const skin = 0x547d38;
+      const rag = 0x4f3a26;
+      addBox(leftLeg, 0.14, 0.36, 0.14, 0, -0.18, 0, skin, hitCollector);
+      addBox(rightLeg, 0.14, 0.36, 0.14, 0, -0.18, 0, skin, hitCollector);
+      addBox(body, 0.38, 0.42, 0.26, 0, 0.62, 0.04, rag, hitCollector);
+      addBox(body, 0.34, 0.32, 0.32, 0, 0.98, 0.1, skin, hitCollector);
+      // Wide pointed goblin ears, hooked nose & glowing yellow eyes
+      addBox(body, 0.24, 0.09, 0.08, -0.24, 1.02, 0.08, skin, hitCollector);
+      addBox(body, 0.24, 0.09, 0.08, 0.24, 1.02, 0.08, skin, hitCollector);
+      addBox(body, 0.08, 0.08, 0.14, 0, 0.95, 0.28, 0x466b2d, hitCollector);
+      addBox(body, 0.06, 0.05, 0.04, -0.08, 1.02, 0.26, 0xffe047, undefined, 0xffe047, 2.2);
+      addBox(body, 0.06, 0.05, 0.04, 0.08, 1.02, 0.26, 0xffe047, undefined, 0xffe047, 2.2);
+      weaponPivot.position.set(0.25, 0.72, 0.12);
+      addBox(weaponPivot, 0.09, 0.62, 0.09, 0, 0.16, 0.12, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.16, 0.24, 0.16, 0, 0.44, 0.14, 0x6b4f35, hitCollector);
+      break;
+    }
+
+    case 'ogre': {
+      // Huge, strong Cave Ogre mini-boss: massive olive-tan hulk, horned shoulder pads, tusks & spiked war-club!
+      const hide = 0x737d52;
+      const belly = 0x878f63;
+      const armor = 0x3b2c22;
+      addBox(leftLeg, 0.28, 0.52, 0.28, 0, -0.26, 0, hide, hitCollector);
+      addBox(rightLeg, 0.28, 0.52, 0.28, 0, -0.26, 0, hide, hitCollector);
+      addBox(body, 0.76, 0.72, 0.54, 0, 0.88, 0, hide, hitCollector);
+      addBox(body, 0.58, 0.5, 0.22, 0, 0.82, 0.24, belly, hitCollector);
+      addBox(body, 0.82, 0.22, 0.58, 0, 0.56, 0, armor, hitCollector);
+      addBox(body, 0.26, 0.28, 0.34, -0.46, 1.16, 0, armor, hitCollector);
+      addBox(body, 0.26, 0.28, 0.34, 0.46, 1.16, 0, armor, hitCollector);
+      // Heavy browed ogre head & lower jaw tusks
+      addBox(body, 0.44, 0.4, 0.42, 0, 1.44, 0.08, hide, hitCollector);
+      addBox(body, 0.08, 0.14, 0.08, -0.12, 1.32, 0.3, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.14, 0.08, 0.12, 1.32, 0.3, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.06, 0.05, -0.11, 1.48, 0.29, 0xff5238, undefined, 0xff5238, 2.2);
+      addBox(body, 0.08, 0.06, 0.05, 0.11, 1.48, 0.29, 0xff5238, undefined, 0xff5238, 2.2);
+      // Massive spiked tree-trunk war club
+      weaponPivot.position.set(0.5, 1.05, 0.14);
+      addBox(weaponPivot, 0.14, 1.15, 0.14, 0, 0.25, 0.16, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.3, 0.56, 0.3, 0, 0.72, 0.18, 0x523925, hitCollector);
+      addBox(weaponPivot, 0.42, 0.08, 0.08, 0, 0.78, 0.18, 0xb8c0cc, hitCollector);
+      addBox(weaponPivot, 0.08, 0.08, 0.42, 0, 0.64, 0.18, 0xb8c0cc, hitCollector);
+      break;
+    }
+
+    case 'goblin_king': {
+      // Colossal Goblin King Boss: regal tattered crimson cloak, jagged gold crown, huge pointed ears,
+      // tusks & a GIANT swinging double-bladed steel-and-gold War-Axe!
+      const skin = 0x4d7a32;
+      const cloak = 0x7c1c24;
+      const gold = PALETTE.kingGold;
+      const kingAura = new THREE.Mesh(
+        new THREE.RingGeometry(0.72, 0.96, 24),
+        new THREE.MeshBasicMaterial({
+          color: gold,
+          transparent: true,
+          opacity: 0.5,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      kingAura.rotation.x = -Math.PI / 2;
+      kingAura.position.y = 0.03;
+      root.add(kingAura);
+
+      addBox(leftLeg, 0.26, 0.48, 0.26, 0, -0.24, 0, 0x3b2c20, hitCollector);
+      addBox(rightLeg, 0.26, 0.48, 0.26, 0, -0.24, 0, 0x3b2c20, hitCollector);
+      addBox(body, 0.74, 0.7, 0.54, 0, 0.84, 0, 0x3c4048, hitCollector);
+      addBox(body, 0.78, 0.18, 0.58, 0, 0.58, 0, gold, hitCollector);
+      addBox(body, 0.64, 0.78, 0.14, 0, 0.8, -0.32, cloak, hitCollector);
+      // Large Goblin Monarch head, huge pointed ears, tusks & jagged gold crown
+      addBox(body, 0.52, 0.46, 0.48, 0, 1.42, 0.06, skin, hitCollector);
+      addBox(body, 0.38, 0.13, 0.1, -0.38, 1.48, 0.04, skin, hitCollector);
+      addBox(body, 0.38, 0.13, 0.1, 0.38, 1.48, 0.04, skin, hitCollector);
+      addBox(body, 0.08, 0.16, 0.08, -0.14, 1.26, 0.3, PALETTE.bone, hitCollector);
+      addBox(body, 0.08, 0.16, 0.08, 0.14, 1.26, 0.3, PALETTE.bone, hitCollector);
+      addBox(body, 0.1, 0.07, 0.06, -0.13, 1.48, 0.31, 0xffd147, undefined, 0xffd147, 2.5);
+      addBox(body, 0.1, 0.07, 0.06, 0.13, 1.48, 0.31, 0xffd147, undefined, 0xffd147, 2.5);
+      addBossCrown(body, BOSS_CROWN_SPECS.king!, {
+        y: 1.68,
+        z: 0.06,
+        bandColor: PALETTE.kingGold,
+        spireColor: 0xffe484,
+        gemColors: [0xff3864, 0x62e688, 0xffd166],
+        velvetColor: 0x7c1c24,
+      });
+
+      // GIANT Swinging Double-Bladed War-Axe on weaponPivot!
+      weaponPivot.position.set(0.54, 1.06, 0.14);
+      addBox(weaponPivot, 0.12, 1.68, 0.12, 0, 0.42, 0.18, PALETTE.woodDark, hitCollector);
+      addBox(weaponPivot, 0.18, 0.2, 0.18, 0, 1.18, 0.18, gold, hitCollector);
+      addBox(weaponPivot, 0.08, 0.68, 0.52, 0, 1.06, 0.42, 0xc8d2de, hitCollector);
+      addBox(weaponPivot, 0.08, 0.62, 0.44, 0, 1.06, -0.06, 0xa8b4c2, hitCollector);
+      addBox(weaponPivot, 0.1, 0.72, 0.08, 0, 1.06, 0.68, 0xffd166, undefined, 0xffb830, 1.4);
       break;
     }
   }
@@ -1544,6 +2263,9 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
         kind === 'skeleton_healer' ||
         kind === 'skeleton_brute' ||
         kind === 'skeleton_mage' ||
+        kind === 'skeleton_ghost' ||
+        kind === 'ally_bat' ||
+        kind === 'ally_spider' ||
         kind === 'apprentice_fire' ||
         kind === 'apprentice_ice' ||
         kind === 'apprentice_lightning' ||
@@ -1552,7 +2274,15 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
         kind === 'golem_blood' ||
         kind === 'ally_dragon_fire' ||
         kind === 'ally_dragon_ice' ||
-        kind === 'ally_dragon_lightning';
+        kind === 'ally_dragon_lightning' ||
+        kind === 'ally_squirrel_king' ||
+        kind === 'ally_king' ||
+        kind === 'ally_king_fire' ||
+        kind === 'ally_king_ice' ||
+        kind === 'ally_king_lightning' ||
+        kind === 'ally_omniking' ||
+        kind === 'ally_bear_king' ||
+        kind === 'ally_raccoon_king';
 
   let hpBarBg: THREE.Mesh | undefined;
   let hpBarFill: THREE.Mesh | undefined;
@@ -1562,6 +2292,7 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     kind !== 'champion' &&
     kind !== 'arcane_archmage' &&
     kind !== 'squirrel_king' &&
+    kind !== 'goblin_king' &&
     kind !== 'king' &&
     kind !== 'king_fire' &&
     kind !== 'king_ice' &&
@@ -1584,6 +2315,10 @@ export function buildUnitRig(kind: UnitKind, scale = 1, faction?: Faction): Unit
     rightLeg,
     leftWing,
     rightWing,
+    mountLegs,
+    mountHead,
+    riderGroup,
+    orbitRing,
     hpBarBg,
     hpBarFill,
     hitFlashMeshes: hitCollector.meshes,
@@ -2139,26 +2874,39 @@ export function buildMagicMissileSkullMesh(glowHex: number): THREE.Group {
 }
 
 /**
- * Builds a collectible 3D dropped Enemy Soul wisp pickup that fuels the Necromancer's Soul Meter.
+ * Builds a collectible 3D dropped Enemy Soul pickup themed to the enemy's tier & character:
+ * - basic ('wisp'): compact glowing octahedron wisp
+ * - elite ('crystal'): elongated diamond shard with orbiting energy ring
+ * - miniboss ('crown_orb'): radiant orb with crossed halo rings & floating elemental sparks
+ * - boss ('sovereign_core'): colossal multifaceted icosahedron core with twin halo rings & crown spires
  */
-export function buildEnemySoulDropMesh(value: number): {
+export function buildEnemySoulDropMesh(specOrValue: EnemySoulDropSpec | number): {
   root: THREE.Group;
   core: THREE.Mesh;
   ring: THREE.Mesh;
 } {
-  const isRich = value >= 2;
-  const primaryHex = value >= 6 ? 0xffe07a : isRich ? 0xdf78ff : 0x56f0c8;
-  const secondaryHex = isRich ? 0x8af0ff : 0xb8ffe8;
-  const scale = value >= 6 ? 1.35 : isRich ? 1.12 : 0.88;
+  const spec: EnemySoulDropSpec =
+    typeof specOrValue === 'number'
+      ? {
+          tier: specOrValue >= 8 ? 'boss' : specOrValue >= 4 ? 'miniboss' : specOrValue >= 2 ? 'elite' : 'basic',
+          value: specOrValue,
+          shape: specOrValue >= 8 ? 'sovereign_core' : specOrValue >= 4 ? 'crown_orb' : specOrValue >= 2 ? 'crystal' : 'wisp',
+          primaryHex: specOrValue >= 8 ? 0xffe07a : specOrValue >= 4 ? 0xffb830 : specOrValue >= 2 ? 0xc86bff : 0x56f0c8,
+          secondaryHex: specOrValue >= 4 ? 0xffffff : 0xb8ffe8,
+          cssColor: '#6df2cf',
+          scale: specOrValue >= 8 ? 1.6 : specOrValue >= 4 ? 1.35 : specOrValue >= 2 ? 1.12 : 0.86,
+        }
+      : specOrValue;
 
+  const { primaryHex, secondaryHex, scale, shape } = spec;
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.28 * scale, 0.44 * scale, 16),
+    new THREE.RingGeometry(0.26 * scale, 0.44 * scale, shape === 'sovereign_core' ? 24 : 16),
     new THREE.MeshBasicMaterial({
       color: primaryHex,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.65,
+      opacity: shape === 'wisp' ? 0.58 : 0.78,
       depthWrite: false,
     })
   );
@@ -2166,22 +2914,65 @@ export function buildEnemySoulDropMesh(value: number): {
   ring.position.y = 0.04;
   root.add(ring);
 
+  let coreGeo: THREE.BufferGeometry;
+  if (shape === 'sovereign_core') {
+    coreGeo = new THREE.IcosahedronGeometry(0.28 * scale, 0);
+  } else if (shape === 'crown_orb') {
+    coreGeo = new THREE.DodecahedronGeometry(0.25 * scale, 0);
+  } else if (shape === 'crystal') {
+    coreGeo = new THREE.OctahedronGeometry(0.23 * scale, 0);
+    coreGeo.scale(0.82, 1.48, 0.82);
+  } else {
+    coreGeo = new THREE.OctahedronGeometry(0.22 * scale, 0);
+  }
+
   const core = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.24 * scale, 0),
+    coreGeo,
     new THREE.MeshBasicMaterial({
       color: primaryHex,
       transparent: true,
       opacity: 0.94,
     })
   );
-  core.position.y = 0.62;
+  core.position.y = shape === 'sovereign_core' ? 0.84 : shape === 'crown_orb' ? 0.74 : 0.62;
   root.add(core);
 
   const inner = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.12 * scale, 0),
+    new THREE.OctahedronGeometry(0.11 * scale, 0),
     new THREE.MeshBasicMaterial({ color: secondaryHex })
   );
   core.add(inner);
+
+  if (shape === 'crystal' || shape === 'crown_orb' || shape === 'sovereign_core') {
+    const halo1 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32 * scale, 0.028 * scale, 6, 18),
+      new THREE.MeshBasicMaterial({ color: secondaryHex, transparent: true, opacity: 0.85 })
+    );
+    halo1.rotation.x = Math.PI / 3;
+    core.add(halo1);
+  }
+
+  if (shape === 'crown_orb' || shape === 'sovereign_core') {
+    const halo2 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38 * scale, 0.025 * scale, 6, 18),
+      new THREE.MeshBasicMaterial({ color: primaryHex, transparent: true, opacity: 0.8 })
+    );
+    halo2.rotation.y = Math.PI / 2;
+    halo2.rotation.x = -Math.PI / 4;
+    core.add(halo2);
+  }
+
+  if (shape === 'sovereign_core') {
+    // 3 vertical crown spire shards floating around Boss Souls!
+    const spireGeo = new THREE.ConeGeometry(0.06 * scale, 0.28 * scale, 4);
+    const spireMat = new THREE.MeshBasicMaterial({ color: secondaryHex });
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const sp = new THREE.Mesh(spireGeo, spireMat);
+      sp.position.set(Math.cos(a) * 0.26 * scale, 0.34 * scale, Math.sin(a) * 0.26 * scale);
+      core.add(sp);
+    }
+  }
 
   return { root, core, ring };
 }

@@ -77,6 +77,54 @@ export function routeWheelInput(deltaY: number, ctrlKey: boolean): WheelInputRou
     : { kind: 'none' };
 }
 
+export interface DirectSpellTrigger {
+  directSpellIndex: number | null;
+  directSpellCast: boolean;
+}
+
+/**
+ * Maps top-row `Digit1`–`Digit4` and `Numpad1`–`Numpad4` keyboard codes to the 4 spell slots (`0..3`).
+ */
+export function resolveSpellNumberKeyIndex(code: string): number | null {
+  switch (code) {
+    case 'Digit1':
+    case 'Numpad1':
+      return 0;
+    case 'Digit2':
+    case 'Numpad2':
+      return 1;
+    case 'Digit3':
+    case 'Numpad3':
+      return 2;
+    case 'Digit4':
+    case 'Numpad4':
+      return 3;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Pure direct spell trigger resolver for keyboard `1–4` quick-casting:
+ * - A fresh tap (`queuedIndex`) selects and immediately casts that spell even if released before the frame ticks.
+ * - Holding one or more spell keys continuously casts the most recently pressed held key (`heldOrder` tail).
+ */
+export function resolveDirectSpellTrigger(
+  queuedIndex: number | null,
+  heldOrder: readonly number[]
+): DirectSpellTrigger {
+  if (queuedIndex !== null && queuedIndex >= 0 && queuedIndex <= 3) {
+    return { directSpellIndex: queuedIndex, directSpellCast: true };
+  }
+  for (let i = heldOrder.length - 1; i >= 0; i--) {
+    const idx = heldOrder[i];
+    if (idx >= 0 && idx <= 3) {
+      return { directSpellIndex: idx, directSpellCast: true };
+    }
+  }
+  return { directSpellIndex: null, directSpellCast: false };
+}
+
 /**
  * Pure two-finger mobile pinch-to-zoom helper:
  * - Spreading fingers apart (currentDist > startDist) zooms IN (smaller frustum).

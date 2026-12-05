@@ -9,6 +9,9 @@ export type UnitKind =
   | 'skeleton_healer'
   | 'skeleton_brute'
   | 'skeleton_mage'
+  | 'skeleton_ghost'
+  | 'ally_bat'
+  | 'ally_spider'
   | 'apprentice_fire'
   | 'apprentice_ice'
   | 'apprentice_lightning'
@@ -18,18 +21,38 @@ export type UnitKind =
   | 'ally_dragon_fire'
   | 'ally_dragon_ice'
   | 'ally_dragon_lightning'
+  | 'ally_squirrel_king'
+  | 'ally_king'
+  | 'ally_king_fire'
+  | 'ally_king_ice'
+  | 'ally_king_lightning'
+  | 'ally_omniking'
+  | 'ally_bear_king'
+  | 'ally_raccoon_king'
   | 'militia'
   | 'archer'
   | 'crossbowman'
   | 'knight'
   | 'giant'
   | 'bear'
+  | 'bear_king'
+  | 'raccoon_king'
+  | 'polar_bear'
+  | 'yeti'
+  | 'lightning_eagle'
+  | 'fire_elemental'
   | 'squirrel'
   | 'squirrel_king'
   | 'bat'
   | 'flying_demon'
   | 'imp'
   | 'wolf'
+  | 'spider'
+  | 'snake'
+  | 'lumberjack'
+  | 'goblin'
+  | 'ogre'
+  | 'goblin_king'
   | 'chicken'
   | 'cleric'
   | 'mage'
@@ -69,7 +92,21 @@ export function isSkeletonKind(kind: UnitKind): kind is SkeletonKind | 'skeleton
 }
 
 export function isFlyingKind(kind: UnitKind): boolean {
-  return kind === 'bat' || kind === 'flying_demon';
+  return (
+    kind === 'bat' ||
+    kind === 'ally_bat' ||
+    kind === 'flying_demon' ||
+    kind === 'lightning_eagle' ||
+    kind === 'fire_elemental'
+  );
+}
+
+/**
+ * Friendly graveyard Skeleton Ghosts always aid the Necromancer in battle,
+ * but they are bound to the burial ground and can NEVER be recruited into the persistent roster.
+ */
+export function isRecruitableUnitKind(kind: UnitKind): boolean {
+  return kind !== 'skeleton_ghost';
 }
 
 export type DragonElement = 'fire' | 'ice' | 'lightning';
@@ -77,6 +114,7 @@ export type KingElement = 'fire' | 'ice' | 'lightning' | 'omni';
 export type TownTheme =
   | 'neutral'
   | 'mountain'
+  | 'cave'
   | 'fire'
   | 'ice'
   | 'lightning'
@@ -325,158 +363,279 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
   // Horde power & distribution hierarchy (left -> right):
   // basic skeleton < skeleton_archer < skeleton_healer < skeleton_brute < apprentice_*
   skeleton: {
-    maxHp: 46,
-    speed: 4.8,
+    maxHp: 76,
+    speed: 4.9,
     radius: 0.44,
-    damage: 10,
+    damage: 14,
     attackRange: 1.15,
-    attackCooldown: 0.9,
-    armor: 0,
+    attackCooldown: 0.86,
+    armor: 2,
     threatPriority: 1.0,
     scale: 0.94,
   },
   skeleton_archer: {
-    maxHp: 54,
-    speed: 4.45,
+    maxHp: 88,
+    speed: 4.55,
     radius: 0.44,
-    damage: 15,
+    damage: 20,
     attackRange: 10.6,
-    attackCooldown: 1.38,
-    armor: 0,
+    attackCooldown: 1.32,
+    armor: 2,
     threatPriority: 1.4,
     scale: 0.97,
   },
   skeleton_healer: {
-    maxHp: 68,
-    speed: 4.2,
+    maxHp: 108,
+    speed: 4.3,
     radius: 0.46,
-    damage: 12,
+    damage: 16,
     attackRange: 8.6,
-    attackCooldown: 1.75,
-    armor: 1,
+    attackCooldown: 1.65,
+    armor: 3,
     threatPriority: 2.0,
     scale: 1.02,
   },
   skeleton_brute: {
-    maxHp: 145,
-    speed: 3.85,
+    maxHp: 225,
+    speed: 3.95,
     radius: 0.58,
-    damage: 24,
+    damage: 33,
     attackRange: 1.5,
-    attackCooldown: 1.18,
-    armor: 5,
+    attackCooldown: 1.12,
+    armor: 8,
     threatPriority: 2.8,
     scale: 1.24,
   },
   skeleton_mage: {
-    maxHp: 62,
-    speed: 4.35,
+    maxHp: 98,
+    speed: 4.45,
     radius: 0.45,
-    damage: 18,
+    damage: 24,
     attackRange: 11.8,
-    attackCooldown: 1.65,
-    armor: 0,
+    attackCooldown: 1.58,
+    armor: 2,
     threatPriority: 2.4,
     scale: 1.0,
   },
-  apprentice_fire: {
-    maxHp: 195,
-    speed: 3.7,
-    radius: 0.54,
-    damage: 36,
-    attackRange: 11.4,
-    attackCooldown: 2.4,
+  skeleton_ghost: {
+    maxHp: 96,
+    speed: 5.1,
+    radius: 0.42,
+    damage: 19,
+    attackRange: 6.8,
+    attackCooldown: 1.32,
     armor: 3,
+    threatPriority: 1.6,
+    scale: 0.96,
+  },
+  ally_bat: {
+    maxHp: 64,
+    speed: 6.1,
+    radius: 0.36,
+    damage: 15,
+    attackRange: 1.35,
+    attackCooldown: 0.82,
+    armor: 1,
+    threatPriority: 1.3,
+    scale: 0.88,
+  },
+  ally_spider: {
+    maxHp: 118,
+    speed: 5.35,
+    radius: 0.48,
+    damage: 19,
+    attackRange: 1.35,
+    attackCooldown: 0.86,
+    armor: 3,
+    threatPriority: 2.1,
+    scale: 1.08,
+  },
+  apprentice_fire: {
+    maxHp: 285,
+    speed: 3.8,
+    radius: 0.54,
+    damage: 46,
+    attackRange: 11.4,
+    attackCooldown: 2.3,
+    armor: 5,
     threatPriority: 2.6,
     scale: 1.16,
   },
   apprentice_ice: {
-    maxHp: 205,
-    speed: 3.65,
+    maxHp: 300,
+    speed: 3.75,
     radius: 0.54,
-    damage: 28,
+    damage: 38,
     attackRange: 11.4,
-    attackCooldown: 2.45,
-    armor: 3,
+    attackCooldown: 2.35,
+    armor: 5,
     threatPriority: 2.6,
     scale: 1.16,
   },
   apprentice_lightning: {
-    maxHp: 190,
-    speed: 3.8,
+    maxHp: 280,
+    speed: 3.9,
     radius: 0.54,
-    damage: 32,
+    damage: 42,
     attackRange: 11.4,
-    attackCooldown: 2.0,
-    armor: 3,
+    attackCooldown: 1.9,
+    armor: 5,
     threatPriority: 2.6,
     scale: 1.16,
   },
   golem_clay: {
-    maxHp: 380,
-    speed: 3.3,
-    radius: 0.85,
-    damage: 20,
-    attackRange: 1.65,
-    attackCooldown: 1.3,
-    armor: 5,
+    maxHp: 520,
+    speed: 3.4,
+    radius: 1.05,
+    damage: 28,
+    attackRange: 1.85,
+    attackCooldown: 1.25,
+    armor: 8,
     threatPriority: 5.5,
-    scale: 1.55,
+    scale: 2.02,
   },
   golem_stone: {
-    maxHp: 310,
-    speed: 3.2,
-    radius: 0.85,
-    damage: 28,
-    attackRange: 1.8,
-    attackCooldown: 1.5,
-    armor: 6,
+    maxHp: 435,
+    speed: 3.3,
+    radius: 1.08,
+    damage: 38,
+    attackRange: 2.0,
+    attackCooldown: 1.45,
+    armor: 9,
     threatPriority: 3.8,
-    scale: 1.6,
+    scale: 2.08,
   },
   golem_blood: {
-    maxHp: 270,
-    speed: 4.1,
-    radius: 0.78,
-    damage: 32,
-    attackRange: 1.6,
-    attackCooldown: 1.0,
-    armor: 2,
+    maxHp: 385,
+    speed: 4.2,
+    radius: 0.98,
+    damage: 44,
+    attackRange: 1.8,
+    attackCooldown: 0.96,
+    armor: 5,
     threatPriority: 3.5,
-    scale: 1.48,
+    scale: 1.92,
   },
   ally_dragon_fire: {
-    maxHp: 690,
-    speed: 3.75,
-    radius: 1.32,
-    damage: 48,
-    attackRange: 3.0,
-    attackCooldown: 1.35,
-    armor: 7,
+    maxHp: 920,
+    speed: 3.85,
+    radius: 1.72,
+    damage: 62,
+    attackRange: 3.4,
+    attackCooldown: 1.3,
+    armor: 10,
     threatPriority: 6.4,
-    scale: 2.15,
+    scale: 3.01,
   },
   ally_dragon_ice: {
-    maxHp: 750,
-    speed: 3.6,
-    radius: 1.34,
-    damage: 42,
-    attackRange: 3.0,
-    attackCooldown: 1.4,
-    armor: 8,
+    maxHp: 1000,
+    speed: 3.7,
+    radius: 1.75,
+    damage: 55,
+    attackRange: 3.4,
+    attackCooldown: 1.35,
+    armor: 11,
     threatPriority: 6.4,
-    scale: 2.18,
+    scale: 3.05,
   },
   ally_dragon_lightning: {
-    maxHp: 660,
-    speed: 3.95,
-    radius: 1.3,
-    damage: 50,
-    attackRange: 3.0,
-    attackCooldown: 1.25,
-    armor: 6,
+    maxHp: 880,
+    speed: 4.05,
+    radius: 1.7,
+    damage: 65,
+    attackRange: 3.4,
+    attackCooldown: 1.2,
+    armor: 9,
     threatPriority: 6.4,
-    scale: 2.12,
+    scale: 2.97,
+  },
+  ally_squirrel_king: {
+    maxHp: 820,
+    speed: 4.55,
+    radius: 1.18,
+    damage: 52,
+    attackRange: 2.35,
+    attackCooldown: 1.15,
+    armor: 9,
+    threatPriority: 6.0,
+    scale: 2.28,
+  },
+  ally_king: {
+    maxHp: 900,
+    speed: 3.65,
+    radius: 1.05,
+    damage: 58,
+    attackRange: 2.8,
+    attackCooldown: 1.22,
+    armor: 10,
+    threatPriority: 6.1,
+    scale: 1.88,
+  },
+  ally_king_fire: {
+    maxHp: 960,
+    speed: 3.6,
+    radius: 1.08,
+    damage: 64,
+    attackRange: 2.9,
+    attackCooldown: 1.2,
+    armor: 11,
+    threatPriority: 6.2,
+    scale: 1.94,
+  },
+  ally_king_ice: {
+    maxHp: 1040,
+    speed: 3.4,
+    radius: 1.1,
+    damage: 60,
+    attackRange: 2.9,
+    attackCooldown: 1.25,
+    armor: 12,
+    threatPriority: 6.2,
+    scale: 1.96,
+  },
+  ally_king_lightning: {
+    maxHp: 920,
+    speed: 3.85,
+    radius: 1.06,
+    damage: 66,
+    attackRange: 2.9,
+    attackCooldown: 1.14,
+    armor: 10,
+    threatPriority: 6.2,
+    scale: 1.92,
+  },
+  ally_omniking: {
+    maxHp: 1350,
+    speed: 3.8,
+    radius: 1.22,
+    damage: 78,
+    attackRange: 3.2,
+    attackCooldown: 1.08,
+    armor: 14,
+    threatPriority: 6.6,
+    scale: 2.22,
+  },
+  ally_bear_king: {
+    maxHp: 860,
+    speed: 3.9,
+    radius: 1.15,
+    damage: 50,
+    attackRange: 2.3,
+    attackCooldown: 1.22,
+    armor: 9,
+    threatPriority: 6.0,
+    scale: 2.08,
+  },
+  ally_raccoon_king: {
+    maxHp: 720,
+    speed: 5.05,
+    radius: 0.84,
+    damage: 44,
+    attackRange: 9.4,
+    attackCooldown: 1.16,
+    armor: 6,
+    threatPriority: 5.8,
+    scale: 1.66,
   },
   militia: {
     maxHp: 52,
@@ -544,6 +703,72 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     threatPriority: 3.6,
     scale: 1.82,
   },
+  bear_king: {
+    maxHp: 1180,
+    speed: 3.7,
+    radius: 1.24,
+    damage: 44,
+    attackRange: 2.35,
+    attackCooldown: 1.25,
+    armor: 8,
+    threatPriority: 4.5,
+    scale: 2.25,
+  },
+  raccoon_king: {
+    maxHp: 880,
+    speed: 4.95,
+    radius: 0.86,
+    damage: 34,
+    attackRange: 9.2,
+    attackCooldown: 1.22,
+    armor: 5,
+    threatPriority: 4.4,
+    scale: 1.72,
+  },
+  polar_bear: {
+    maxHp: 560,
+    speed: 3.65,
+    radius: 1.0,
+    damage: 34,
+    attackRange: 2.0,
+    attackCooldown: 1.3,
+    armor: 5,
+    threatPriority: 3.5,
+    scale: 1.75,
+  },
+  yeti: {
+    maxHp: 1080,
+    speed: 3.45,
+    radius: 1.18,
+    damage: 42,
+    attackRange: 2.3,
+    attackCooldown: 1.38,
+    armor: 7,
+    threatPriority: 4.4,
+    scale: 2.15,
+  },
+  lightning_eagle: {
+    maxHp: 840,
+    speed: 5.4,
+    radius: 0.94,
+    damage: 34,
+    attackRange: 11.6,
+    attackCooldown: 1.48,
+    armor: 5,
+    threatPriority: 4.5,
+    scale: 1.88,
+  },
+  fire_elemental: {
+    maxHp: 320,
+    speed: 3.55,
+    radius: 0.64,
+    damage: 38,
+    attackRange: 13.8,
+    attackCooldown: 2.75,
+    armor: 3,
+    threatPriority: 3.8,
+    scale: 1.38,
+  },
   squirrel: {
     maxHp: 42,
     speed: 5.7,
@@ -556,15 +781,15 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     scale: 0.74,
   },
   squirrel_king: {
-    maxHp: 1320,
+    maxHp: 2450,
     speed: 4.55,
-    radius: 0.98,
-    damage: 40,
-    attackRange: 2.25,
-    attackCooldown: 1.2,
-    armor: 7,
-    threatPriority: 4.8,
-    scale: 1.9,
+    radius: 1.32,
+    damage: 48,
+    attackRange: 2.65,
+    attackCooldown: 1.15,
+    armor: 10,
+    threatPriority: 5.0,
+    scale: 2.62,
   },
   bat: {
     maxHp: 38,
@@ -609,6 +834,72 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     armor: 1,
     threatPriority: 2.2,
     scale: 1.02,
+  },
+  spider: {
+    maxHp: 96,
+    speed: 5.05,
+    radius: 0.48,
+    damage: 16,
+    attackRange: 1.35,
+    attackCooldown: 0.92,
+    armor: 2,
+    threatPriority: 2.4,
+    scale: 1.05,
+  },
+  snake: {
+    maxHp: 48,
+    speed: 4.85,
+    radius: 0.34,
+    damage: 10,
+    attackRange: 1.15,
+    attackCooldown: 0.9,
+    armor: 0,
+    threatPriority: 1.5,
+    scale: 0.9,
+  },
+  lumberjack: {
+    maxHp: 64,
+    speed: 3.15,
+    radius: 0.48,
+    damage: 13,
+    attackRange: 1.35,
+    attackCooldown: 1.12,
+    armor: 1,
+    threatPriority: 1.5,
+    scale: 1.0,
+  },
+  goblin: {
+    maxHp: 58,
+    speed: 4.75,
+    radius: 0.4,
+    damage: 13,
+    attackRange: 1.2,
+    attackCooldown: 0.88,
+    armor: 1,
+    threatPriority: 1.8,
+    scale: 0.86,
+  },
+  ogre: {
+    maxHp: 1380,
+    speed: 3.1,
+    radius: 1.24,
+    damage: 50,
+    attackRange: 2.55,
+    attackCooldown: 1.48,
+    armor: 9,
+    threatPriority: 4.6,
+    scale: 2.32,
+  },
+  goblin_king: {
+    maxHp: 2250,
+    speed: 3.55,
+    radius: 1.28,
+    damage: 54,
+    attackRange: 3.2,
+    attackCooldown: 1.24,
+    armor: 11,
+    threatPriority: 5.0,
+    scale: 2.38,
   },
   chicken: {
     maxHp: 22,
@@ -679,35 +970,35 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
   dragon_fire: {
     maxHp: 1650,
     speed: 3.3,
-    radius: 1.82,
+    radius: 2.35,
     damage: 54,
-    attackRange: 4.0,
+    attackRange: 4.5,
     attackCooldown: 1.38,
     armor: 10,
     threatPriority: 4.5,
-    scale: 2.68,
+    scale: 3.75,
   },
   dragon_ice: {
     maxHp: 1780,
     speed: 3.1,
-    radius: 1.82,
+    radius: 2.38,
     damage: 50,
-    attackRange: 4.0,
+    attackRange: 4.5,
     attackCooldown: 1.42,
     armor: 11,
     threatPriority: 4.5,
-    scale: 2.7,
+    scale: 3.78,
   },
   dragon_lightning: {
     maxHp: 1580,
     speed: 3.6,
-    radius: 1.76,
+    radius: 2.28,
     damage: 56,
-    attackRange: 4.0,
+    attackRange: 4.5,
     attackCooldown: 1.3,
     armor: 9,
     threatPriority: 4.5,
-    scale: 2.64,
+    scale: 3.7,
   },
   king: {
     maxHp: 2750,
@@ -774,6 +1065,10 @@ export interface UnitVisualRig {
   rightLeg: THREE.Object3D;
   leftWing?: THREE.Object3D;
   rightWing?: THREE.Object3D;
+  mountLegs?: [THREE.Object3D, THREE.Object3D, THREE.Object3D, THREE.Object3D];
+  mountHead?: THREE.Object3D;
+  riderGroup?: THREE.Object3D;
+  orbitRing?: THREE.Object3D;
   hpBarBg?: THREE.Mesh;
   hpBarFill?: THREE.Mesh;
   hitFlashMeshes: THREE.Mesh[];
@@ -817,6 +1112,8 @@ export interface Unit {
   chargeCooldown?: number;
   chargeDirX?: number;
   chargeDirZ?: number;
+  bearChargeWindup?: number;
+  bearChargeHitIds?: number[];
   flyDashTimer?: number;
   flyDashDuration?: number;
   flyDashCooldown?: number;
@@ -824,7 +1121,10 @@ export interface Unit {
   flyDashStartZ?: number;
   flyDashTargetX?: number;
   flyDashTargetZ?: number;
+  flyDashPeakAlt?: number;
   flyDashHitIds?: number[];
+  rivalSoulCharge?: number;
+  rivalSoulStealCooldown?: number;
   breathConeTimer?: number;
   breathConeAngle?: number;
   breathConeTickTimer?: number;
@@ -850,6 +1150,10 @@ export interface Unit {
   golemInfusion?: string;
   allyDragonElement?: DragonElement;
   allyDragonName?: string;
+  allySquirrelKingName?: string;
+  allySquirrelSwarmSize?: number;
+  allyZombieKingKind?: ZombieKingAllyKind;
+  allyZombieKingName?: string;
   apprenticeElement?: DragonElement;
   apprenticeName?: string;
   rig: UnitVisualRig;
@@ -930,6 +1234,33 @@ export interface PersistentApprentice {
   maxHp: number;
 }
 
+export type ZombieKingAllyKind =
+  | 'ally_king'
+  | 'ally_king_fire'
+  | 'ally_king_ice'
+  | 'ally_king_lightning'
+  | 'ally_omniking'
+  | 'ally_bear_king'
+  | 'ally_raccoon_king';
+
+export interface PersistentZombieKing {
+  id: string;
+  kind: ZombieKingAllyKind;
+  name: string;
+  hp: number;
+  maxHp: number;
+  damageBonus: number;
+}
+
+export interface PersistentSquirrelKing {
+  id: string;
+  name: string;
+  hp: number;
+  maxHp: number;
+  damageBonus: number;
+  swarmSize: number;
+}
+
 export type Difficulty = 'easy' | 'standard' | 'hard';
 
 export type TalentId =
@@ -989,6 +1320,8 @@ export interface CampaignState {
   shieldHpBonus: number; // Extra shield absorption HP
   hpRegen: number;
   soulSiphonHeal: number;
+  /** Permanent bonus to Soul Meter max capacity forged when enemy necromancers siphon & overcharge horde magic. */
+  soulMeterUpgradeBonus?: number;
   // Persistent Talent Tree modifiers applied to this run
   talents: TalentRanks;
   moveSpeedMult: number;
@@ -999,6 +1332,8 @@ export interface CampaignState {
   golems: PersistentGolem[];
   dragons: PersistentDragon[];
   apprentices: PersistentApprentice[];
+  squirrelKings?: PersistentSquirrelKing[];
+  zombieKings?: PersistentZombieKing[];
   conqueredCount: number;
   kingsSlain: number;
   dragonsSlain: number;
